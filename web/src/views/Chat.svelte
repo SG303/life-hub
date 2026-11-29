@@ -428,7 +428,7 @@
         <span class="row-title">{item.title}</span>
         <span class="meta">
           {#if item.woke}<span class="badge">Wieder da</span>{/if}
-          {rowMeta(item)}
+          <span class:shimmer={item.pending}>{rowMeta(item)}</span>
         </span>
       </a>
       <button class="button quiet icon" type="button" onclick={() => openMenu(item)} aria-label="Aktionen: {item.title}">
@@ -575,7 +575,7 @@
               <!-- streamMarkdown renders through the sanitizing renderer and appends new words so they can fade in. -->
               <div class="message assistant streaming" data-testid="message-assistant-streaming" use:streamMarkdown={liveText}></div>
             {:else}
-              <p class="thinking" role="status">Agent antwortet …</p>
+              <p class="thinking shimmer" role="status">Agent antwortet …</p>
             {/if}
           </div>
         {/if}
@@ -993,6 +993,12 @@
       transition: none;
     }
 
+    .shimmer {
+      animation: none;
+      background: none;
+      color: var(--soft);
+    }
+
     .dot.thinking::before {
       opacity: 0.22;
       scale: 0.85;
@@ -1109,6 +1115,24 @@
   .thinking {
     margin: 0;
     color: var(--soft);
+  }
+
+  /* «Agent antwortet …» stays the same text; a soft olive light runs through it while the agent works. */
+  .shimmer {
+    color: transparent;
+    background: linear-gradient(100deg, var(--soft) 0 40%, var(--accent) 50%, var(--soft) 60% 100%);
+    background-size: 250% 100%;
+    background-clip: text;
+    animation: shimmer 2.2s linear infinite;
+  }
+
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -150% 0;
+    }
   }
 
   .composer {
