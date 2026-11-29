@@ -4,6 +4,7 @@
   import { linkFor } from '../lib/linkApps.svelte';
   import { askAgent } from '../lib/router.svelte';
   import Icon from './Icon.svelte';
+  import Sheet from './Sheet.svelte';
   import SwipeRow from './SwipeRow.svelte';
 
   let {
@@ -31,6 +32,7 @@
   } = $props();
 
   let error = $state('');
+  let menuOpen = $state(false);
 
   const link = $derived(linkFor(item));
   const expired = $derived(!compact && item.bookmarked && item.bookmarkExpired);
@@ -74,7 +76,7 @@
     {:else}
       <p class="title">{item.title}</p>
     {/if}
-    {#if item.summary && !compact}<p class="summary">{item.summary}</p>{/if}
+    {#if item.summary}<p class="summary">{item.summary}</p>{/if}
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
   </div>
   {#if expired}
@@ -98,11 +100,6 @@
     </div>
   {/if}
   <div class="actions">
-    {#if !compact}
-      <button class="button quiet" type="button" onclick={() => update({ read: !item.read })}>
-        <Icon name="read" size={18} /><span>{item.read ? 'Als ungelesen markieren' : 'Als gelesen markieren'}</span>
-      </button>
-    {/if}
     {#if !expired}
       <button
         class="button quiet"
@@ -125,15 +122,45 @@
         <Icon name="pin" size={17} /><span>Dauerhaft</span>
       </button>
     {/if}
-    {#if !compact && ontask}
-      <button class="button quiet" type="button" onclick={() => ontask(item)}>
-        <Icon name="tasks" size={18} /><span>Aufgabe</span>
-      </button>
-    {/if}
     <button class="button quiet" type="button" onclick={() => askAgent('feed_item', item.id)}>
       <Icon name="agent" size={18} /><span>Agent fragen</span>
     </button>
+    {#if !compact}
+      <button class="button quiet" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {item.title}">
+        <Icon name="more" size={20} />
+      </button>
+    {/if}
   </div>
+  {#if !compact}
+    <Sheet bind:open={menuOpen} title={item.title}>
+      <ul class="menu-list">
+        <li>
+          <button
+            type="button"
+            onclick={() => {
+              menuOpen = false;
+              void update({ read: !item.read });
+            }}
+          >
+            <Icon name="read" />{item.read ? 'Als ungelesen markieren' : 'Als gelesen markieren'}
+          </button>
+        </li>
+        {#if ontask}
+          <li>
+            <button
+              type="button"
+              onclick={() => {
+                menuOpen = false;
+                ontask(item);
+              }}
+            >
+              <Icon name="tasks" />Als Aufgabe erfassen
+            </button>
+          </li>
+        {/if}
+      </ul>
+    </Sheet>
+  {/if}
 {/snippet}
 
 {#if compact}
@@ -144,6 +171,7 @@
   <SwipeRow
     testid="feed-item"
     dataType={item.type}
+    enabled={!menuOpen}
     open={swipeOpen}
     onopen={onswipeopen}
     right={{
@@ -212,7 +240,7 @@
 
   .type {
     font-weight: 650;
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .title {
@@ -264,7 +292,7 @@
   }
 
   .marked {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   /* Compact (Heute): a card on a shelf, actions as icon buttons at the bottom. */
@@ -288,6 +316,13 @@
     line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+
+  .compact .summary {
+    margin: 0;
+    font-size: var(--step--1);
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
   }
 
   .compact .external {

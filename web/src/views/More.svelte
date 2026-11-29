@@ -6,6 +6,8 @@
   import { ago, TYPE_LABEL, TYPE_SINGULAR } from '../lib/format';
   import { isPackageName, LINK_APP_LABEL, LINK_APPS, type LinkAppId } from '../lib/linkApps';
   import { linkApps, setLinkApp } from '../lib/linkApps.svelte';
+  import { THEME_OPTIONS } from '../lib/theme';
+  import { setTheme, theme } from '../lib/theme.svelte';
 
   const TYPES: FeedType[] = ['news', 'video', 'podcast'];
   const EXPIRY_OPTIONS: { value: BookmarkExpiryDays; label: string }[] = [
@@ -289,6 +291,25 @@
   {#if loaded && sources.length === 0}
     <p class="empty">Noch keine Quellen. Mit «Neue Quelle» eine Feed-Adresse oder einen YouTube-Kanal abonnieren, oder eine OPML-Datei importieren.</p>
   {/if}
+</section>
+
+<section class="block" aria-labelledby="h-appearance">
+  <h2 id="h-appearance">Darstellung</h2>
+  <div class="sheet settings">
+    <div class="setting-row">
+      <div class="setting-copy">
+        <p class="title">Hell oder dunkel</p>
+        <p class="meta">«System» folgt der Einstellung des Geräts. Gilt nur auf diesem Gerät.</p>
+      </div>
+      <div class="segments" role="group" aria-label="Darstellung">
+        {#each THEME_OPTIONS as option (option.value)}
+          <button type="button" aria-pressed={theme.choice === option.value} onclick={() => setTheme(option.value)}>
+            {option.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+  </div>
 </section>
 
 <section class="block" aria-labelledby="h-bookmarks">

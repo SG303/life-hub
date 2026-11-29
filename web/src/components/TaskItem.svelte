@@ -3,6 +3,7 @@
   import { compactLabel, dueLabel, isOverdue } from '../lib/format';
   import { askAgent } from '../lib/router.svelte';
   import Icon from './Icon.svelte';
+  import Sheet from './Sheet.svelte';
   import SwipeRow from './SwipeRow.svelte';
 
   let {
@@ -26,6 +27,7 @@
   } = $props();
 
   let editing = $state(false);
+  let menuOpen = $state(false);
   let confirmDelete = $state(false);
   let cancelDelete = $state<HTMLButtonElement>();
 
@@ -47,6 +49,12 @@
     } catch (e) {
       error = (e as Error).message;
     }
+  }
+
+  /** Closes the action sheet first so the inline form or confirmation is what gets focus. */
+  function fromMenu(action: () => void) {
+    menuOpen = false;
+    action();
   }
 
   function startEdit() {
@@ -113,31 +121,27 @@
 
   {#if compact}
     {#if aside}<span class="aside" class:due={overdue}>{aside}</span>{/if}
-  {:else if !editing}
+  {:else if confirmDelete}
     <div class="actions">
-      {#if confirmDelete}
-        <span class="confirm">Aufgabe löschen?</span>
-        <button class="button danger" type="button" onclick={() => run(() => api.deleteTask(task.id))}>Löschen</button>
-        <button class="button quiet" type="button" bind:this={cancelDelete} onclick={() => (confirmDelete = false)}>Abbrechen</button>
-      {:else}
-        <button class="button quiet" type="button" onclick={() => askAgent('task', task.id)}>
-          <Icon name="agent" size={18} /><span>Agent fragen</span>
-        </button>
-      {/if}
-      {#if !confirmDelete}
-        <button class="button quiet" type="button" onclick={startEdit} aria-label="Bearbeiten: {task.title}">
-          <Icon name="edit" size={18} />
-        </button>
-        <button
-          class="button quiet danger"
-          type="button"
-          onclick={() => (confirmDelete = true)}
-          aria-label="Löschen: {task.title}"
-        >
-          <Icon name="trash" size={18} />
-        </button>
-      {/if}
+      <span class="confirm">Aufgabe löschen?</span>
+      <button class="button danger" type="button" onclick={() => run(() => api.deleteTask(task.id))}>Löschen</button>
+      <button class="button quiet" type="button" bind:this={cancelDelete} onclick={() => (confirmDelete = false)}>Abbrechen</button>
     </div>
+  {:else if !editing}
+    <button class="button quiet menu" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {task.title}">
+      <Icon name="more" size={20} />
+    </button>
+    <Sheet bind:open={menuOpen} title={task.title}>
+      <ul class="menu-list">
+        <li>
+          <button type="button" onclick={() => fromMenu(() => askAgent('task', task.id))}><Icon name="agent" />Agent fragen</button>
+        </li>
+        <li><button type="button" onclick={() => fromMenu(startEdit)}><Icon name="edit" />Bearbeiten</button></li>
+        <li>
+          <button class="danger" type="button" onclick={() => fromMenu(() => (confirmDelete = true))}><Icon name="trash" />Löschen</button>
+        </li>
+      </ul>
+    </Sheet>
   {/if}
 {/snippet}
 
@@ -148,7 +152,7 @@
 {:else}
   <SwipeRow
     testid="task"
-    enabled={!editing && !confirmDelete}
+    enabled={!editing && !confirmDelete && !menuOpen}
     open={swipeOpen}
     onopen={onswipeopen}
     right={{
@@ -170,9 +174,17 @@
 <style>
   .task {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 0.25rem 0.85rem;
-    padding: 0.75rem 1.25rem;
+    padding: 0.75rem 0.75rem 0.75rem 1.25rem;
+  }
+
+  .menu {
+    align-self: start;
+    width: 2.75rem;
+    margin: -0.4rem 0 -0.4rem;
+    padding: 0;
+    justify-content: center;
   }
 
   .check {
@@ -272,7 +284,7 @@
   }
 
   .actions {
-    grid-column: 2;
+    grid-column: 2 / -1;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -335,17 +347,6 @@
   }
 
   @media (min-width: 640px) {
-    .task {
-      grid-template-columns: auto 1fr auto;
-      align-items: start;
-    }
-
-    .actions {
-      grid-column: 3;
-      grid-row: 1;
-      margin: -0.2rem -0.5rem 0 0;
-    }
-
     .compact {
       grid-template-columns: auto minmax(0, 1fr) auto;
       align-items: center;

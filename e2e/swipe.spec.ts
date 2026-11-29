@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { addTask, api, fixturesForApp, nav, removeAllSources } from './support.ts';
+import { addTask, api, fixturesForApp, nav, openActions, removeAllSources } from './support.ts';
 
 /**
  * Performs a real touch gesture through CDP so Chromium exercises `touch-action: pan-y`,
@@ -42,7 +42,7 @@ test('feed-to-task button prefills Neue Aufgabe sheet, cancels cleanly, and mark
   await expect(target).toBeVisible();
 
   // Open prefilled sheet and cancel: no task created, entry stays unread.
-  await target.getByRole('button', { name: 'Aufgabe', exact: true }).click();
+  await (await openActions(page, target)).getByRole('button', { name: 'Als Aufgabe erfassen' }).click();
   const sheet = page.getByRole('dialog', { name: 'Neue Aufgabe' });
   await expect(sheet).toBeVisible();
   await expect(sheet.getByLabel('Titel')).toHaveValue(/Meldung 2:/);
@@ -53,16 +53,19 @@ test('feed-to-task button prefills Neue Aufgabe sheet, cancels cleanly, and mark
 
   // Submit: creates task and marks feed item as read.
   const uniqueTitle = `Aus Feed ${info.project.name}-${Date.now()}`;
-  await target.getByRole('button', { name: 'Aufgabe', exact: true }).click();
+  await (await openActions(page, target)).getByRole('button', { name: 'Als Aufgabe erfassen' }).click();
   await sheet.getByLabel('Titel').fill(uniqueTitle);
   await sheet.getByRole('button', { name: 'Hinzufügen' }).click();
   await expect(sheet).toBeHidden();
   await expect(entries.filter({ hasText: 'Meldung 2:' })).toHaveCount(0);
 
-  // Regular read button still toggles in place under «Ungelesen».
+  // The read action in the ⋯ sheet still toggles in place under «Ungelesen».
   const third = entries.filter({ hasText: 'Meldung 3:' });
-  await third.getByRole('button', { name: 'Als gelesen markieren' }).click();
-  await expect(third.getByRole('button', { name: 'Als ungelesen markieren' })).toBeVisible();
+  await (await openActions(page, third)).getByRole('button', { name: 'Als gelesen markieren' }).click();
+  const reopened = await openActions(page, third);
+  await expect(reopened.getByRole('button', { name: 'Als ungelesen markieren' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(reopened).toBeHidden();
 
   // Task is saved under Aufgaben with the source and URL in its note.
   await nav(page, 'Aufgaben');

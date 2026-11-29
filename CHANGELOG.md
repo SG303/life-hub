@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-29
+
+### Changed
+
+- **Dark mode** is darker and calmer: deeper grey surfaces and a darker olive accent instead of the pale one.
+- **Aufgaben** are more compact: **Agent fragen**, **Bearbeiten** and **Löschen** moved into a **⋯** menu per task, so about twice as many tasks fit on a phone screen.
+- **Feeds** entries show only **Merken** and **Agent fragen**; marking read/unread and **Als Aufgabe erfassen** moved into the **⋯** menu. Opening an entry still marks it read. **Alle gelesen** is now a check button next to refresh, so the filters no longer reach the screen edge.
+- **Heute** has a large title like the other views, the feeds heading no longer outranks **Aufgaben**, feed cards show the excerpt, and types without new entries are left out.
+
+### Added
+
+- **Mehr → Darstellung** lets you pin the light or dark theme on this device instead of following the system.
+
 ## [0.16.0] - 2026-11-29
 
 ### Added
@@ -157,7 +170,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/SG303/life-hub/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/SG303/life-hub/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/SG303/life-hub/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/SG303/life-hub/compare/v0.13.0...v0.14.0

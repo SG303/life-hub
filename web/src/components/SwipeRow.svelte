@@ -259,7 +259,7 @@
     gap: 0.45rem;
     padding-left: 1.25rem;
     background: var(--accent-wash);
-    color: var(--accent);
+    color: var(--accent-ink);
     font-weight: 650;
     pointer-events: none;
     transition: background-color 120ms ease, color 120ms ease;
@@ -301,7 +301,7 @@
 
   .tone-neutral.pressed {
     background: var(--accent-wash);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .tone-accent {
@@ -311,13 +311,7 @@
 
   .tone-danger {
     background: var(--warn);
-    color: #fff;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .tone-danger {
-      color: var(--badge-ink);
-    }
+    color: var(--warn-on);
   }
 
   .swipe-content {

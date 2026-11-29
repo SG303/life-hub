@@ -50,6 +50,8 @@
   const expiredBookmarks = $derived(cockpit?.feeds.expiredBookmarks);
   const STATE_LABEL = { up: 'erreichbar', down: 'nicht erreichbar', off: 'nicht konfiguriert' } as const;
   const types: FeedType[] = ['news', 'video', 'podcast'];
+  // Empty shelves are left out; «Nichts Neues» appears once when every type is empty.
+  const shelves = $derived(cockpit ? types.filter((type) => cockpit!.feeds[type].items.length) : []);
   const TYPE_ICON: Record<FeedType, string> = { news: 'feeds', video: 'play', podcast: 'listen' };
 
   function go(event: MouseEvent, path: string) {
@@ -139,8 +141,8 @@
   }
 </script>
 
-<header class="top">
-  <h1 class="brand">Life Hub<span class="visually-hidden">: Heute</span></h1>
+<header class="page-head">
+  <h1>Heute</h1>
   {#if agent}
     {@const state = !agent.configured ? 'off' : agent.reachable ? 'up' : 'down'}
     <p class="agent {state}" title={STATE_LABEL[state]}>
@@ -243,7 +245,7 @@
         <h2 id="h-feeds">Neu in deinen Feeds</h2>
         <a href="/feeds" onclick={(e) => go(e, '/feeds')}>Zu den Feeds</a>
       </div>
-      {#each types as type (type)}
+      {#each shelves as type (type)}
         {@const group = cockpit.feeds[type]}
         <div class="shelf" data-testid="today-{type}">
           <h3>
@@ -251,16 +253,14 @@
             {TYPE_LABEL[type]}
             <span class="count">{group.unreadCount} ungelesen</span>
           </h3>
-          {#if group.items.length}
-            <ul class="cards">
-              {#each group.items as item (item.id)}
-                <FeedEntry {item} compact onchange={load} />
-              {/each}
-            </ul>
-          {:else}
-            <p class="empty">Nichts Neues.</p>
-          {/if}
+          <ul class="cards">
+            {#each group.items as item (item.id)}
+              <FeedEntry {item} compact onchange={load} />
+            {/each}
+          </ul>
         </div>
+      {:else}
+        <p class="empty">Nichts Neues in deinen Feeds.</p>
       {/each}
     </section>
   </div>
@@ -278,21 +278,6 @@
 {/if}
 
 <style>
-  .top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.25rem;
-  }
-
-  .brand {
-    font-size: 1.0625rem;
-    font-stretch: 100%;
-    font-weight: 700;
-    line-height: 1.45;
-  }
-
   .agent {
     display: inline-flex;
     align-items: center;
@@ -449,10 +434,6 @@
     margin: 2.25rem 0 0;
   }
 
-  .feeds-head h2 {
-    font-size: 1.75rem;
-  }
-
   .feeds-head a {
     font-weight: 600;
     text-decoration: none;
@@ -476,7 +457,7 @@
     height: 2.1rem;
     border-radius: 50%;
     background: var(--surface);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .count {

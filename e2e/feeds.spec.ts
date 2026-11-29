@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, CONTROL, fixturesForApp, nav, removeAllSources, watchForeignRequests } from './support.ts';
+import { api, CONTROL, fixturesForApp, nav, openActions, removeAllSources, watchForeignRequests } from './support.ts';
 
 /** Subscribes through the «Neue Quelle» sheet; the sheet stays open when the address is rejected. */
 async function subscribe(page: Page, url: string): Promise<void> {
@@ -115,10 +115,12 @@ test('renders hostile feed content inertly; read, bookmark and filters work; lin
 
   // Toggle read / unread.
   const second = entries.filter({ hasText: 'Meldung 2:' });
-  await second.getByRole('button', { name: 'Als gelesen markieren' }).click();
-  await expect(second.getByRole('button', { name: 'Als ungelesen markieren' })).toBeVisible();
-  await second.getByRole('button', { name: 'Als ungelesen markieren' }).click();
-  await expect(second.getByRole('button', { name: 'Als gelesen markieren' })).toBeVisible();
+  await (await openActions(page, second)).getByRole('button', { name: 'Als gelesen markieren' }).click();
+  await (await openActions(page, second)).getByRole('button', { name: 'Als ungelesen markieren' }).click();
+  const sheet = await openActions(page, second);
+  await expect(sheet.getByRole('button', { name: 'Als gelesen markieren' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
 
   // Bookmark and filter by "Gemerkt".
   await second.getByRole('button', { name: 'Merken' }).click();

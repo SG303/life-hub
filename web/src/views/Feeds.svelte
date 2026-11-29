@@ -268,6 +268,9 @@
     <button class="button small icon" type="button" onclick={refresh} disabled={refreshing} aria-label="Aktualisieren" title="Aktualisieren">
       <span class="glyph" class:spin={refreshing}><Icon name="refresh" size={18} /></span>
     </button>
+    <button class="button small icon" type="button" onclick={markAllRead} aria-label="Alle als gelesen markieren" title="Alle als gelesen markieren">
+      <Icon name="check" size={18} />
+    </button>
     <button class="button primary small" type="button" onclick={() => (addingSource = true)}>
       <Icon name="plus" size={16} />Neue Quelle
     </button>
@@ -297,9 +300,6 @@
   <button class="toggle" type="button" aria-pressed={unread} onclick={toggleUnread}>Ungelesen</button>
   <button class="toggle" type="button" aria-pressed={bookmarked} onclick={toggleBookmarked}>
     <Icon name="bookmark" size={16} filled={bookmarked} />Gemerkt
-  </button>
-  <button class="button quiet mark" type="button" onclick={markAllRead} title="Alle als gelesen markieren">
-    <Icon name="check" size={18} />Alle gelesen
   </button>
 </div>
 
@@ -345,11 +345,6 @@
     margin-bottom: 0.5rem;
   }
 
-  .mark {
-    margin-left: auto;
-    margin-right: -0.7rem;
-  }
-
   .status {
     margin: 0.25rem 0 0.5rem;
     color: var(--soft);
@@ -374,7 +369,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent);
+    color: var(--accent-ink);
     font-weight: 600;
     text-decoration: underline;
     cursor: pointer;

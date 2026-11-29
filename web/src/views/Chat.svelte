@@ -807,7 +807,7 @@
   }
 
   .row.current a {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .row a {
@@ -832,7 +832,7 @@
     padding: 0.05rem 0.45rem;
     border-radius: 999px;
     background: var(--accent-wash);
-    color: var(--accent);
+    color: var(--accent-ink);
     font-weight: 650;
   }
 
@@ -957,7 +957,7 @@
   }
 
   .jump :global(svg) {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .message {

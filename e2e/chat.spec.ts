@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, test, type Page } from '@playwright/test';
 import { PORTS, SECRETS } from '../test/harness/harness.ts';
-import { addTask, api, control, fixturesForApp, nav, removeAllSources, watchForeignRequests } from './support.ts';
+import { addTask, api, control, fixturesForApp, nav, openActions, removeAllSources, watchForeignRequests } from './support.ts';
 
 interface Turn {
   authorization: string;
@@ -45,7 +45,8 @@ test('Agent fragen on a task and a feed item; the agent reads live data over MCP
 
   // Agent fragen on a task.
   await page.goto('/aufgaben');
-  await page.getByTestId('task').filter({ hasText: `Ferien planen ${tag}` }).getByRole('button', { name: 'Agent fragen' }).click();
+  const holiday = page.getByTestId('task').filter({ hasText: `Ferien planen ${tag}` });
+  await (await openActions(page, holiday)).getByRole('button', { name: 'Agent fragen' }).click();
   await expect(page).toHaveURL(/\/chat\?kontext=task:\d+/);
   const context = page.getByTestId('chat-context');
   await expect(context).toContainText(`Titel: Ferien planen ${tag}`);

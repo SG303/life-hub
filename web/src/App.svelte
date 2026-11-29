@@ -175,7 +175,7 @@
   }
 
   .dock a[aria-current='page'] {
-    color: var(--accent);
+    color: var(--accent-ink);
     background: var(--accent-wash);
   }
 
