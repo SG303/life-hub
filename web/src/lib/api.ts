@@ -68,6 +68,8 @@ export interface ChatThread {
   woke: boolean;
   settledAt: string | null;
   autoSettle: boolean;
+  startedByAgent: boolean;
+  unread: boolean;
 }
 
 export interface ThreadPatch {
@@ -76,6 +78,7 @@ export interface ThreadPatch {
   snoozedUntil?: string | null;
   settled?: boolean;
   autoSettle?: boolean;
+  read?: boolean;
 }
 
 export interface ToolTraceStep {
@@ -208,6 +211,7 @@ export const api = {
   agentStatus: () => request<{ configured: boolean; model: string | null; reachable: boolean | null }>('GET', '/chat/status'),
   context: (ctx: ChatContext) => request<{ title: string; text: string }>('GET', `/chat/context${query({ type: ctx.type, id: ctx.id })}`),
   threads: () => request<{ items: ChatThread[] }>('GET', '/chat/threads'),
+  unread: () => request<{ count: number }>('GET', '/chat/unread'),
   createThread: (context?: ChatContext) => request<ChatThread>('POST', '/chat/threads', { context }),
   thread: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('GET', `/chat/threads/${id}`),
   updateThread: (id: number, patch: ThreadPatch) => request<ChatThread>('PATCH', `/chat/threads/${id}`, patch),

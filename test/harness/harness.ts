@@ -17,6 +17,7 @@ import { createMockAgent } from './mock-agent.ts';
 export const PORTS = { app: 4600, mcp: 4601, fixtures: 4610, agent: 4620, https: 4643 };
 export const SECRETS = {
   mcpToken: 'e2e-mcp-token-0123456789abcdefghijklmnop',
+  mcpPostToken: 'e2e-mcp-post-token-0123456789abcdefghij',
   agentKey: 'e2e-agent-key',
   model: 'mock-hermes',
 };
@@ -72,6 +73,7 @@ function appEnv(hostForApp: string): Record<string, string> {
     ALLOWED_HOSTS: '127.0.0.1,localhost',
     TRUSTED_PROXIES: '127.0.0.1,::1,172.16.0.0/12',
     MCP_AUTH_TOKEN: SECRETS.mcpToken,
+    MCP_POST_TOKEN: SECRETS.mcpPostToken,
     AGENT_BASE_URL: `http://${hostForApp}:${PORTS.agent}/v1`,
     AGENT_API_KEY: SECRETS.agentKey,
     AGENT_MODEL: SECRETS.model,
