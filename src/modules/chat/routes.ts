@@ -9,6 +9,7 @@ function threadPatch(body: unknown): ThreadPatch {
     pinned: input.boolean(data.pinned, 'Angeheftet'),
     settled: input.boolean(data.settled, 'Erledigt'),
     autoSettle: input.boolean(data.autoSettle, 'Automatisch erledigen'),
+    read: input.boolean(data.read, 'Gelesen'),
   };
   if (data.snoozedUntil === null) patch.snoozedUntil = null;
   else if (data.snoozedUntil !== undefined) patch.snoozedUntil = input.string(data.snoozedUntil, 'Schlummern bis', 40, true);
@@ -31,6 +32,7 @@ export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
       return chat.snapshot(ctx.type, ctx.id);
     })
     .get('/threads', () => ({ items: chat.listThreads() }))
+    .get('/unread', () => ({ count: chat.unreadCount() }))
     .post('/threads', ({ body }) => {
       const data = input.object(body);
       return reply(201, chat.createThread({ context: context(data.context) }));

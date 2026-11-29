@@ -14,10 +14,10 @@ Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feed
 | **Heute** | Agent status dot, overdue and due-today tasks (evaluated in `TZ`), the next open tasks, a compact **Lesezeichen prüfen** review block when bookmarks have expired, a **Lernen** shelf with the decks that have due flashcards when [Scio](https://github.com/SG303/scio) is connected, and the newest unread News, Videos and Podcasts (bounded per type). |
 | **Aufgaben** | Create (via the **Neue Aufgabe** sheet), edit, check off, delete and filter tasks (title, note, `YYYY-MM-DD` due date, list). On touch devices, swipe right to complete/reopen (with Undo) or swipe left for **Bearbeiten** and **Löschen**. |
 | **Feeds** | Unified reader: filter by type, unread and `Gemerkt` (automatically showing read bookmarks too); toggle read/bookmark, review expired bookmarks (**Verlängern**, **Dauerhaft**, **Loslassen** with Undo), turn any entry into a task via the prefilled **Neue Aufgabe** sheet, or swipe right on touch devices to mark read/unread (with Undo) and swipe left for **Merken** and **Aufgabe**. Items open the original `http(s)` link (no embedded player), on Android optionally in the app chosen under **Mehr → Links öffnen**. Excerpts are plain text. **Neue Quelle** subscribes to a feed or YouTube channel. |
-| **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom. **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. |
+| **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom. **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **Vom Agenten** and **Neu** until opened, and the Chat button in the dock shows how many are waiting. |
 | **Mehr** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Links öffnen**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); connect other self-hosted apps under **Verbundene Apps** (currently Scio: on/off, address, **Verbindung prüfen**); shows the version and agent status. The old `/quellen` address redirects here. |
 
-The agent reads Life Hub through a separate, token-protected **MCP endpoint** (stateless Streamable HTTP, read-only tools `list_tasks`, `get_task`, `list_feed_items`, `get_feed_item`, `search`).
+The agent reads Life Hub through a separate, token-protected **MCP endpoint** (stateless Streamable HTTP, read-only tools `list_tasks`, `get_task`, `list_feed_items`, `get_feed_item`, `search`). The only writing tool, `post_to_chat`, is available only with its own token (see [Agent posts](#agent-posts-post_to_chat)).
 
 ## Setup
 
@@ -55,9 +55,18 @@ With Docker port publishing every client, not only the proxy, reaches the contai
 | Life Hub → agent chat | `AGENT_BASE_URL` (OpenAI-compatible base URL including `/v1`), `AGENT_API_KEY`, `AGENT_MODEL`, `AGENT_TIMEOUT_MS` (default 120000) |
 | Agent → Life Hub data | MCP server URL `http://<life-hub-host>:3001/mcp`, header `Authorization: Bearer <MCP_AUTH_TOKEN>` |
 
-Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Proxmox firewall or `DOCKER-USER`; published Docker ports bypass `ufw`). The MCP tools are read-only, but the UI API on `3000` has no login.
+Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Proxmox firewall or `DOCKER-USER`; published Docker ports bypass `ufw`). The MCP tools are read-only (except `post_to_chat` with its own token), but the UI API on `3000` has no login.
 
 Privacy: tasks and feed items the agent reads may be sent to the LLM provider the agent uses. Set `MCP_EXPOSE_TASK_NOTES=false` to hide task notes from the agent.
+
+#### Agent posts (`post_to_chat`)
+
+A scheduled agent job can write to you in Life Hub, for example a morning briefing or a reminder about overdue tasks. You reply in the chat as usual; the reply goes through `AGENT_*` like any other turn.
+
+- Off by default. Set `MCP_POST_TOKEN` (≥ 32 characters, different from `MCP_AUTH_TOKEN`) and give it only to the job that should write. Requests with `MCP_AUTH_TOKEN` stay read-only and do not see the tool. Unset the token to switch the feature off again.
+- Without `threadId` the tool opens a new chat (title and Markdown text); with `threadId` it appends to a chat the agent started itself. It cannot write into chats you started.
+- A settled chat comes back to Aktiv; a snoozed chat stays snoozed and shows **Wieder da** when it wakes; a pinned chat stays pinned.
+- Fixed limits: at most 10 agent messages per calendar day (`TZ`), at most 3 unread agent chats at a time, titles up to 120 and texts up to 8000 characters. The agent gets a clear error when it hits one.
 
 ### Configuration
 
@@ -71,6 +80,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `TRUSTED_PROXIES` | – | IPs/CIDRs whose `X-Forwarded-*` headers are trusted. |
 | `TZ` | `Europe/Zurich` | Time zone for due dates. |
 | `MCP_AUTH_TOKEN` | – | Bearer token (≥ 32 characters). Unset or shorter: `/mcp` answers `503`. |
+| `MCP_POST_TOKEN` | – | Separate bearer token (≥ 32 characters, not equal to `MCP_AUTH_TOKEN`) that also allows `post_to_chat`. Unset: the agent cannot write. |
 | `MCP_ALLOWED_ORIGINS` | – | Browser origins allowed on `/mcp` (agents usually send none). |
 | `MCP_EXPOSE_TASK_NOTES` | `true` | Include task notes in MCP results. |
 | `AGENT_BASE_URL`, `AGENT_API_KEY`, `AGENT_MODEL` | – | OpenAI-compatible chat endpoint. Never stored in the database or sent to the browser. |
@@ -142,7 +152,7 @@ src/
   server.ts, app.ts, config.ts   entry point, composition, configuration
   core/                          SQLite, migrations, backups, HTTP router, security headers
   modules/{tasks,feeds,chat,cockpit,integrations}/  domains; others import only their index.ts
-  mcp/                           MCP endpoint and read-only tools
+  mcp/                           MCP endpoint, read-only tools and post_to_chat
 web/                             Svelte 5 PWA (talks only to /api/v1)
 test/                            Vitest tests, fixtures and the local harness
 e2e/                             Playwright tests

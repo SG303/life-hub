@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-29
+
+### Added
+
+- **Chat** can now start from the agent's side: a scheduled agent job (for example a morning briefing or a reminder about long-overdue tasks) writes to you through the new MCP tool `post_to_chat`, and you reply in the chat as usual. Such chats are marked **Vom Agenten** and **Neu** until you open them, and the Chat button in the dock shows how many are waiting. The agent can only open new chats or add to chats it started itself, at most 10 messages per day and 3 unread chats at a time. The feature is off until you set the separate `MCP_POST_TOKEN`; the existing `MCP_AUTH_TOKEN` stays read-only.
+
 ## [0.13.0] - 2026-11-26
 
 ### Changed
@@ -139,7 +145,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/SG303/life-hub/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/SG303/life-hub/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/SG303/life-hub/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/SG303/life-hub/compare/v0.10.0...v0.11.0

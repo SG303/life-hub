@@ -130,4 +130,14 @@ export const migrations: { version: number; sql: string }[] = [
          OR url GLOB 'https://m.youtube.com/shorts/*';
     `,
   },
+  {
+    // Chats an external agent starts over MCP (`post_to_chat`): origin marker, «Neu» until
+    // opened, and per-message origin for the daily posting limit.
+    version: 6,
+    sql: `
+      ALTER TABLE chat_threads ADD COLUMN started_by_agent INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE chat_threads ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE chat_messages ADD COLUMN posted_by_agent INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

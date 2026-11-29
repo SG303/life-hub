@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './components/Icon.svelte';
   import { NAV, router } from './lib/router.svelte';
+  import { refreshUnreadChats, unreadChats } from './lib/unreadChats.svelte';
   import Chat from './views/Chat.svelte';
   import Feeds from './views/Feeds.svelte';
   import More from './views/More.svelte';
@@ -13,6 +14,19 @@
 
   $effect(() => {
     document.title = current.path === '/' ? 'Life Hub' : `${current.label} – Life Hub`;
+  });
+
+  // Chats the agent started: counted on every view change and when the app comes back to the foreground.
+  $effect(() => {
+    void router.path;
+    void refreshUnreadChats();
+  });
+  $effect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshUnreadChats();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   });
 
   function navigate(event: MouseEvent, path: string) {
@@ -85,11 +99,20 @@
       onpointerup={entry.path === '/chat' ? pressEnd : undefined}
       onpointercancel={entry.path === '/chat' ? pressEnd : undefined}
       oncontextmenu={entry.path === '/chat' ? (e) => e.preventDefault() : undefined}
+      aria-describedby={entry.path === '/chat' && unreadChats.count > 0 ? 'chat-unread-label' : undefined}
     >
       <Icon name={entry.icon} size={entry.path === '/chat' ? 28 : 22} />
       <span class:visually-hidden={entry.path === '/chat'}>{entry.label}</span>
+      {#if entry.path === '/chat' && unreadChats.count > 0}
+        <span class="unread" aria-hidden="true" data-testid="chat-unread">{unreadChats.count}</span>
+      {/if}
     </a>
   {/each}
+  {#if unreadChats.count > 0}
+    <span id="chat-unread-label" class="visually-hidden">
+      {unreadChats.count === 1 ? '1 neuer Chat vom Agenten' : `${unreadChats.count} neue Chats vom Agenten`}
+    </span>
+  {/if}
 </nav>
 
 <style>
@@ -161,12 +184,32 @@
     -webkit-touch-callout: none;
     user-select: none;
     touch-action: manipulation;
+    position: relative;
     width: 3.6rem;
     height: 3.6rem;
     margin: 0 0.2rem;
     border-radius: 50%;
     background: var(--accent);
     color: var(--accent-on);
+  }
+
+  /* Count of agent-started chats marked «Neu»; ringed in the dock colour so it reads on the olive button. */
+  .unread {
+    position: absolute;
+    top: -0.2rem;
+    right: -0.2rem;
+    display: grid;
+    place-items: center;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.3rem;
+    border: 2px solid var(--dock);
+    border-radius: 999px;
+    background: var(--badge);
+    color: var(--badge-ink);
+    font-size: 0.75rem;
+    font-weight: 750;
+    line-height: 1;
   }
 
   .dock a.agent:hover {
