@@ -7,6 +7,7 @@ import { chatRoutes } from './routes.js';
 import { ChatService, type ChatContextProvider } from './service.js';
 
 export type {
+  AgentPostRefusal,
   ChatContextProvider,
   ChatMessage,
   ChatThread,
@@ -16,7 +17,7 @@ export type {
   ToolTraceStep,
   TurnEvent,
 } from './service.js';
-export { AUTO_SETTLE_DAYS, ChatService } from './service.js';
+export { AGENT_POST_LIMITS, AgentPostError, AUTO_SETTLE_DAYS, CHAT_LIMITS, ChatService } from './service.js';
 export { AgentClient, type AgentStreamCallbacks } from './agent.js';
 
 export interface ChatModule {
@@ -25,8 +26,14 @@ export interface ChatModule {
   routes: Router;
 }
 
-export function createChatModule(db: Db, config: AgentConfig, context: ChatContextProvider, fetchImpl?: FetchLike): ChatModule {
+export function createChatModule(
+  db: Db,
+  config: AgentConfig,
+  context: ChatContextProvider,
+  timeZone: string,
+  fetchImpl?: FetchLike,
+): ChatModule {
   const agent = new AgentClient(config, fetchImpl);
-  const service = new ChatService(db, agent, config, context);
+  const service = new ChatService(db, agent, config, context, timeZone);
   return { service, agent, routes: chatRoutes(service, agent) };
 }

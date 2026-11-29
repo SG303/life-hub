@@ -1,4 +1,7 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, test, type Page } from '@playwright/test';
+import { PORTS, SECRETS } from '../test/harness/harness.ts';
 import { addTask, api, control, fixturesForApp, nav, removeAllSources, watchForeignRequests } from './support.ts';
 
 interface Turn {
@@ -347,4 +350,53 @@ test('falls back for non-streaming agents and discards partial drafts on mid-str
   await err.getByRole('button', { name: 'Erneut versuchen' }).click();
   await expect(page.getByTestId('message-error')).toHaveCount(0);
   await expect(page.getByTestId('message-assistant').last()).toContainText(`Abbruch-Test ${tag}`);
+});
+
+test('an external agent starts a chat over MCP: marked «Vom Agenten» and «Neu», counted on the Chat button, answered normally', async ({
+  page,
+}, info) => {
+  const tag = `${info.project.name}-${Date.now()}`;
+  const mcp = new Client({ name: 'e2e-scheduled-job', version: '1.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${PORTS.mcp}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${SECRETS.mcpPostToken}` } },
+    }),
+  );
+  const posted = await mcp.callTool({
+    name: 'post_to_chat',
+    arguments: {
+      title: `Morgen-Briefing ${tag}`,
+      text: 'Guten Morgen! **3 Aufgaben** sind seit 2 Wochen überfällig – aufräumen?\n\n<img src=x onerror="window.__pwned=1">',
+    },
+  });
+  await mcp.close();
+  expect(posted.isError).toBeFalsy();
+
+  await page.goto('/');
+  const dockBadge = page.getByTestId('chat-unread');
+  await expect(dockBadge).toHaveText('1');
+  await nav(page, 'Chat');
+  const row = page.getByRole('link', { name: new RegExp(`Morgen-Briefing ${tag}`) });
+  await expect(row).toContainText('Neu');
+  await expect(row).toContainText('Vom Agenten');
+
+  // Opening the chat acknowledges it: «Neu» and the count on the Chat button disappear.
+  await row.click();
+  const briefing = page.getByTestId('message-assistant').first();
+  await expect(briefing.locator('strong')).toHaveText('3 Aufgaben');
+  await expect(briefing.locator('img')).toHaveCount(0);
+  await expect(dockBadge).toBeHidden();
+  await send(page, 'Ja, zeig sie mir');
+  await expect(page.getByTestId('message-assistant').last()).toContainText('Antwort vom Test-Agenten');
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+
+  // The agent saw its own message in the history.
+  const turn = (await turns()).at(-1)!;
+  expect(turn.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+  expect(turn.messages[1]!.content).toContain('3 Aufgaben');
+
+  await toChatList(page);
+  await expect(dockBadge).toBeHidden();
+  await expect(page.getByRole('link', { name: new RegExp(`Morgen-Briefing ${tag}`) })).not.toContainText('Neu');
+  await expect(page.getByRole('link', { name: new RegExp(`Morgen-Briefing ${tag}`) })).toContainText('Vom Agenten');
 });

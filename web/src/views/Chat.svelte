@@ -12,6 +12,7 @@
   import { router } from '../lib/router.svelte';
   import { wakeLabel } from '../lib/snooze';
   import { threadUndoPatch } from '../lib/swipe';
+  import { refreshUnreadChats } from '../lib/unreadChats.svelte';
 
   const SETTLED_PAGE = 20;
 
@@ -85,10 +86,14 @@
       thread = state.thread;
       messages = state.messages;
       error = '';
-      // Opening a chat that woke from its snooze acknowledges it.
-      if (state.thread.woke) {
-        thread = await api.updateThread(id, { snoozedUntil: null });
+      // Opening a chat that woke from its snooze or that the agent marked «Neu» acknowledges it.
+      if (state.thread.woke || state.thread.unread) {
+        thread = await api.updateThread(id, {
+          ...(state.thread.woke && { snoozedUntil: null }),
+          ...(state.thread.unread && { read: true }),
+        });
         void loadThreads();
+        void refreshUnreadChats();
       }
     } catch (e) {
       if (threadId === id) error = (e as Error).message;
@@ -384,6 +389,15 @@
     void loadThreads();
   });
 
+  // Chats the agent started while the app was in the background show up on return.
+  $effect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void loadThreads();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  });
+
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) void send();
   }
@@ -427,7 +441,9 @@
       <a href="/chat?thread={item.id}" onclick={(e) => open(e, `/chat?thread=${item.id}`)}>
         <span class="row-title">{item.title}</span>
         <span class="meta">
+          {#if item.unread}<span class="badge new">Neu</span>{/if}
           {#if item.woke}<span class="badge">Wieder da</span>{/if}
+          {#if item.startedByAgent}<span class="badge agent">Vom Agenten</span>{/if}
           <span class:shimmer={item.pending}>{rowMeta(item)}</span>
         </span>
       </a>
@@ -818,6 +834,17 @@
     background: var(--accent-wash);
     color: var(--accent);
     font-weight: 650;
+  }
+
+  .badge.new {
+    background: var(--badge);
+    color: var(--badge-ink);
+  }
+
+  .badge.agent {
+    background: var(--surface-2);
+    color: var(--soft);
+    font-weight: 600;
   }
 
   .icon {

@@ -3,13 +3,21 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openMemoryDatabase } from '../src/core/db.ts';
-import { createMcpHandler, tokenMatches, type McpToolEvent } from '../src/mcp/server.ts';
+import { createMcpHandler, postTokenUsable, tokenMatches, type McpToolEvent } from '../src/mcp/server.ts';
+import { AgentClient, ChatService } from '../src/modules/chat/index.ts';
 import { FeedService } from '../src/modules/feeds/index.ts';
 import { TaskService } from '../src/modules/tasks/index.ts';
 import { newsRss } from './fixtures/feeds.ts';
 import { fakeFetcher, testConfig } from './helpers.ts';
 
 const TOKEN = 'mcp-test-token-0123456789abcdefghij';
+const POST_TOKEN = 'mcp-post-token-0123456789abcdefghij';
+
+function chatService(): ChatService {
+  const config = testConfig();
+  const context = { task: () => undefined, feedItem: () => undefined };
+  return new ChatService(openMemoryDatabase(), new AgentClient(config.agent), config.agent, context, 'Europe/Zurich');
+}
 
 async function startMcp(
   token: string | undefined,
@@ -17,11 +25,14 @@ async function startMcp(
   feeds: FeedService,
   exposeTaskNotes = true,
   onToolCall?: (event: McpToolEvent) => void,
+  posting: { chat?: ChatService; postToken?: string } = {},
 ) {
   const handler = createMcpHandler({
     tasks,
     feeds,
+    chat: posting.chat ?? chatService(),
     token,
+    postToken: posting.postToken,
     allowedOrigins: ['https://agent.example'],
     exposeTaskNotes,
     version: 'test',
@@ -227,5 +238,91 @@ describe('MCP endpoint', () => {
 
     await client.close();
     s.close();
+  });
+});
+
+describe('MCP post_to_chat', () => {
+  const tasks = new TaskService(openMemoryDatabase(), 'Europe/Zurich');
+  const feeds = new FeedService(openMemoryDatabase(), testConfig().feeds, fakeFetcher({}));
+  const toolNames = async (url: string, token: string) => {
+    const client = await connect(url, token);
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    await client.close();
+    return names;
+  };
+  const errorText = (result: unknown) => {
+    const { isError, content } = result as { isError?: boolean; content: { text: string }[] };
+    return isError ? content[0]!.text : undefined;
+  };
+
+  it('is offered only to the posting token, which also keeps the read-only tools', async () => {
+    const chat = chatService();
+    const { server, url } = await startMcp(TOKEN, tasks, feeds, true, undefined, { chat, postToken: POST_TOKEN });
+    expect(await toolNames(url, TOKEN)).not.toContain('post_to_chat');
+    expect((await toolNames(url, POST_TOKEN)).sort()).toEqual([
+      'get_feed_item',
+      'get_task',
+      'list_feed_items',
+      'list_tasks',
+      'post_to_chat',
+      'search',
+    ]);
+
+    const reader = await connect(url, TOKEN);
+    const denied = await reader.callTool({ name: 'post_to_chat', arguments: { title: 'x', text: 'y' } }).catch((error: Error) => error);
+    expect(denied instanceof Error ? denied.message : errorText(denied)).toMatch(/not found/i);
+    await reader.close();
+    expect(chat.listThreads()).toEqual([]);
+    server.close();
+  });
+
+  it('is off when the posting token is unset, too short or equal to the read-only token', async () => {
+    expect(postTokenUsable(TOKEN, undefined)).toBe(false);
+    expect(postTokenUsable(TOKEN, 'short-post-token')).toBe(false);
+    expect(postTokenUsable(TOKEN, TOKEN)).toBe(false);
+    expect(postTokenUsable(TOKEN, POST_TOKEN)).toBe(true);
+    for (const postToken of [undefined, 'short-post-token']) {
+      const { server, url } = await startMcp(TOKEN, tasks, feeds, true, undefined, { postToken });
+      expect((await post(url, { Authorization: `Bearer ${postToken ?? POST_TOKEN}` })).status).toBe(403);
+      server.close();
+    }
+    const { server, url } = await startMcp(TOKEN, tasks, feeds, true, undefined, { postToken: TOKEN });
+    expect(await toolNames(url, TOKEN)).not.toContain('post_to_chat');
+    server.close();
+  });
+
+  it('starts a chat, appends to it and explains refusals to the agent', async () => {
+    const chat = chatService();
+    const { server, url } = await startMcp(TOKEN, tasks, feeds, true, undefined, { chat, postToken: POST_TOKEN });
+    const client = await connect(url, POST_TOKEN);
+
+    const created = parse(await client.callTool({ name: 'post_to_chat', arguments: { title: 'Morgen-Briefing', text: 'Guten Morgen!' } }));
+    expect(created).toMatchObject({ title: 'Morgen-Briefing', state: 'active', remainingToday: 9 });
+    const threadId = created.threadId as number;
+    expect(chat.requireThread(threadId)).toMatchObject({ startedByAgent: true, unread: true });
+
+    expect(parse(await client.callTool({ name: 'post_to_chat', arguments: { threadId, text: 'Nachtrag' } }))).toMatchObject({ threadId });
+    expect(chat.messages(threadId).map((m) => [m.role, m.content])).toEqual([
+      ['assistant', 'Guten Morgen!'],
+      ['assistant', 'Nachtrag'],
+    ]);
+
+    const own = chat.createThread();
+    expect(errorText(await client.callTool({ name: 'post_to_chat', arguments: { threadId: own.id, text: 'Hallo' } }))).toMatch(
+      /started by the user/,
+    );
+    expect(errorText(await client.callTool({ name: 'post_to_chat', arguments: { text: 'Ohne Titel' } }))).toMatch(/needs a title/);
+    const tooLong = await client
+      .callTool({ name: 'post_to_chat', arguments: { title: 'Lang', text: 'x'.repeat(8001) } })
+      .catch((error: Error) => error);
+    expect(tooLong instanceof Error || errorText(tooLong) !== undefined).toBe(true);
+    const longTitle = await client
+      .callTool({ name: 'post_to_chat', arguments: { title: 't'.repeat(121), text: 'x' } })
+      .catch((error: Error) => error);
+    expect(longTitle instanceof Error || errorText(longTitle) !== undefined).toBe(true);
+    expect(chat.listThreads()).toHaveLength(2);
+
+    await client.close();
+    server.close();
   });
 });

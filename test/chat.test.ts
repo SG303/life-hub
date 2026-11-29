@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { backupDatabase, DB_FILE, openDatabase, openMemoryDatabase, restoreDatabase } from '../src/core/db.ts';
 import { migrations } from '../src/core/migrations.ts';
-import { AgentClient, ChatService, type TurnEvent } from '../src/modules/chat/index.ts';
+import { AGENT_POST_LIMITS, AgentClient, AgentPostError, ChatService, type TurnEvent } from '../src/modules/chat/index.ts';
 import { TaskService } from '../src/modules/tasks/index.ts';
 import { tempDir, testConfig } from './helpers.ts';
 
@@ -60,7 +60,13 @@ function setup(handler: (call: Call) => Response | Promise<Response>, env: Recor
   const feedItems = new Map<number, { title: string; sourceTitle: string; type: string; url: string | null; summary: string; publishedAt: string | null }>();
   const fetch = agentFetch(handler);
   const agent = new AgentClient(config.agent, fetch.impl);
-  const chat = new ChatService(db, agent, config.agent, { task: (id) => tasks.get(id), feedItem: (id) => feedItems.get(id) });
+  const chat = new ChatService(
+    db,
+    agent,
+    config.agent,
+    { task: (id) => tasks.get(id), feedItem: (id) => feedItems.get(id) },
+    'Europe/Zurich',
+  );
   return { chat, tasks, feedItems, calls: fetch.calls, db };
 }
 
@@ -577,5 +583,100 @@ describe('SSE streaming and live tool trace', () => {
     } finally {
       await app.stop();
     }
+  });
+});
+
+describe('agent posts (post_to_chat)', () => {
+  const post = (ctx: ReturnType<typeof setup>, input: { threadId?: number; title?: string; text: string }, now?: Date) =>
+    ctx.chat.postFromAgent(input, now);
+  const refusal = (fn: () => unknown) => {
+    try {
+      fn();
+    } catch (error) {
+      return error instanceof AgentPostError ? error.reason : String(error);
+    }
+    return 'accepted';
+  };
+
+  it('opens a new chat marked as started by the agent and new, and appends to it', () => {
+    const ctx = setup(() => reply('ok'));
+    const { thread, remainingToday } = post(ctx, { title: 'Morgen-Briefing', text: 'Guten Morgen! **3 Aufgaben** sind fällig.' });
+    expect(thread).toMatchObject({ title: 'Morgen-Briefing', state: 'active', startedByAgent: true, unread: true });
+    expect(remainingToday).toBe(AGENT_POST_LIMITS.perDay - 1);
+    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content])).toEqual([['assistant', 'Guten Morgen! **3 Aufgaben** sind fällig.']]);
+    expect(ctx.chat.unreadCount()).toBe(1);
+
+    // Opening acknowledges it; a later post marks it new again.
+    expect(ctx.chat.updateThread(thread.id, { read: true }).unread).toBe(false);
+    expect(ctx.chat.unreadCount()).toBe(0);
+    expect(post(ctx, { threadId: thread.id, text: 'Nachtrag' }).thread.unread).toBe(true);
+    expect(ctx.chat.messages(thread.id)).toHaveLength(2);
+  });
+
+  it('never appends to chats the user started, nor to unknown chats or while the agent replies', async () => {
+    let release = () => {};
+    const ctx = setup(() => new Promise((resolve) => (release = () => resolve(reply('fertig')))));
+    const own = ctx.chat.createThread();
+    expect(refusal(() => post(ctx, { threadId: own.id, text: 'Hallo' }))).toBe('not_agent_thread');
+    expect(refusal(() => post(ctx, { threadId: 9999, text: 'Hallo' }))).toBe('thread_not_found');
+    expect(ctx.chat.messages(own.id)).toEqual([]);
+
+    const agentThread = post(ctx, { title: 'Überfällig', text: '3 Aufgaben seit 2 Wochen überfällig – aufräumen?' }).thread;
+    ctx.chat.startSend(agentThread.id, { content: 'Ja, zeig sie mir' });
+    expect(refusal(() => post(ctx, { threadId: agentThread.id, text: 'Noch etwas' }))).toBe('turn_in_progress');
+    release();
+    await ctx.chat.idle();
+  });
+
+  it('allows at most 10 agent messages per calendar day in Zurich', () => {
+    const ctx = setup(() => reply('ok'));
+    // 23:30 in Zurich on 28 November; one hour later is the next calendar day there.
+    const lateEvening = new Date('2026-11-28T22:30:00Z');
+    const afterMidnight = new Date('2026-11-28T23:30:00Z');
+    const { thread } = post(ctx, { title: 'Briefing', text: '1' }, lateEvening);
+    for (let i = 2; i <= 10; i++) post(ctx, { threadId: thread.id, text: String(i) }, lateEvening);
+    expect(refusal(() => post(ctx, { threadId: thread.id, text: '11' }, lateEvening))).toBe('daily_limit');
+    expect(refusal(() => post(ctx, { title: 'Neu', text: '11' }, lateEvening))).toBe('daily_limit');
+    expect(post(ctx, { threadId: thread.id, text: 'neuer Tag' }, afterMidnight).remainingToday).toBe(9);
+  });
+
+  it('allows at most 3 unread agent chats before the user reads one', () => {
+    const ctx = setup(() => reply('ok'));
+    const threads = [1, 2, 3].map((i) => post(ctx, { title: `Hinweis ${i}`, text: 'Text' }).thread);
+    expect(refusal(() => post(ctx, { title: 'Hinweis 4', text: 'Text' }))).toBe('unread_limit');
+    // Appending to one that is already waiting is still fine.
+    expect(refusal(() => post(ctx, { threadId: threads[0]!.id, text: 'Nachtrag' }))).toBe('accepted');
+    ctx.chat.updateThread(threads[1]!.id, { read: true });
+    expect(refusal(() => post(ctx, { title: 'Hinweis 4', text: 'Text' }))).toBe('accepted');
+  });
+
+  it('revives settled chats, keeps snoozed chats snoozed and pinned chats pinned', () => {
+    const ctx = setup(() => reply('ok'));
+    const [settled, snoozed, pinned] = ['Erledigt', 'Schlummernd', 'Angeheftet'].map(
+      (title) => post(ctx, { title, text: 'Erste Nachricht' }).thread,
+    );
+    ctx.chat.updateThread(settled!.id, { settled: true });
+    ctx.chat.updateThread(snoozed!.id, { snoozedUntil: new Date(Date.now() + 60 * 60 * 1000).toISOString(), read: true });
+    ctx.chat.updateThread(pinned!.id, { pinned: true, read: true });
+
+    expect(post(ctx, { threadId: settled!.id, text: 'Wieder da?' }).thread).toMatchObject({ state: 'active', unread: true });
+    expect(post(ctx, { threadId: snoozed!.id, text: 'Später' }).thread).toMatchObject({ state: 'snoozed', unread: false });
+    expect(post(ctx, { threadId: pinned!.id, text: 'Oben' }).thread).toMatchObject({ state: 'pinned', unread: true });
+
+    // The snooze runs out: «Wieder da» as usual, with the agent's message already in the chat.
+    ctx.db.prepare('UPDATE chat_threads SET snoozed_until = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), snoozed!.id);
+    expect(ctx.chat.requireThread(snoozed!.id)).toMatchObject({ state: 'active', woke: true });
+    expect(ctx.chat.messages(snoozed!.id).map((m) => m.content)).toEqual(['Erste Nachricht', 'Später']);
+  });
+
+  it('sends the posted message in the history when the user replies, behind a short preface', async () => {
+    const ctx = setup(() => reply('Gern, hier sind sie.'));
+    const { thread } = post(ctx, { title: 'Überfällig', text: '3 Aufgaben seit 2 Wochen überfällig – aufräumen?' });
+    await ctx.chat.send(thread.id, { content: 'Ja, bitte' });
+    const sent = ctx.calls[0]!.body.messages;
+    expect(sent.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(sent[0]!.content).toContain('post_to_chat');
+    expect(sent[1]!.content).toBe('3 Aufgaben seit 2 Wochen überfällig – aufräumen?');
+    expect(ctx.chat.messages(thread.id).map((m) => m.role)).toEqual(['assistant', 'user', 'assistant']);
   });
 });

@@ -16,7 +16,7 @@ import {
   setSecurityHeaders,
 } from './core/security.js';
 import { serveStatic } from './core/static.js';
-import { createMcpHandler, MIN_TOKEN_LENGTH } from './mcp/server.js';
+import { createMcpHandler, MIN_TOKEN_LENGTH, postTokenUsable } from './mcp/server.js';
 import { createChatModule, type ChatModule } from './modules/chat/index.js';
 import { createCockpitModule } from './modules/cockpit/index.js';
 import { createFeedsModule, type FeedsModule, type Fetcher } from './modules/feeds/index.js';
@@ -70,6 +70,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     db,
     config.agent,
     { task: (id) => tasks.service.get(id), feedItem: (id) => feeds.service.getItem(id) },
+    config.timeZone,
     overrides.agentFetch,
   );
   const cockpit = createCockpitModule([tasks.cockpit, feeds.cockpit]);
@@ -135,7 +136,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     createMcpHandler({
       tasks: tasks.service,
       feeds: feeds.service,
+      chat: chat.service,
       token: config.mcpAuthToken,
+      postToken: config.mcpPostToken,
       allowedOrigins: config.mcpAllowedOrigins,
       exposeTaskNotes: config.mcpExposeTaskNotes,
       version,
@@ -176,6 +179,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       await listen(mcpServer, config.mcpPort);
       if (!config.mcpAuthToken || config.mcpAuthToken.length < MIN_TOKEN_LENGTH) {
         log.warn(`MCP endpoint disabled: MCP_AUTH_TOKEN missing or shorter than ${MIN_TOKEN_LENGTH} characters`);
+      }
+      if (config.mcpPostToken && !postTokenUsable(config.mcpAuthToken, config.mcpPostToken)) {
+        log.warn(`post_to_chat disabled: MCP_POST_TOKEN shorter than ${MIN_TOKEN_LENGTH} characters or equal to MCP_AUTH_TOKEN`);
       }
       feeds.scheduler.start();
       backup();

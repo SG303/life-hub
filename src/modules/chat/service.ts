@@ -2,7 +2,7 @@ import type { AgentConfig } from '../../config.js';
 import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
-import { nowIso } from '../../core/time.js';
+import { civilToday, nowIso } from '../../core/time.js';
 import { AgentError, type AgentClient, type AgentMessage } from './agent.js';
 
 export type ContextType = 'task' | 'feed_item';
@@ -26,6 +26,10 @@ export interface ChatThread {
   settledAt: string | null;
   /** False: never settle this thread automatically. */
   autoSettle: boolean;
+  /** Opened by an external agent over MCP (`post_to_chat`). */
+  startedByAgent: boolean;
+  /** An agent message the user has not seen yet («Neu»); only while active or pinned. */
+  unread: boolean;
 }
 
 export interface ThreadPatch {
@@ -35,6 +39,8 @@ export interface ThreadPatch {
   snoozedUntil?: string | null;
   settled?: boolean;
   autoSettle?: boolean;
+  /** True: the user has seen the thread, clearing «Neu». */
+  read?: boolean;
 }
 
 export interface ToolTraceStep {
@@ -78,6 +84,19 @@ export interface ChatContextProvider {
 }
 
 export const CHAT_LIMITS = { message: 8000, snapshot: 2000, reply: 20_000, title: 120 };
+/** Fixed guard rails for messages an external agent posts over MCP. */
+export const AGENT_POST_LIMITS = { perDay: 10, unreadThreads: 3 };
+
+/** Why `postFromAgent` refused a message; the MCP layer turns it into an agent-facing error. */
+export type AgentPostRefusal = 'thread_not_found' | 'not_agent_thread' | 'turn_in_progress' | 'daily_limit' | 'unread_limit';
+
+export class AgentPostError extends Error {
+  readonly reason: AgentPostRefusal;
+  constructor(reason: AgentPostRefusal) {
+    super(reason);
+    this.reason = reason;
+  }
+}
 /** Threads without activity for this long move to «Erledigt» unless pinned or opted out. */
 export const AUTO_SETTLE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -95,6 +114,8 @@ interface ThreadRow {
   settled_at: string | null;
   unsettled_at: string | null;
   auto_settle: number;
+  started_by_agent: number;
+  unread: number;
 }
 
 interface MessageRow {
@@ -103,6 +124,7 @@ interface MessageRow {
   role: MessageRole;
   content: string;
   tool_trace: string | null;
+  posted_by_agent: number;
   created_at: string;
 }
 
@@ -161,6 +183,10 @@ function parseToolTrace(raw: string | null): ToolTraceStep[] {
   }
 }
 
+/** Not stored: lets a chat start with the agent's own posted message while the history still begins with a user turn. */
+const AGENT_POST_PREFACE =
+  '[Life Hub: Diesen Chat hast du selbst über post_to_chat gestartet. Deine Nachricht folgt, danach antwortet die Person.]';
+
 const FEED_TYPE_LABEL: Record<string, string> = { news: 'News', video: 'Video', podcast: 'Podcast' };
 
 export class ChatService {
@@ -168,14 +194,16 @@ export class ChatService {
   private readonly agent: AgentClient;
   private readonly config: AgentConfig;
   private readonly context: ChatContextProvider;
+  private readonly timeZone: string;
   private readonly inFlight = new Map<number, ActiveTurn>();
   private agentToolSeq = 0;
 
-  constructor(db: Db, agent: AgentClient, config: AgentConfig, context: ChatContextProvider) {
+  constructor(db: Db, agent: AgentClient, config: AgentConfig, context: ChatContextProvider, timeZone: string) {
     this.db = db;
     this.agent = agent;
     this.config = config;
     this.context = context;
+    this.timeZone = timeZone;
   }
 
   private toThread(row: ThreadRow, now = Date.now()): ChatThread {
@@ -208,6 +236,8 @@ export class ChatService {
       woke: state === 'active' && snoozedUntil !== null,
       settledAt: state === 'settled' ? (row.settled_at ?? autoSettledAt) : null,
       autoSettle: row.auto_settle === 1,
+      startedByAgent: row.started_by_agent === 1,
+      unread: row.unread === 1 && (state === 'active' || state === 'pinned'),
     };
   }
 
@@ -244,8 +274,9 @@ export class ChatService {
         Object.assign(set, { snoozed_until: new Date(until).toISOString(), pinned_at: null, settled_at: null });
       }
     }
-    if (patch.settled === true) Object.assign(set, { settled_at: at, pinned_at: null, snoozed_until: null });
+    if (patch.settled === true) Object.assign(set, { settled_at: at, pinned_at: null, snoozed_until: null, unread: 0 });
     if (patch.settled === false) Object.assign(set, { settled_at: null, snoozed_until: null, unsettled_at: at });
+    if (patch.read === true) set.unread = 0;
     const columns = Object.keys(set);
     if (columns.length) {
       this.db
@@ -328,20 +359,80 @@ export class ChatService {
     this.db.prepare('DELETE FROM chat_threads WHERE id = ?').run(id);
   }
 
-  private insertMessage(threadId: number, role: MessageRole, content: string, toolTrace: ToolTraceStep[] = []): void {
-    const now = nowIso();
+  private insertMessage(
+    threadId: number,
+    role: MessageRole,
+    content: string,
+    options: { toolTrace?: ToolTraceStep[]; postedByAgent?: boolean; keepSnooze?: boolean; now?: Date } = {},
+  ): void {
+    const now = nowIso(options.now);
+    const toolTrace = options.toolTrace ?? [];
     const serializedTrace = toolTrace.length > 0 ? JSON.stringify(toolTrace) : null;
-    this.db.prepare('INSERT INTO chat_messages (thread_id, role, content, tool_trace, created_at) VALUES (?, ?, ?, ?, ?)').run(
-      threadId,
-      role,
-      content,
-      serializedTrace,
-      now,
-    );
+    this.db
+      .prepare('INSERT INTO chat_messages (thread_id, role, content, tool_trace, posted_by_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(threadId, role, content, serializedTrace, options.postedByAgent ? 1 : 0, now);
+    if (options.keepSnooze) {
+      this.db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(now, threadId);
+      return;
+    }
     // Any new message brings a snoozed or settled thread back to «Aktiv».
     this.db
       .prepare('UPDATE chat_threads SET updated_at = ?, snoozed_until = NULL, settled_at = NULL WHERE id = ?')
       .run(now, threadId);
+  }
+
+  /** Agent messages posted over MCP today (calendar day in the configured time zone). */
+  private postedToday(now: Date): number {
+    const today = civilToday(this.timeZone, now);
+    const since = new Date(now.getTime() - 2 * DAY_MS).toISOString();
+    const rows = this.db
+      .prepare('SELECT created_at FROM chat_messages WHERE posted_by_agent = 1 AND created_at >= ?')
+      .all(since) as unknown as { created_at: string }[];
+    return rows.filter((row) => civilToday(this.timeZone, new Date(row.created_at)) === today).length;
+  }
+
+  /** Number of agent-started chats marked «Neu», for the badge on the Chat tab and the posting limit. */
+  unreadCount(): number {
+    const rows = this.db.prepare('SELECT * FROM chat_threads WHERE unread = 1').all() as unknown as ThreadRow[];
+    return rows.filter((row) => this.toThread(row).unread).length;
+  }
+
+  /**
+   * Posts a message from an external agent (MCP `post_to_chat`): opens a new chat,
+   * or appends to a chat the agent started earlier. Stored as an assistant message.
+   * A snoozed chat stays snoozed; a settled one comes back to «Aktiv». Both new and
+   * revived chats are marked «Neu» until the user opens them.
+   */
+  postFromAgent(
+    input: { threadId?: number; title?: string; text: string },
+    now: Date = new Date(),
+  ): { thread: ChatThread; remainingToday: number } {
+    const posted = this.postedToday(now);
+    let threadId = input.threadId;
+    transaction(this.db, () => {
+      if (threadId === undefined) {
+        if (posted >= AGENT_POST_LIMITS.perDay) throw new AgentPostError('daily_limit');
+        if (this.unreadCount() >= AGENT_POST_LIMITS.unreadThreads) throw new AgentPostError('unread_limit');
+        const at = nowIso(now);
+        const title = (input.title ?? '').replace(/\s+/g, ' ').trim() || 'Nachricht vom Agenten';
+        const result = this.db
+          .prepare('INSERT INTO chat_threads (title, created_at, updated_at, started_by_agent, unread) VALUES (?, ?, ?, 1, 1)')
+          .run(cut(title, CHAT_LIMITS.title), at, at);
+        threadId = Number(result.lastInsertRowid);
+        this.insertMessage(threadId, 'assistant', cut(input.text, CHAT_LIMITS.message), { postedByAgent: true, now });
+        return;
+      }
+      const row = this.db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(threadId) as ThreadRow | undefined;
+      if (!row) throw new AgentPostError('thread_not_found');
+      if (!row.started_by_agent) throw new AgentPostError('not_agent_thread');
+      if (this.inFlight.has(threadId)) throw new AgentPostError('turn_in_progress');
+      if (posted >= AGENT_POST_LIMITS.perDay) throw new AgentPostError('daily_limit');
+      // A snoozed chat stays snoozed and shows «Wieder da» on waking; any other chat gets «Neu».
+      const snoozed = this.toThread(row, now.getTime()).state === 'snoozed';
+      this.insertMessage(threadId, 'assistant', cut(input.text, CHAT_LIMITS.message), { postedByAgent: true, keepSnooze: snoozed, now });
+      if (!snoozed) this.db.prepare('UPDATE chat_threads SET unread = 1 WHERE id = ?').run(threadId);
+    });
+    return { thread: this.requireThread(threadId!), remainingToday: AGENT_POST_LIMITS.perDay - posted - 1 };
   }
 
   /**
@@ -457,10 +548,18 @@ export class ChatService {
     }
   }
 
-  /** History sent upstream: user/assistant only, newest first within message and character budgets. */
+  /**
+   * History sent upstream: user/assistant only, newest first within message and character budgets.
+   * It starts with a user message; an agent-posted message at the start gets a short preface instead
+   * of being dropped, so the agent sees what it wrote.
+   */
   history(threadId: number): AgentMessage[] {
-    const all = this.messages(threadId).filter((message) => message.role !== 'error');
-    const picked: AgentMessage[] = [];
+    const all = (
+      this.db
+        .prepare("SELECT role, content, posted_by_agent FROM chat_messages WHERE thread_id = ? AND role != 'error' ORDER BY id ASC")
+        .all(threadId) as unknown as { role: 'user' | 'assistant'; content: string; posted_by_agent: number }[]
+    ).map((row) => ({ role: row.role, content: row.content, posted: row.posted_by_agent === 1 }));
+    const picked: (AgentMessage & { posted: boolean })[] = [];
     let chars = 0;
     for (let i = all.length - 1; i >= 0; i--) {
       const message = all[i]!;
@@ -468,11 +567,13 @@ export class ChatService {
       if (!isLatest && (picked.length >= this.config.maxHistoryMessages || chars + message.content.length > this.config.maxHistoryChars)) {
         break;
       }
-      picked.unshift({ role: message.role as 'user' | 'assistant', content: message.content });
+      picked.unshift(message);
       chars += message.content.length;
     }
-    while (picked.length > 1 && picked[0]!.role !== 'user') picked.shift();
-    return picked;
+    while (picked.length > 1 && picked[0]!.role !== 'user' && !picked[0]!.posted) picked.shift();
+    const history: AgentMessage[] = picked.map(({ role, content }) => ({ role, content }));
+    if (picked[0]?.role === 'assistant' && picked[0].posted) history.unshift({ role: 'user', content: AGENT_POST_PREFACE });
+    return history;
   }
 
   private runTurn(threadId: number): Promise<void> {
@@ -508,7 +609,7 @@ export class ChatService {
           },
         });
         const finalSteps = active.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' as const } : step));
-        if (this.threadExists(threadId)) this.insertMessage(threadId, 'assistant', cut(reply, CHAT_LIMITS.reply), finalSteps);
+        if (this.threadExists(threadId)) this.insertMessage(threadId, 'assistant', cut(reply, CHAT_LIMITS.reply), { toolTrace: finalSteps });
       } catch (error) {
         const agentError = error instanceof AgentError ? error : new AgentError('invalid');
         if (agentError.reason === 'timeout' || agentError.reason === 'unreachable') this.agent.markUnreachable();

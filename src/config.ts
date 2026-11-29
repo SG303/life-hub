@@ -11,6 +11,8 @@ export interface Config {
   allowedHosts: string[];
   trustedProxies: string[];
   mcpAuthToken: string | undefined;
+  /** Separate token that also allows `post_to_chat`; unset = the agent cannot write. */
+  mcpPostToken: string | undefined;
   mcpAllowedOrigins: string[];
   mcpExposeTaskNotes: boolean;
   agent: AgentConfig;
@@ -84,6 +86,7 @@ export function loadConfig(env: Env = process.env): Config {
     allowedHosts: list(env.ALLOWED_HOSTS).map((host) => host.toLowerCase()),
     trustedProxies: list(env.TRUSTED_PROXIES),
     mcpAuthToken: optional(env.MCP_AUTH_TOKEN),
+    mcpPostToken: optional(env.MCP_POST_TOKEN),
     mcpAllowedOrigins: list(env.MCP_ALLOWED_ORIGINS),
     mcpExposeTaskNotes: bool(env, 'MCP_EXPOSE_TASK_NOTES', true),
     agent: {
