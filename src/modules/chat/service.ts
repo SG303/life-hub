@@ -8,7 +8,8 @@ import { AgentError, type AgentClient, type AgentMessage } from './agent.js';
 export type ContextType = 'task' | 'feed_item';
 export type MessageRole = 'user' | 'assistant' | 'error';
 /** Where a thread shows up in the chat list. */
-export type ThreadState = 'pinned' | 'active' | 'snoozed' | 'settled';
+export const THREAD_STATES = ['pinned', 'active', 'snoozed', 'settled'] as const;
+export type ThreadState = (typeof THREAD_STATES)[number];
 
 export interface ChatThread {
   id: number;
@@ -60,6 +61,35 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+/** A past chat as the external agent sees it over MCP (`list_chats`, `get_chat`, `search_chats`). */
+export interface AgentChatSummary {
+  id: number;
+  title: string;
+  state: ThreadState;
+  createdAt: string;
+  lastActivityAt: string;
+  /** User and assistant messages only; error messages are never shown to the agent. */
+  messageCount: number;
+  context: { type: ContextType; id: number } | null;
+  startedByAgent: boolean;
+  unread: boolean;
+  preview: string | null;
+}
+
+export interface AgentChatMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  truncated: boolean;
+  postedByAgent: boolean;
+  createdAt: string;
+}
+
+export interface AgentChatHit {
+  chat: AgentChatSummary;
+  snippets: { messageId: number; role: 'user' | 'assistant'; text: string }[];
+}
+
 export type TurnEvent =
   | { type: 'snapshot'; text: string; steps: ToolTraceStep[] }
   | { type: 'delta'; text: string }
@@ -97,6 +127,8 @@ export class AgentPostError extends Error {
     this.reason = reason;
   }
 }
+/** Bounds for what the agent reads about past chats over MCP. */
+export const AGENT_READ_LIMITS = { preview: 160, message: 4000, snippet: 200, snippetsPerChat: 3 };
 /** Threads without activity for this long move to «Erledigt» unless pinned or opted out. */
 export const AUTO_SETTLE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -143,6 +175,9 @@ const KNOWN_TOOL_LABELS: Record<string, string> = {
   list_feed_items: 'Feeds abfragen',
   get_feed_item: 'Feed-Eintrag lesen',
   search: 'In Life Hub suchen',
+  list_chats: 'Chats abfragen',
+  get_chat: 'Chat lesen',
+  search_chats: 'In Chats suchen',
 };
 
 function cut(text: string, max: number): string {
@@ -186,6 +221,28 @@ function parseToolTrace(raw: string | null): ToolTraceStep[] {
 /** Not stored: lets a chat start with the agent's own posted message while the history still begins with a user turn. */
 const AGENT_POST_PREFACE =
   '[Life Hub: Diesen Chat hast du selbst über post_to_chat gestartet. Deine Nachricht folgt, danach antwortet die Person.]';
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+function flatCut(text: string, max: number): string {
+  return cut(text.replace(/\s+/g, ' ').trim(), max);
+}
+
+const TASK_SNAPSHOT_MARK = '\n\n---\n[Kontext: Aufgabe #';
+
+/**
+ * Message text the agent may read: with hidden task notes, the note line of an
+ * embedded «Agent fragen» task snapshot is cut off (it is always the snapshot's last line).
+ */
+function agentVisibleText(role: MessageRole, content: string, hideTaskNotes: boolean): string {
+  if (!hideTaskNotes || role !== 'user') return content;
+  const start = content.lastIndexOf(TASK_SNAPSHOT_MARK);
+  if (start < 0) return content;
+  const note = content.indexOf('\nNotiz: ', start);
+  return note < 0 ? content : content.slice(0, note);
+}
 
 const FEED_TYPE_LABEL: Record<string, string> = { news: 'News', video: 'Video', podcast: 'Podcast' };
 
@@ -304,6 +361,104 @@ export class ChatService {
       toolTrace: parseToolTrace(row.tool_trace),
       createdAt: row.created_at,
     }));
+  }
+
+  /** Chats the agent may read: every state, newest activity first, without chats whose turn is still running. */
+  private agentThreads(): ChatThread[] {
+    return this.listThreads(Number.MAX_SAFE_INTEGER).filter((thread) => !thread.pending);
+  }
+
+  private agentSummary(thread: ChatThread, hideTaskNotes: boolean): AgentChatSummary {
+    const stats = this.db
+      .prepare("SELECT COUNT(*) AS count, MAX(id) AS last FROM chat_messages WHERE thread_id = ? AND role != 'error'")
+      .get(thread.id) as { count: number; last: number | null };
+    const last =
+      stats.last === null ? undefined : (this.db.prepare('SELECT * FROM chat_messages WHERE id = ?').get(stats.last) as unknown as MessageRow);
+    return {
+      id: thread.id,
+      title: thread.title,
+      state: thread.state,
+      createdAt: thread.createdAt,
+      lastActivityAt: thread.updatedAt,
+      messageCount: stats.count,
+      context: thread.contextType && thread.contextRefId !== null ? { type: thread.contextType, id: thread.contextRefId } : null,
+      startedByAgent: thread.startedByAgent,
+      unread: thread.unread,
+      preview: last ? flatCut(agentVisibleText(last.role, last.content, hideTaskNotes), AGENT_READ_LIMITS.preview) : null,
+    };
+  }
+
+  /** `list_chats`: read-only, never changes «Neu». */
+  agentChats(filter: { state?: ThreadState; limit: number; offset: number; hideTaskNotes: boolean }): {
+    items: AgentChatSummary[];
+    total: number;
+  } {
+    const threads = this.agentThreads().filter((thread) => !filter.state || thread.state === filter.state);
+    return {
+      items: threads.slice(filter.offset, filter.offset + filter.limit).map((thread) => this.agentSummary(thread, filter.hideTaskNotes)),
+      total: threads.length,
+    };
+  }
+
+  /** `get_chat`: newest messages first page by page, chronological within a page. Undefined for missing or running chats. */
+  agentChat(
+    id: number,
+    options: { limit: number; offset: number; hideTaskNotes: boolean },
+  ): { chat: AgentChatSummary; items: AgentChatMessage[]; total: number } | undefined {
+    const row = this.db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id) as ThreadRow | undefined;
+    if (!row) return undefined;
+    const thread = this.toThread(row);
+    if (thread.pending) return undefined;
+    const chat = this.agentSummary(thread, options.hideTaskNotes);
+    const rows = this.db
+      .prepare("SELECT * FROM chat_messages WHERE thread_id = ? AND role != 'error' ORDER BY id DESC LIMIT ? OFFSET ?")
+      .all(id, options.limit, options.offset) as unknown as MessageRow[];
+    const items = rows.reverse().map((message) => {
+      const text = agentVisibleText(message.role, message.content, options.hideTaskNotes);
+      const truncated = text.length > AGENT_READ_LIMITS.message;
+      return {
+        id: message.id,
+        role: message.role as 'user' | 'assistant',
+        content: truncated ? cut(text, AGENT_READ_LIMITS.message) : text,
+        truncated,
+        postedByAgent: message.posted_by_agent === 1,
+        createdAt: message.created_at,
+      };
+    });
+    return { chat, items, total: chat.messageCount };
+  }
+
+  /** `search_chats`: case-insensitive substring match on titles and visible message text. */
+  searchAgentChats(query: string, options: { limit: number; hideTaskNotes: boolean }): { items: AgentChatHit[]; total: number } {
+    const needle = query.toLowerCase();
+    const rows = this.db
+      .prepare("SELECT * FROM chat_messages WHERE role != 'error' AND content LIKE ? ESCAPE '\\' ORDER BY id DESC")
+      .all(`%${escapeLike(query)}%`) as unknown as MessageRow[];
+    const snippets = new Map<number, AgentChatHit['snippets']>();
+    for (const row of rows) {
+      const text = agentVisibleText(row.role, row.content, options.hideTaskNotes);
+      const at = text.toLowerCase().indexOf(needle);
+      if (at < 0) continue;
+      const list = snippets.get(row.thread_id) ?? [];
+      snippets.set(row.thread_id, list);
+      if (list.length >= AGENT_READ_LIMITS.snippetsPerChat) continue;
+      const start = Math.max(0, at - Math.floor((AGENT_READ_LIMITS.snippet - query.length) / 2));
+      const end = Math.min(text.length, start + AGENT_READ_LIMITS.snippet);
+      const excerpt = text.slice(start, end).replace(/\s+/g, ' ').trim();
+      list.push({
+        messageId: row.id,
+        role: row.role as 'user' | 'assistant',
+        text: `${start > 0 ? '…' : ''}${excerpt}${end < text.length ? '…' : ''}`,
+      });
+    }
+    const matches = this.agentThreads().filter((thread) => snippets.has(thread.id) || thread.title.toLowerCase().includes(needle));
+    return {
+      items: matches.slice(0, options.limit).map((thread) => ({
+        chat: this.agentSummary(thread, options.hideTaskNotes),
+        snippets: snippets.get(thread.id) ?? [],
+      })),
+      total: matches.length,
+    };
   }
 
   /** Bounded plain-text snapshot of a task or feed item for `Agent fragen`. */

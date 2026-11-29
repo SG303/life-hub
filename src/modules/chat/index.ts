@@ -7,6 +7,9 @@ import { chatRoutes } from './routes.js';
 import { ChatService, type ChatContextProvider } from './service.js';
 
 export type {
+  AgentChatHit,
+  AgentChatMessage,
+  AgentChatSummary,
   AgentPostRefusal,
   ChatContextProvider,
   ChatMessage,
@@ -17,7 +20,7 @@ export type {
   ToolTraceStep,
   TurnEvent,
 } from './service.js';
-export { AGENT_POST_LIMITS, AgentPostError, AUTO_SETTLE_DAYS, CHAT_LIMITS, ChatService } from './service.js';
+export { AGENT_POST_LIMITS, AGENT_READ_LIMITS, AgentPostError, AUTO_SETTLE_DAYS, CHAT_LIMITS, ChatService, THREAD_STATES } from './service.js';
 export { AgentClient, type AgentStreamCallbacks } from './agent.js';
 
 export interface ChatModule {

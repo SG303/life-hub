@@ -329,6 +329,24 @@ describe('OpenAI-compatible status', () => {
 });
 
 describe('SSE streaming and live tool trace', () => {
+  it('labels agent-reported Life Hub chat tools in German', async () => {
+    const names = ['life_hub__list_chats', 'mcp.get_chat', 'life-hub-search_chats'];
+    const ctx = setup(() =>
+      sseResponse([
+        ...names.map((name, index) => sseData({ choices: [{ delta: { tool_calls: [{ index, id: `call_${index}`, function: { name } }] } }] })),
+        sseData({ choices: [{ delta: { content: 'Fertig' } }] }),
+        sseData('[DONE]'),
+      ]),
+    );
+    const thread = ctx.chat.createThread();
+    await ctx.chat.send(thread.id, { content: 'Was hatten wir besprochen?' });
+    expect(ctx.chat.messages(thread.id).at(-1)!.toolTrace.map((step) => [step.tool, step.label])).toEqual([
+      ['list_chats', 'Chats abfragen'],
+      ['get_chat', 'Chat lesen'],
+      ['search_chats', 'In Chats suchen'],
+    ]);
+  });
+
   it('streams OpenAI SSE deltas and optional SSE tool calls, persisting tool trace without sending it in history', async () => {
     const ctx = setup((call) => {
       if (call.body.messages.length === 1) {

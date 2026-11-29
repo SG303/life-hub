@@ -141,6 +141,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       postToken: config.mcpPostToken,
       allowedOrigins: config.mcpAllowedOrigins,
       exposeTaskNotes: config.mcpExposeTaskNotes,
+      exposeChats: config.mcpExposeChats,
       version,
       onToolCall: (event) => chat.service.recordMcpTool(event),
     })(req, res).catch((error: unknown) => failRequest(res, error));

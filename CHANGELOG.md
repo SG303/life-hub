@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-11-29
+
+### Added
+
+- **Chat** remembers across conversations: the agent can now list, read and search your earlier chats in Life Hub through the new read-only MCP tools `list_chats`, `get_chat` and `search_chats`, so it can pick up what you discussed before. It sees your messages and its replies in all chat states, but no error messages, no tool trace and not the chat it is answering right now; reading never clears **Neu**. Each read appears in the tool trace, for example «Chats gelesen (12)» or «Suche in Chats nach «Velo» (2 Treffer)». Hidden task notes (`MCP_EXPOSE_TASK_NOTES=false`) stay hidden in chats too, and `MCP_EXPOSE_CHATS=false` turns the tools off.
+
 ## [0.15.0] - 2026-11-29
 
 ### Changed
@@ -151,7 +157,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/SG303/life-hub/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/SG303/life-hub/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/SG303/life-hub/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/SG303/life-hub/compare/v0.12.0...v0.13.0
