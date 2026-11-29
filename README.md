@@ -17,7 +17,7 @@ Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feed
 | **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom. **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **Vom Agenten** and **Neu** until opened, and the Chat button in the dock shows how many are waiting. |
 | **Mehr** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Links öffnen**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); connect other self-hosted apps under **Verbundene Apps** (currently Scio: on/off, address, **Verbindung prüfen**); shows the version and agent status. The old `/quellen` address redirects here. |
 
-The agent reads Life Hub through a separate, token-protected **MCP endpoint** (stateless Streamable HTTP, read-only tools `list_tasks`, `get_task`, `list_feed_items`, `get_feed_item`, `search`). The only writing tool, `post_to_chat`, is available only with its own token (see [Agent posts](#agent-posts-post_to_chat)).
+The agent reads Life Hub through a separate, token-protected **MCP endpoint** (stateless Streamable HTTP, read-only tools `list_tasks`, `get_task`, `list_feed_items`, `get_feed_item`, `search`, and `list_chats`, `get_chat`, `search_chats` so it can pick up earlier conversations). The only writing tool, `post_to_chat`, is available only with its own token (see [Agent posts](#agent-posts-post_to_chat)).
 
 ## Setup
 
@@ -59,6 +59,12 @@ Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Prox
 
 Privacy: tasks and feed items the agent reads may be sent to the LLM provider the agent uses. Set `MCP_EXPOSE_TASK_NOTES=false` to hide task notes from the agent.
 
+#### Earlier chats (`list_chats`, `get_chat`, `search_chats`)
+
+The agent can read chats stored in Life Hub to pick up earlier conversations. It sees chats in all states (Angeheftet, Aktiv, Schlummernd, Erledigt) with your messages and its replies, never error messages or the stored tool trace. A chat whose reply is still running (usually the current one) is left out. Reads are bounded: up to 50 chats or messages per page, messages cut at 4000 characters, search results with at most 3 short snippets per chat. Reading never clears **Neu**. With `MCP_EXPOSE_TASK_NOTES=false`, task notes in «Agent fragen» snapshots are left out too and cannot be found by search. Each read shows up in the tool trace (for example «Chats gelesen (12)»).
+
+Chat content already went to the agent's LLM provider when you chatted; if you switch to another provider, these tools can send earlier chats there as well. Set `MCP_EXPOSE_CHATS=false` to turn them off.
+
 #### Agent posts (`post_to_chat`)
 
 A scheduled agent job can write to you in Life Hub, for example a morning briefing or a reminder about overdue tasks. You reply in the chat as usual; the reply goes through `AGENT_*` like any other turn.
@@ -83,6 +89,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `MCP_POST_TOKEN` | – | Separate bearer token (≥ 32 characters, not equal to `MCP_AUTH_TOKEN`) that also allows `post_to_chat`. Unset: the agent cannot write. |
 | `MCP_ALLOWED_ORIGINS` | – | Browser origins allowed on `/mcp` (agents usually send none). |
 | `MCP_EXPOSE_TASK_NOTES` | `true` | Include task notes in MCP results. |
+| `MCP_EXPOSE_CHATS` | `true` | Offer the read-only chat tools `list_chats`, `get_chat` and `search_chats`. |
 | `AGENT_BASE_URL`, `AGENT_API_KEY`, `AGENT_MODEL` | – | OpenAI-compatible chat endpoint. Never stored in the database or sent to the browser. |
 | `AGENT_TIMEOUT_MS` | `120000` | Timeout per chat turn. |
 | `AGENT_MAX_HISTORY_MESSAGES` / `AGENT_MAX_HISTORY_CHARS` | `20` / `24000` | History sent per request. |

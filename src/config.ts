@@ -15,6 +15,8 @@ export interface Config {
   mcpPostToken: string | undefined;
   mcpAllowedOrigins: string[];
   mcpExposeTaskNotes: boolean;
+  /** Offer the read-only chat tools (`list_chats`, `get_chat`, `search_chats`). */
+  mcpExposeChats: boolean;
   agent: AgentConfig;
   feeds: FeedConfig;
   backupKeep: number;
@@ -89,6 +91,7 @@ export function loadConfig(env: Env = process.env): Config {
     mcpPostToken: optional(env.MCP_POST_TOKEN),
     mcpAllowedOrigins: list(env.MCP_ALLOWED_ORIGINS),
     mcpExposeTaskNotes: bool(env, 'MCP_EXPOSE_TASK_NOTES', true),
+    mcpExposeChats: bool(env, 'MCP_EXPOSE_CHATS', true),
     agent: {
       baseUrl: optional(env.AGENT_BASE_URL)?.replace(/\/+$/, ''),
       apiKey: optional(env.AGENT_API_KEY),

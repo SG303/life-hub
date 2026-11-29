@@ -8,7 +8,7 @@ interface Turn {
   authorization: string;
   model: string;
   messages: { role: string; content: string }[];
-  mcp: { tools: string[]; openTasks: string[]; feedItems: string[] } | { error: string };
+  mcp: { tools: string[]; openTasks: string[]; feedItems: string[]; chats: string[] } | { error: string };
 }
 
 async function turns(): Promise<Turn[]> {
@@ -64,11 +64,14 @@ test('Agent fragen on a task and a feed item; the agent reads live data over MCP
   expect(userMessage.role).toBe('user');
   expect(userMessage.content).toMatch(/^Was soll ich zuerst erledigen\?\n\n---\n\[Kontext: Aufgabe #\d+\]/);
   expect('error' in turn.mcp ? turn.mcp.error : turn.mcp.tools.sort()).toEqual([
+    'get_chat',
     'get_feed_item',
     'get_task',
+    'list_chats',
     'list_feed_items',
     'list_tasks',
     'search',
+    'search_chats',
   ]);
 
   // Sanitized rendering: no script, no images, no javascript: links, safe external link.
@@ -241,6 +244,11 @@ test('streams replies live with MCP tool trace, reconnects on reload and chat sw
   const liveTrace = page.getByTestId('live-tool-trace');
   await expect(liveTrace).toContainText('Offene Aufgaben gelesen');
   await expect(liveTrace).toContainText('Feeds gelesen');
+  await expect(liveTrace).toContainText('Chats gelesen (');
+  // The agent sees earlier chats over MCP, but not the chat it is answering right now.
+  const streamTurn = (await turns()).at(-1)!;
+  expect('error' in streamTurn.mcp ? streamTurn.mcp.error : streamTurn.mcp.chats).toContain(`Nebenthema ${tag}`);
+  expect('error' in streamTurn.mcp ? [] : streamTurn.mcp.chats).not.toContain(`Stream-Test ${tag}`);
   const streaming = page.getByTestId('message-assistant-streaming');
   await expect(streaming).toContainText('Antwort vom Test-Agenten.');
   await expect(streaming).not.toContainText('Deine Nachricht beginnt mit:');
@@ -274,6 +282,7 @@ test('streams replies live with MCP tool trace, reconnects on reload and chat sw
   await expect(trace).toHaveAttribute('open', '');
   await expect(trace).toContainText('Offene Aufgaben gelesen');
   await expect(trace).toContainText('Feeds gelesen');
+  await expect(trace).toContainText('Chats gelesen (');
 
   // Persisted trace survives reload and starts collapsed again.
   await page.reload();

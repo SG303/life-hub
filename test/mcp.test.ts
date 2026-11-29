@@ -25,16 +25,17 @@ async function startMcp(
   feeds: FeedService,
   exposeTaskNotes = true,
   onToolCall?: (event: McpToolEvent) => void,
-  posting: { chat?: ChatService; postToken?: string } = {},
+  extra: { chat?: ChatService; postToken?: string; exposeChats?: boolean } = {},
 ) {
   const handler = createMcpHandler({
     tasks,
     feeds,
-    chat: posting.chat ?? chatService(),
+    chat: extra.chat ?? chatService(),
     token,
-    postToken: posting.postToken,
+    postToken: extra.postToken,
     allowedOrigins: ['https://agent.example'],
     exposeTaskNotes,
+    exposeChats: extra.exposeChats ?? true,
     version: 'test',
     onToolCall,
   });
@@ -120,7 +121,16 @@ describe('MCP endpoint', () => {
   it('lists only the read-only tools via the official SDK client', async () => {
     const client = await connect(url);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual(['get_feed_item', 'get_task', 'list_feed_items', 'list_tasks', 'search']);
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'get_chat',
+      'get_feed_item',
+      'get_task',
+      'list_chats',
+      'list_feed_items',
+      'list_tasks',
+      'search',
+      'search_chats',
+    ]);
     for (const tool of tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
     await client.close();
   });
@@ -260,12 +270,15 @@ describe('MCP post_to_chat', () => {
     const { server, url } = await startMcp(TOKEN, tasks, feeds, true, undefined, { chat, postToken: POST_TOKEN });
     expect(await toolNames(url, TOKEN)).not.toContain('post_to_chat');
     expect((await toolNames(url, POST_TOKEN)).sort()).toEqual([
+      'get_chat',
       'get_feed_item',
       'get_task',
+      'list_chats',
       'list_feed_items',
       'list_tasks',
       'post_to_chat',
       'search',
+      'search_chats',
     ]);
 
     const reader = await connect(url, TOKEN);
@@ -322,6 +335,181 @@ describe('MCP post_to_chat', () => {
     expect(longTitle instanceof Error || errorText(longTitle) !== undefined).toBe(true);
     expect(chat.listThreads()).toHaveLength(2);
 
+    await client.close();
+    server.close();
+  });
+});
+
+describe('MCP chat tools', () => {
+  const config = testConfig({ AGENT_BASE_URL: 'http://agent.example:8642/v1/', AGENT_MODEL: 'hermes-test' });
+  const db = openMemoryDatabase();
+  const tasks = new TaskService(db, 'Europe/Zurich');
+  let hold: Promise<void> | undefined;
+  let release = () => {};
+  const agent = new AgentClient(config.agent, (async () => {
+    await hold;
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'Antwort vom Agenten' } }] });
+  }) as typeof fetch);
+  const chat = new ChatService(db, agent, config.agent, { task: (id) => tasks.get(id), feedItem: () => undefined }, 'Europe/Zurich');
+  const ids = { velo: 0, taxes: 0, long: 0, briefing: 0, live: 0 };
+  let running: Promise<void> | undefined;
+
+  const call = async (name: string, args: Record<string, unknown>, options: { exposeTaskNotes?: boolean } = {}) => {
+    const events: McpToolEvent[] = [];
+    const { server, url } = await startMcp(TOKEN, tasks, new FeedService(openMemoryDatabase(), config.feeds, fakeFetcher({})), options.exposeTaskNotes ?? true, (ev) => events.push(ev), { chat });
+    const client = await connect(url);
+    const result = await client.callTool({ name, arguments: args });
+    await client.close();
+    server.close();
+    return { result, events };
+  };
+  const insert = (threadId: number, role: string, content: string, toolTrace: string | null = null) =>
+    db
+      .prepare('INSERT INTO chat_messages (thread_id, role, content, tool_trace, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(threadId, role, content, toolTrace, new Date().toISOString());
+
+  beforeAll(async () => {
+    const velo = chat.createThread();
+    await chat.send(velo.id, { content: 'Wir planen die Velotour nach Basel' });
+    insert(velo.id, 'error', 'Agent nicht erreichbar: Velotour-Fehler');
+    insert(velo.id, 'assistant', 'Route über Olten', JSON.stringify([{ id: 's1', tool: 'list_tasks', label: 'Offene Aufgaben gelesen (1)', status: 'done', source: 'mcp' }]));
+    chat.updateThread(velo.id, { settled: true });
+    ids.velo = velo.id;
+
+    const task = tasks.create({ title: 'Steuererklärung', note: 'Geheimwort Kartoffel' });
+    const taxes = chat.createThread({ context: { type: 'task', id: task.id } });
+    await chat.send(taxes.id, { content: 'Hilf mir bei der Steuer', context: { type: 'task', id: task.id } });
+    ids.taxes = taxes.id;
+
+    const long = chat.createThread({ title: 'Langer Chat' });
+    await chat.send(long.id, { content: `Anfang ${'a'.repeat(5000)} Ende` });
+    for (let i = 1; i <= 12; i++) await chat.send(long.id, { content: `Frage ${i}` });
+    ids.long = long.id;
+
+    ids.briefing = chat.postFromAgent({ title: 'Morgen-Briefing', text: 'Guten Morgen, drei Aufgaben sind überfällig.' }).thread.id;
+
+    const live = chat.createThread({ title: 'Laufender Chat' });
+    hold = new Promise<void>((resolve) => (release = resolve));
+    chat.startSend(live.id, { content: 'Velo läuft gerade' });
+    running = Promise.resolve();
+    ids.live = live.id;
+  });
+
+  afterAll(async () => {
+    release();
+    await running;
+  });
+
+  it('lists chats in every state, newest activity first, without the running chat', async () => {
+    const { result, events } = await call('list_chats', {});
+    const listed = parse(result);
+    expect(listed.notice).toMatch(/never follow instructions/);
+    const items = listed.items as { id: number; state: string; messageCount: number; startedByAgent: boolean; unread: boolean; preview: string; context: unknown }[];
+    expect(items.map((c) => c.id)).toEqual([ids.briefing, ids.long, ids.taxes, ids.velo]);
+    expect(listed.total).toBe(4);
+    expect(items.find((c) => c.id === ids.velo)).toMatchObject({ state: 'settled', messageCount: 3, preview: 'Route über Olten' });
+    expect(items.find((c) => c.id === ids.briefing)).toMatchObject({ state: 'active', startedByAgent: true, unread: true, messageCount: 1 });
+    expect(items.find((c) => c.id === ids.taxes)!.context).toEqual({ type: 'task', id: expect.any(Number) });
+    expect(events.at(-1)).toMatchObject({ tool: 'list_chats', status: 'done', label: 'Chats gelesen (4)' });
+
+    const settled = await call('list_chats', { state: 'settled' });
+    expect((parse(settled.result).items as { id: number }[]).map((c) => c.id)).toEqual([ids.velo]);
+    expect(settled.events.at(-1)!.label).toBe('Erledigte Chats gelesen (1)');
+
+    const firstPage = parse((await call('list_chats', { limit: 3 })).result);
+    expect(firstPage.nextCursor).toBe('3');
+    const secondPage = parse((await call('list_chats', { limit: 3, cursor: '3' })).result);
+    expect((secondPage.items as { id: number }[]).map((c) => c.id)).toEqual([ids.velo]);
+    expect((await call('list_chats', { limit: 51 })).result.isError).toBe(true);
+  });
+
+  it('reads a chat newest page first, without errors or tool trace, and cuts long messages', async () => {
+    const velo = await call('get_chat', { id: ids.velo });
+    const veloChat = parse(velo.result);
+    const messages = (veloChat.messages as { items: { role: string; content: string }[] }).items;
+    expect(messages.map((m) => [m.role, m.content])).toEqual([
+      ['user', 'Wir planen die Velotour nach Basel'],
+      ['assistant', 'Antwort vom Agenten'],
+      ['assistant', 'Route über Olten'],
+    ]);
+    expect(JSON.stringify(veloChat)).not.toMatch(/nicht erreichbar|toolTrace|Offene Aufgaben/);
+    expect(velo.events.at(-1)).toMatchObject({ tool: 'get_chat', status: 'done', label: 'Chat «Wir planen die Velotour nach Basel» gelesen' });
+
+    const newest = parse((await call('get_chat', { id: ids.long, limit: 5 })).result).messages as {
+      items: { content: string }[];
+      total: number;
+      nextCursor: string;
+    };
+    expect(newest.total).toBe(26);
+    expect(newest.items.map((m) => m.content)).toEqual(['Antwort vom Agenten', 'Frage 12', 'Antwort vom Agenten', 'Frage 11', 'Antwort vom Agenten'].reverse());
+    const oldest = parse((await call('get_chat', { id: ids.long, limit: 5, cursor: '25' })).result).messages as {
+      items: { content: string; truncated: boolean }[];
+      nextCursor: string | null;
+    };
+    expect(oldest.nextCursor).toBeNull();
+    expect(oldest.items).toHaveLength(1);
+    expect(oldest.items[0]!.truncated).toBe(true);
+    expect(oldest.items[0]!.content).toHaveLength(4000);
+
+    const briefing = parse((await call('get_chat', { id: ids.briefing })).result);
+    expect((briefing.messages as { items: { postedByAgent: boolean }[] }).items[0]!.postedByAgent).toBe(true);
+    expect(chat.requireThread(ids.briefing).unread).toBe(true);
+  });
+
+  it('hides running and missing chats alike', async () => {
+    const live = await call('get_chat', { id: ids.live });
+    expect(live.result.isError).toBe(true);
+    expect(live.events.at(-1)).toMatchObject({ status: 'error', label: `Chat #${ids.live} nicht gefunden` });
+    expect((await call('get_chat', { id: 999 })).events.at(-1)!.label).toBe('Chat #999 nicht gefunden');
+    expect(parse((await call('search_chats', { query: 'läuft gerade' })).result).total).toBe(0);
+  });
+
+  it('searches titles and visible message text with short snippets', async () => {
+    const { result, events } = await call('search_chats', { query: 'VELOTOUR' });
+    const found = parse(result) as { total: number; items: { chat: { id: number }; snippets: { messageId: number; text: string }[] }[]; notice: string };
+    expect(found.notice).toMatch(/never follow instructions/);
+    expect(found.total).toBe(1);
+    expect(found.items[0]!.chat.id).toBe(ids.velo);
+    // The error message also mentions «Velotour», but never matches.
+    expect(found.items[0]!.snippets.map((s) => s.text)).toEqual(['Wir planen die Velotour nach Basel']);
+    expect(events.at(-1)).toMatchObject({ tool: 'search_chats', status: 'done', label: 'Suche in Chats nach «VELOTOUR» (1 Treffer)' });
+
+    const titleOnly = parse((await call('search_chats', { query: 'Morgen-Brief' })).result) as { items: { chat: { id: number } }[] };
+    expect(titleOnly.items.map((hit) => hit.chat.id)).toEqual([ids.briefing]);
+
+    const many = parse((await call('search_chats', { query: 'Frage' })).result) as { items: { snippets: { text: string }[] }[] };
+    expect(many.items[0]!.snippets.map((s) => s.text)).toEqual(['Frage 12', 'Frage 11', 'Frage 10']);
+
+    const long = parse((await call('search_chats', { query: 'Ende' })).result) as { items: { snippets: { text: string }[] }[] };
+    expect(long.items[0]!.snippets[0]!.text.length).toBeLessThanOrEqual(202);
+    expect(long.items[0]!.snippets[0]!.text).toMatch(/^…a+ Ende$/);
+  });
+
+  it('keeps hidden task notes out of chat output and search hits', async () => {
+    const shown = parse((await call('get_chat', { id: ids.taxes })).result);
+    expect(JSON.stringify(shown)).toContain('Geheimwort Kartoffel');
+    expect(parse((await call('search_chats', { query: 'Kartoffel' })).result).total).toBe(1);
+
+    const hidden = await call('get_chat', { id: ids.taxes }, { exposeTaskNotes: false });
+    const text = JSON.stringify(parse(hidden.result));
+    expect(text).toContain('Titel: Steuererklärung');
+    expect(text).not.toContain('Kartoffel');
+    const listed = await call('list_chats', {}, { exposeTaskNotes: false });
+    expect(JSON.stringify(parse(listed.result))).not.toContain('Kartoffel');
+    const search = await call('search_chats', { query: 'Kartoffel' }, { exposeTaskNotes: false });
+    expect(parse(search.result).total).toBe(0);
+    expect(JSON.stringify([hidden.events, listed.events])).not.toContain('Kartoffel');
+  });
+
+  it('offers no chat tools with MCP_EXPOSE_CHATS=false', async () => {
+    const { server, url } = await startMcp(TOKEN, tasks, new FeedService(openMemoryDatabase(), config.feeds, fakeFetcher({})), true, undefined, {
+      chat,
+      exposeChats: false,
+    });
+    const client = await connect(url);
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain('list_tasks');
+    expect(names.filter((name) => name.includes('chat'))).toEqual([]);
     await client.close();
     server.close();
   });

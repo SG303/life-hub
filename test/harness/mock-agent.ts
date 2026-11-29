@@ -14,7 +14,7 @@ export interface RecordedTurn {
   authorization: string | undefined;
   model: string;
   messages: { role: string; content: string }[];
-  mcp: { tools: string[]; openTasks: string[]; feedItems: string[] } | { error: string };
+  mcp: { tools: string[]; openTasks: string[]; feedItems: string[]; chats: string[] } | { error: string };
 }
 
 /** Payloads the UI must render inertly. */
@@ -37,11 +37,13 @@ async function readMcp(options: MockAgentOptions): Promise<RecordedTurn['mcp']> 
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
     const tasks = await client.callTool({ name: 'list_tasks', arguments: { status: 'open', limit: 20 } });
     const items = await client.callTool({ name: 'list_feed_items', arguments: { limit: 5 } });
+    const chats = await client.callTool({ name: 'list_chats', arguments: { limit: 50 } });
     const text = (result: unknown) => JSON.parse((result as { content: { text: string }[] }).content[0]!.text);
     return {
       tools,
       openTasks: (text(tasks).items as { title: string }[]).map((task) => task.title),
       feedItems: (text(items).items as { title: string }[]).map((item) => item.title),
+      chats: (text(chats).items as { title: string }[]).map((chat) => chat.title),
     };
   } catch (error) {
     return { error: String(error) };
