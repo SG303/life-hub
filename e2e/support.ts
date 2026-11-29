@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 export const BASE = 'https://127.0.0.1:4643';
 export const CONTROL = 'http://127.0.0.1:4610/__control';
@@ -7,6 +7,14 @@ export const CONTROL = 'http://127.0.0.1:4610/__control';
 export async function fixturesForApp(): Promise<string> {
   const info = (await (await fetch(`${CONTROL}/info`)).json()) as { fixturesForApp: string };
   return info.fixturesForApp;
+}
+
+/** Opens the ⋯ action sheet of a task or feed entry and returns it. */
+export async function openActions(page: Page, row: Locator): Promise<Locator> {
+  await row.getByRole('button', { name: /^Aktionen:/ }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toBeVisible();
+  return sheet;
 }
 
 export async function control(path: string, body?: unknown): Promise<unknown> {

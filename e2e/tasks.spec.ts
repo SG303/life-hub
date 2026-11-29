@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addTask, civilToday, control, nav } from './support.ts';
+import { addTask, civilToday, control, nav, openActions } from './support.ts';
 
 test('creates, edits, filters, completes and deletes tasks; they survive a restart and show on Heute', async ({ page }, info) => {
   const tag = `${info.project.name}-${Date.now()}`;
@@ -18,7 +18,7 @@ test('creates, edits, filters, completes and deletes tasks; they survive a resta
   await expect(bike).toBeVisible();
 
   // Edit.
-  await bike.getByRole('button', { name: /^Bearbeiten/ }).click();
+  await (await openActions(page, bike)).getByRole('button', { name: 'Bearbeiten' }).click();
   await page.getByLabel('Titel').fill(`Velo service ${tag}`);
   await page.getByLabel('Notiz').fill('Kette ölen');
   await page.getByRole('button', { name: 'Speichern' }).click();
@@ -39,7 +39,7 @@ test('creates, edits, filters, completes and deletes tasks; they survive a resta
 
   // Delete.
   const doomed = page.getByTestId('task').filter({ hasText: `Velo service ${tag}` });
-  await doomed.getByRole('button', { name: /^Löschen:/ }).click();
+  await (await openActions(page, doomed)).getByRole('button', { name: 'Löschen' }).click();
   await doomed.getByRole('button', { name: 'Löschen', exact: true }).click();
   await expect(page.getByTestId('task').filter({ hasText: `Velo service ${tag}` })).toHaveCount(0);
 

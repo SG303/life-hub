@@ -62,3 +62,21 @@ test('home-screen shortcuts open a new chat, a new task and the feeds', async ({
   await page.goto(url('Feeds'));
   await expect(page.getByRole('heading', { name: 'Feeds', level: 1 })).toBeVisible();
 });
+
+test('Darstellung under Mehr pins light or dark on this device and survives a reload', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/mehr');
+  const choice = page.getByRole('group', { name: 'Darstellung' });
+  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const light = await background();
+
+  await choice.getByRole('button', { name: 'Dunkel' }).click();
+  await expect(choice.getByRole('button', { name: 'Dunkel' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await background()).not.toBe(light);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  await choice.getByRole('button', { name: 'System' }).click();
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme', /./);
+  expect(await background()).toBe(light);
+});

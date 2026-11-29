@@ -98,7 +98,7 @@
     height: 2.1rem;
     border-radius: 50%;
     background: var(--surface);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .count {
@@ -225,12 +225,12 @@
 
   .deck.all .title {
     margin-top: 0;
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .go {
     align-self: flex-end;
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   .legend {
@@ -273,7 +273,7 @@
     height: 2.5rem;
     border-radius: 50%;
     background: var(--accent-wash);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   /* Desktop: the left column is narrow, so the decks wrap into two columns instead of scrolling. */

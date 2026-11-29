@@ -2,24 +2,28 @@
 
 /*
  * Life Hub: grey surfaces, olive as the one accent (actions, done, active),
- * ochre only for overdue things. Light by default, dark follows the system.
+ * ochre only for overdue things. Each colour is light-dark(light, dark): the
+ * system decides unless «Mehr → Darstellung» pins data-theme on <html>.
+ * --accent fills (buttons, rings, active segments); --accent-ink is olive text.
  */
 :root {
-  --bg: #e6e7e1;
-  --surface: #f9f9f6;
-  --surface-2: #ecede7;
-  --ink: #252623;
-  --soft: #5d6058;
-  --line: rgb(0 0 0 / 0.09);
-  --accent: #56652a;
-  --accent-on: #f7f8ef;
-  --accent-wash: rgb(86 101 42 / 0.12);
-  --badge: #f2c47e;
-  --badge-ink: #3a2a08;
-  --warn: #9a5418;
-  --warn-wash: rgb(154 84 24 / 0.1);
-  --dock: rgb(251 251 248 / 0.94);
-  --shadow: 0 10px 28px rgb(40 42 36 / 0.18);
+  --bg: light-dark(#e6e7e1, #191a18);
+  --surface: light-dark(#f9f9f6, #232522);
+  --surface-2: light-dark(#ecede7, #2d2f2b);
+  --ink: light-dark(#252623, #efefe9);
+  --soft: light-dark(#5d6058, #9fa197);
+  --line: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.07));
+  --accent: light-dark(#56652a, #8d9a4e);
+  --accent-ink: light-dark(#56652a, #a5b166);
+  --accent-on: light-dark(#f7f8ef, #101306);
+  --accent-wash: light-dark(rgb(86 101 42 / 0.12), rgb(141 154 78 / 0.16));
+  --badge: light-dark(#f2c47e, #e2b067);
+  --badge-ink: light-dark(#3a2a08, #2a1f07);
+  --warn: light-dark(#9a5418, #d99a5e);
+  --warn-on: light-dark(#fff, #2a1f07);
+  --warn-wash: light-dark(rgb(154 84 24 / 0.1), rgb(217 154 94 / 0.14));
+  --dock: light-dark(rgb(251 251 248 / 0.94), rgb(40 42 38 / 0.94));
+  --shadow: 0 10px 28px light-dark(rgb(40 42 36 / 0.18), rgb(0 0 0 / 0.5));
 
   --font: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
   --step--1: 0.875rem;
@@ -32,28 +36,15 @@
   --radius-l: 28px;
   --dock-space: 6.5rem;
 
+  color-scheme: light dark;
+}
+
+:root[data-theme='light'] {
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #2b2c2a;
-    --surface: #363834;
-    --surface-2: #41433e;
-    --ink: #f1f1eb;
-    --soft: #a9aba1;
-    --line: rgb(255 255 255 / 0.09);
-    --accent: #c3cd8a;
-    --accent-on: #20240f;
-    --accent-wash: rgb(195 205 138 / 0.14);
-    --badge: #f0c27b;
-    --badge-ink: #2d2209;
-    --warn: #e8ab6e;
-    --warn-wash: rgb(232 171 110 / 0.14);
-    --dock: rgb(58 60 56 / 0.94);
-    --shadow: 0 12px 32px rgb(0 0 0 / 0.4);
-    color-scheme: dark;
-  }
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 *,
@@ -106,7 +97,7 @@ h3 {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 button,
@@ -189,7 +180,7 @@ textarea {
 }
 
 .button.quiet:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-wash);
 }
 
@@ -209,6 +200,37 @@ textarea {
 .button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+/* Action list inside a Sheet (the ⋯ menu of a task or feed entry). */
+.menu-list {
+  margin: 0 -0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.5rem;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-list button:hover {
+  background: var(--accent-wash);
+}
+
+.menu-list button.danger {
+  color: var(--warn);
 }
 
 .field {
@@ -285,7 +307,7 @@ textarea.input {
 
 .toggle[aria-pressed='true'] {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-wash);
 }
 
