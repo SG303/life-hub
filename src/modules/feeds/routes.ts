@@ -1,4 +1,5 @@
-import { HttpError, Router, input, reply } from '../../core/http.js';
+import { HttpError, Router, input, reply, streamReply } from '../../core/http.js';
+import type { FeedImageCache } from './images.js';
 import { OPML_MAX_BYTES } from './opml.js';
 import {
   BOOKMARK_EXPIRY_OPTIONS,
@@ -30,7 +31,7 @@ function bookmarkExpiryPatch(value: unknown): ItemStatePatch['bookmarkExpiry'] {
   throw new HttpError(400, 'invalid_field', 'Ungültiges Feld «Ablaufdatum».');
 }
 
-export function feedRoutes(feeds: FeedService): Router {
+export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
   return new Router()
     .get('/settings', () => feeds.getBookmarkSettings())
     .patch('/settings', ({ body }) => {
@@ -82,6 +83,19 @@ export function feedRoutes(feeds: FeedService): Router {
     })
     .post('/items/mark-read', ({ body }) => ({ updated: feeds.markAllRead(feedType(input.object(body).type)) }))
     .get('/items/:id', ({ params }) => feeds.requireItem(input.id(params.id)))
+    .get('/items/:id/image', async ({ params }) => {
+      const source = feeds.itemImageSource(input.id(params.id));
+      const image = source ? await images.get(source) : undefined;
+      if (!image) throw new HttpError(404, 'image_unavailable', 'Bild nicht verfügbar.');
+      return streamReply((_req, res) => {
+        res.writeHead(200, {
+          'Content-Type': image.contentType,
+          'Content-Length': image.bytes.length,
+          'Cache-Control': 'private, max-age=86400',
+        });
+        res.end(image.bytes);
+      });
+    })
     .patch('/items/:id', ({ params, body }) => {
       const data = input.object(body);
       return feeds.setItemState(input.id(params.id), {

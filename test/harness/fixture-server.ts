@@ -6,11 +6,16 @@ import {
   channelHtml,
   CONSENT_HANDLE,
   consentHtml,
+  galleryRss,
   newsRss,
   opml,
   podcastRss,
+  solidPng,
   youtubeAtom,
 } from '../fixtures/feeds.ts';
+
+const WIDE_PNG = solidPng(960, 540);
+const SMALL_PNG = solidPng(200, 200, [217, 154, 94]);
 
 const scioStreak = { current_streak: 6, longest_streak: 9, reviews_today: 12, daily_goal: 20, due_today: 23 };
 const scioSubjects = [
@@ -33,7 +38,7 @@ const scioDecks = [
 export function createFixtureHandler(origin: () => string) {
   return (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
     const url = new URL(req.url ?? '/', 'http://fixture.invalid');
-    const send = (status: number, type: string, body: string, headers: Record<string, string> = {}) => {
+    const send = (status: number, type: string, body: string | Buffer, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': type, ...headers });
       res.end(body);
     };
@@ -43,14 +48,26 @@ export function createFixtureHandler(origin: () => string) {
         send(200, 'application/rss+xml; charset=utf-8', newsRss(15, origin()), { ETag: '"news-v1"' });
         return true;
       case '/feeds/podcast.xml':
-        send(200, xml, podcastRss(4));
+        send(200, xml, podcastRss(4, origin()));
+        return true;
+      case '/feeds/gallery.xml':
+        send(200, 'application/rss+xml; charset=utf-8', galleryRss(origin()));
+        return true;
+      case '/images/wide.png':
+        send(200, 'image/png', WIDE_PNG);
+        return true;
+      case '/images/small.png':
+        send(200, 'image/png', SMALL_PNG);
+        return true;
+      case '/images/not-a-picture.png':
+        send(200, 'image/png', '<html>kein Bild</html>');
         return true;
       case '/feeds/blog.xml':
         send(200, 'application/atom+xml', blogAtom());
         return true;
       case '/feeds/videos.xml':
         if (url.searchParams.get('playlist_id') === `UULF${CHANNEL_ID.slice(2)}`) {
-          send(200, 'application/atom+xml', youtubeAtom(CHANNEL_ID, 3, { longForm: true }));
+          send(200, 'application/atom+xml', youtubeAtom(CHANNEL_ID, 3, { longForm: true, thumbnailBase: origin() }));
         } else if (url.searchParams.get('channel_id') === CHANNEL_ID) {
           send(200, 'application/atom+xml', youtubeAtom(CHANNEL_ID, 3, { shorts: 2 }));
         } else send(404, 'text/plain', 'unknown channel');

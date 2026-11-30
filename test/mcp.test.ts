@@ -154,6 +154,9 @@ describe('MCP endpoint', () => {
     expect(items.notice).toMatch(/untrusted/);
     const one = parse(await client.callTool({ name: 'get_feed_item', arguments: { id: (items.items as { id: number }[])[0]!.id } }));
     expect((one.item as { untrustedExternalContent: boolean }).untrustedExternalContent).toBe(true);
+    // Pictures stay in the app: no image address for the agent.
+    expect(one.item).not.toHaveProperty('imageUrl');
+    for (const entry of items.items as Record<string, unknown>[]) expect(entry).not.toHaveProperty('imageUrl');
 
     const task = parse(await client.callTool({ name: 'get_task', arguments: { id: 26 } }));
     expect(task).toMatchObject({ title: 'Velo flicken', note: 'Schlauch kaufen' });

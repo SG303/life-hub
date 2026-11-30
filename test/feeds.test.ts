@@ -74,7 +74,7 @@ describe('feed parsing', () => {
   });
 
   it('builds deterministic dedup keys: guid -> yt:videoId -> link -> hash', () => {
-    const base = { title: 'T', summary: 'S', publishedAt: null, hasAudio: false };
+    const base = { title: 'T', summary: 'S', publishedAt: null, hasAudio: false, image: null };
     expect(dedupKey({ ...base, guid: 'g', videoId: 'v', link: 'https://l.example' })).toBe('guid:g');
     expect(dedupKey({ ...base, guid: null, videoId: 'v', link: 'https://l.example' })).toBe('yt:v');
     expect(dedupKey({ ...base, guid: null, videoId: null, link: 'https://l.example' })).toBe('link:https://l.example');

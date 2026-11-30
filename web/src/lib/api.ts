@@ -71,6 +71,8 @@ export interface FeedItem {
   bookmarked: boolean;
   bookmarkExpiresAt: string | null;
   bookmarkExpired: boolean;
+  /** Same-origin picture address, served by Life Hub's image cache. */
+  imageUrl: string | null;
 }
 
 export interface ChatThread {

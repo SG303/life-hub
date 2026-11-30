@@ -37,6 +37,16 @@ export interface FetchResult {
 
 export type Fetcher = (url: string, options: FetchOptions) => Promise<FetchResult>;
 
+/** Like `FetchResult`, but with the raw (decompressed) body, e.g. for images. */
+export interface BytesFetchResult {
+  status: number;
+  url: string;
+  headers: http.IncomingHttpHeaders;
+  bytes: Buffer;
+}
+
+export type BytesFetcher = (url: string, options: FetchOptions) => Promise<BytesFetchResult>;
+
 function blockList(entries: [string, number][]): net.BlockList {
   const list = new net.BlockList();
   for (const [address, prefix] of entries) list.addSubnet(address, prefix, net.isIPv6(address) ? 'ipv6' : 'ipv4');
@@ -137,7 +147,7 @@ function decodeText(body: Buffer, contentType: string | undefined): string {
   }
 }
 
-function requestOnce(url: URL, options: FetchOptions, deadline: number): Promise<FetchResult> {
+function requestOnce(url: URL, options: FetchOptions, deadline: number): Promise<BytesFetchResult> {
   const client = url.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
     const req = client.request(
@@ -169,12 +179,11 @@ function requestOnce(url: URL, options: FetchOptions, deadline: number): Promise
           if (size > options.maxBytes) return;
           try {
             const raw = Buffer.concat(chunks);
-            const body = decompress(raw, res.headers['content-encoding'], options.maxBytes);
             resolve({
               status: res.statusCode ?? 0,
               url: url.toString(),
               headers: res.headers,
-              body: decodeText(body, res.headers['content-type']),
+              bytes: decompress(raw, res.headers['content-encoding'], options.maxBytes),
             });
           } catch (error) {
             reject(
@@ -212,9 +221,9 @@ function withoutOriginBoundHeaders(headers: Record<string, string> | undefined):
 /**
  * GET with SSRF protection: only `http`/`https`, DNS checked on every hop
  * (private ranges blocked unless `allowPrivate`), bounded redirects, a total
- * timeout across all hops and a response size cap.
+ * timeout across all hops and a response size cap. Returns the raw body.
  */
-export const safeFetch: Fetcher = async (input, options) => {
+export const safeFetchBytes: BytesFetcher = async (input, options) => {
   let url: URL;
   try {
     url = new URL(input);
@@ -249,4 +258,10 @@ export const safeFetch: Fetcher = async (input, options) => {
     }
     return result;
   }
+};
+
+/** `safeFetchBytes` with the body decoded as text (charset from the header or XML declaration). */
+export const safeFetch: Fetcher = async (input, options) => {
+  const { bytes, ...result } = await safeFetchBytes(input, options);
+  return { ...result, body: decodeText(bytes, result.headers['content-type']) };
 };

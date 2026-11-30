@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { XMLParser } from 'fast-xml-parser';
-import { htmlToText, safeHttpUrl, truncate } from './sanitize.js';
+import { decodeEntities, htmlToText, safeHttpUrl, truncate } from './sanitize.js';
 
 export interface ParsedItem {
   guid: string | null;
@@ -10,12 +10,16 @@ export interface ParsedItem {
   summary: string;
   publishedAt: string | null;
   hasAudio: boolean;
+  /** Absolute http(s) URL of the entry's picture, if the feed offers one. */
+  image: string | null;
 }
 
 export interface ParsedFeed {
   title: string;
   siteUrl: string | null;
   isPodcast: boolean;
+  /** Channel picture (podcast cover); used for podcast episodes without their own image. */
+  image: string | null;
   items: ParsedItem[];
 }
 
@@ -89,6 +93,104 @@ function hasAudioEnclosure(item: Node): boolean {
   return [...enclosures, ...enclosureLinks].some((node) => String(node['@_type'] ?? '').startsWith('audio/'));
 }
 
+const MAX_IMAGE_URL = 2000;
+
+function toList(value: unknown): Node[] {
+  const list = Array.isArray(value) ? value : value === undefined ? [] : [value];
+  return list.map((entry) => asNode(entry)).filter((entry): entry is Node => entry !== undefined);
+}
+
+function imageUrl(value: unknown, base: string | undefined): string | null {
+  const raw = typeof value === 'string' ? decodeEntities(value) : '';
+  const url = safeHttpUrl(raw, base);
+  return url && url.length <= MAX_IMAGE_URL ? url : null;
+}
+
+const IMAGE_FILE = /\.(jpe?g|png|gif|webp|avif)(\?|#|$)/i;
+
+/** Media RSS pictures (`media:content`, `media:thumbnail`, also inside `media:group`): the widest one wins. */
+function mediaImage(node: Node, base: string | undefined): string | null {
+  const candidates: { url: string; width: number }[] = [];
+  const collect = (holder: Node) => {
+    for (const content of toList(holder['media:content'])) {
+      const medium = String(content['@_medium'] ?? '');
+      const type = String(content['@_type'] ?? '');
+      const raw = String(content['@_url'] ?? '');
+      const isImage = medium ? medium === 'image' : type ? type.startsWith('image/') : IMAGE_FILE.test(raw);
+      const url = isImage ? imageUrl(raw, base) : null;
+      if (url) candidates.push({ url, width: Number(content['@_width']) || 0 });
+    }
+    for (const thumbnail of toList(holder['media:thumbnail'])) {
+      const url = imageUrl(String(thumbnail['@_url'] ?? ''), base);
+      if (url) candidates.push({ url, width: Number(thumbnail['@_width']) || 0 });
+    }
+  };
+  collect(node);
+  for (const group of toList(node['media:group'])) collect(group);
+  return candidates.reduce<{ url: string; width: number } | undefined>(
+    (best, next) => (!best || next.width > best.width ? next : best),
+    undefined,
+  )?.url ?? null;
+}
+
+/** `<enclosure>` (RSS) or `<link rel="enclosure">` (Atom) with an image type. */
+function enclosureImage(node: Node, base: string | undefined): string | null {
+  for (const enclosure of toList(node.enclosure)) {
+    if (String(enclosure['@_type'] ?? '').startsWith('image/')) return imageUrl(String(enclosure['@_url'] ?? ''), base);
+  }
+  for (const link of toList(node.link)) {
+    if (link['@_rel'] === 'enclosure' && String(link['@_type'] ?? '').startsWith('image/')) {
+      return imageUrl(String(link['@_href'] ?? ''), base);
+    }
+  }
+  return null;
+}
+
+function attribute(tag: string, name: string): string | undefined {
+  const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag);
+  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+}
+
+/** The widest candidate of a `srcset` with width descriptors, if any. */
+function widestFromSrcset(srcset: string): string | undefined {
+  let best: { url: string; width: number } | undefined;
+  for (const part of srcset.split(',')) {
+    const [url, descriptor] = part.trim().split(/\s+/);
+    const width = /^(\d+)w$/.exec(descriptor ?? '')?.[1];
+    if (url && width && (!best || Number(width) > best.width)) best = { url, width: Number(width) };
+  }
+  return best?.url;
+}
+
+/** First real picture in untrusted HTML; tracking pixels (1×1) are skipped. */
+function htmlImage(html: string, base: string | undefined): string | null {
+  for (const [tag] of html.matchAll(/<img\b[^>]*>/gi)) {
+    const tiny = ['width', 'height'].some((name) => {
+      const value = attribute(tag, name);
+      return value !== undefined && Number.parseInt(value, 10) <= 1;
+    });
+    if (tiny) continue;
+    const srcset = attribute(tag, 'srcset');
+    const url = imageUrl((srcset && widestFromSrcset(srcset)) || attribute(tag, 'src'), base);
+    if (url) return url;
+  }
+  return null;
+}
+
+function itunesImage(node: Node, base: string | undefined): string | null {
+  return imageUrl(String(asNode(node['itunes:image'])?.['@_href'] ?? ''), base);
+}
+
+/** Picture of an entry: Media RSS, image enclosure, iTunes episode image, first `<img>` in the HTML. */
+function entryImage(node: Node, html: string[], base: string | undefined): string | null {
+  return (
+    mediaImage(node, base) ??
+    enclosureImage(node, base) ??
+    itunesImage(node, base) ??
+    html.reduce<string | null>((found, text) => found ?? htmlImage(text, base), null)
+  );
+}
+
 function parseRssItem(item: Node, base: string | undefined): ParsedItem {
   const guid = textOf(item.guid).trim() || null;
   const description = textOf(item['content:encoded']) || textOf(item.description) || textOf(item['itunes:summary']);
@@ -100,6 +202,7 @@ function parseRssItem(item: Node, base: string | undefined): ParsedItem {
     summary: htmlToText(description),
     publishedAt: parseDate(textOf(item.pubDate) || textOf(item['dc:date'])),
     hasAudio: hasAudioEnclosure(item),
+    image: entryImage(item, [textOf(item['content:encoded']), textOf(item.description)], base),
   };
 }
 
@@ -107,14 +210,18 @@ function parseAtomEntry(entry: Node, base: string | undefined): ParsedItem {
   const media = asNode(entry['media:group']);
   const description =
     textOf(entry.summary) || textOf(entry.content) || (media ? textOf(media['media:description']) : '');
+  const videoId = textOf(entry['yt:videoId']).trim() || null;
   return {
     guid: textOf(entry.id).trim() || null,
-    videoId: textOf(entry['yt:videoId']).trim() || null,
+    videoId,
     link: atomLink(entry.link, base),
     title: title(entry.title),
     summary: htmlToText(description),
     publishedAt: parseDate(textOf(entry.published) || textOf(entry.updated)),
     hasAudio: hasAudioEnclosure(entry),
+    image:
+      entryImage(entry, [textOf(entry.content), textOf(entry.summary)], base) ??
+      (/^[\w-]{6,20}$/.test(videoId ?? '') ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null),
   };
 }
 
@@ -142,6 +249,7 @@ export function parseFeed(xml: string, baseUrl?: string): ParsedFeed {
       title: title(channel.title),
       siteUrl: atomLink(channel.link, baseUrl),
       isPodcast,
+      image: itunesImage(channel, baseUrl) ?? imageUrl(textOf(asNode(channel.image)?.url), baseUrl),
       items,
     };
   }
@@ -158,6 +266,7 @@ export function parseFeed(xml: string, baseUrl?: string): ParsedFeed {
       title: title(isLongFormUploads && author ? author : atom.title),
       siteUrl: atomLink(atom.link, baseUrl),
       isPodcast: items.some((item) => item.hasAudio),
+      image: itunesImage(atom, baseUrl) ?? imageUrl(textOf(atom.logo), baseUrl),
       items,
     };
   }

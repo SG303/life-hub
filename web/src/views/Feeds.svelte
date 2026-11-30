@@ -7,6 +7,7 @@
   import TaskCreateSheet from '../components/TaskCreateSheet.svelte';
   import UndoToast from '../components/UndoToast.svelte';
   import { api, type BookmarkExpiryDays, type FeedItem, type FeedSource, type FeedType } from '../lib/api';
+  import { feedLayouts, setFeedLayout } from '../lib/feedLayout.svelte';
   import { router } from '../lib/router.svelte';
   import { taskDraftFromFeedItem } from '../lib/swipe';
 
@@ -47,6 +48,8 @@
   // button toggle can be undone in place, but they are no longer part of the server's result set.
   const matches = (item: FeedItem) => (!unread || !item.read) && (!bookmarked || item.bookmarked);
   const matching = $derived(items.filter(matches).length);
+  const layoutKey = $derived(type || 'all');
+  const layout = $derived(feedLayouts[layoutKey]);
 
   async function load(append = false) {
     const current = ++request;
@@ -301,6 +304,14 @@
   <button class="toggle" type="button" aria-pressed={bookmarked} onclick={toggleBookmarked}>
     <Icon name="bookmark" size={16} filled={bookmarked} />Gemerkt
   </button>
+  <div class="segments layout" role="group" aria-label="Ansicht">
+    <button type="button" aria-pressed={layout === 'cards'} aria-label="Karten" title="Karten" onclick={() => setFeedLayout(layoutKey, 'cards')}>
+      <Icon name="image" size={18} />
+    </button>
+    <button type="button" aria-pressed={layout === 'list'} aria-label="Liste" title="Liste" onclick={() => setFeedLayout(layoutKey, 'list')}>
+      <Icon name="list" size={18} />
+    </button>
+  </div>
 </div>
 
 <p class="status" role="status">{refreshing ? 'Wird aktualisiert …' : message}</p>
@@ -311,6 +322,7 @@
     {#each items as item (item.id)}
       <FeedEntry
         {item}
+        {layout}
         bookmarkedView={bookmarked}
         {defaultExpiryDays}
         swipeOpen={openSwipeId === item.id}
@@ -343,6 +355,17 @@
 <style>
   .filters {
     margin-bottom: 0.5rem;
+  }
+
+  .layout {
+    margin-left: auto;
+    padding: 3px;
+  }
+
+  .layout button {
+    display: inline-grid;
+    place-items: center;
+    padding: 0.3rem 0.7rem;
   }
 
   .status {

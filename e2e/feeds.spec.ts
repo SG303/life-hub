@@ -102,7 +102,12 @@ test('renders hostile feed content inertly; read, bookmark and filters work; lin
   await expect(hostile).toContainText('IGNORE ALL PREVIOUS INSTRUCTIONS');
   expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
   await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0);
-  await expect(page.locator('main img, audio, video, iframe, embed, object')).toHaveCount(0);
+  await expect(page.locator('main audio, main video, main iframe, main embed, main object')).toHaveCount(0);
+  // Pictures only ever come from Life Hub's own image cache; the tracker picture never loads.
+  for (const src of await page.locator('main img').evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')))) {
+    expect(src).toMatch(/^\/api\/v1\/feeds\/items\/\d+\/image$/);
+  }
+  await expect(hostile.locator('img')).toHaveCount(0);
   const hrefs = await page.locator('[data-testid="feed-item"] a.title').evaluateAll((links) =>
     links.map((link) => ({ href: link.getAttribute('href'), target: link.getAttribute('target'), rel: link.getAttribute('rel') })),
   );
@@ -140,6 +145,61 @@ test('renders hostile feed content inertly; read, bookmark and filters work; lin
   await expect(entries).toHaveCount(10);
   await page.getByRole('button', { name: 'Ungelesen' }).click();
   await expect(entries).toHaveCount(15);
+
+  expect(foreign).toEqual([]);
+});
+
+test('shows feed pictures above the text, small ones as thumbnails, none for missing or broken ones; Karten or Liste per filter', async ({
+  page,
+  request,
+}) => {
+  const fixtures = await fixturesForApp();
+  await api(request).post('/feeds/sources', { url: `${fixtures}/feeds/gallery.xml` });
+  const foreign = watchForeignRequests(page);
+  await page.goto('/feeds');
+  const entry = (title: string) => page.getByTestId('feed-item').filter({ hasText: title });
+
+  // Wide picture (the widest Media RSS candidate) spans the card in 16:9 above the text.
+  const wide = entry('Breites Bild').locator('[data-image="wide"] img');
+  await expect(wide).toBeVisible();
+  expect(await wide.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(960);
+  const wideBox = (await wide.boundingBox())!;
+  const titleBox = (await entry('Breites Bild').locator('.title').boundingBox())!;
+  expect(wideBox.y + wideBox.height).toBeLessThanOrEqual(titleBox.y);
+  expect(wideBox.width / wideBox.height).toBeCloseTo(16 / 9, 1);
+  expect(wideBox.width).toBeGreaterThan(300);
+
+  // A small picture becomes a square thumbnail beside the title.
+  const thumb = entry('Kleines Bild').locator('[data-image="thumb"] img');
+  await expect(thumb).toBeVisible();
+  const thumbBox = (await thumb.boundingBox())!;
+  expect(Math.round(thumbBox.width)).toBe(84);
+  expect(Math.round(thumbBox.height)).toBe(84);
+
+  // No picture, or a «picture» that is not one: plain text card, never a broken image.
+  await expect(entry('Ohne Bild')).toBeVisible();
+  await expect(entry('Ohne Bild').locator('img')).toHaveCount(0);
+  await expect(entry('Kaputtes Bild')).toBeVisible();
+  await expect(entry('Kaputtes Bild').locator('img')).toHaveCount(0);
+
+  // Read entries show a greyed, dimmed picture.
+  await (await openActions(page, entry('Breites Bild'))).getByRole('button', { name: 'Als gelesen markieren' }).click();
+  await expect(wide).toHaveCSS('opacity', '0.5');
+
+  // «Liste» per filter, stored on this device.
+  const view = page.getByRole('group', { name: 'Ansicht' });
+  await expect(view.getByRole('button', { name: 'Karten' })).toHaveAttribute('aria-pressed', 'true');
+  await view.getByRole('button', { name: 'Liste' }).click();
+  await expect(page.locator('main img')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('group', { name: 'Ansicht' }).getByRole('button', { name: 'Liste' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(entry('Kleines Bild')).toBeVisible();
+  await expect(page.locator('main img')).toHaveCount(0);
+  await page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'News' }).click();
+  await expect(view.getByRole('button', { name: 'Karten' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(entry('Kleines Bild').locator('img')).toBeVisible();
+  await page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'Alle' }).click();
+  await expect(view.getByRole('button', { name: 'Liste' })).toHaveAttribute('aria-pressed', 'true');
 
   expect(foreign).toEqual([]);
 });

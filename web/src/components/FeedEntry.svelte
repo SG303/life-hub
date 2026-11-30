@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type BookmarkExpiryDays, type FeedItem, type ItemStatePatch } from '../lib/api';
+  import type { FeedLayout } from '../lib/feedLayout';
   import { ago, TYPE_SINGULAR } from '../lib/format';
   import { linkFor } from '../lib/linkApps.svelte';
   import { askAgent } from '../lib/router.svelte';
@@ -10,6 +11,7 @@
   let {
     item,
     compact = false,
+    layout = 'list',
     bookmarkedView = false,
     defaultExpiryDays = 14,
     swipeOpen = false,
@@ -21,6 +23,7 @@
   }: {
     item: FeedItem;
     compact?: boolean;
+    layout?: FeedLayout;
     bookmarkedView?: boolean;
     defaultExpiryDays?: BookmarkExpiryDays;
     swipeOpen?: boolean;
@@ -33,6 +36,18 @@
 
   let error = $state('');
   let menuOpen = $state(false);
+
+  /** Pictures narrower than this are shown as a small thumbnail instead of being stretched. */
+  const THUMB_BELOW = 480;
+  type ImageMode = 'loading' | 'wide' | 'thumb' | 'failed';
+  let loadedImage = $state<{ url: string | null; mode: ImageMode }>({ url: null, mode: 'loading' });
+  const imageMode = $derived<ImageMode>(loadedImage.url === item.imageUrl ? loadedImage.mode : 'loading');
+  const showImage = $derived(!compact && layout === 'cards' && item.imageUrl !== null && imageMode !== 'failed');
+
+  function imageLoaded(event: Event) {
+    const width = (event.currentTarget as HTMLImageElement).naturalWidth;
+    loadedImage = { url: item.imageUrl, mode: width === 0 ? 'failed' : width < THUMB_BELOW ? 'thumb' : 'wide' };
+  }
 
   const link = $derived(linkFor(item));
   const expired = $derived(!compact && item.bookmarked && item.bookmarkExpired);
@@ -55,7 +70,19 @@
 </script>
 
 {#snippet inner()}
-  <div class="body">
+  <div class="body" class:with-image={showImage} data-image={showImage ? imageMode : undefined}>
+    {#if showImage}
+      <img
+        class="picture"
+        src={item.imageUrl}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable="false"
+        onload={imageLoaded}
+        onerror={() => (loadedImage = { url: item.imageUrl, mode: 'failed' })}
+      />
+    {/if}
     <p class="meta">
       {#if expired}<span class="expired-badge">Abgelaufen</span>{/if}
       {#if !compact}<span class="type {item.type}">{TYPE_SINGULAR[item.type]}</span>{/if}
@@ -269,6 +296,54 @@
   .read .title {
     color: var(--soft);
     font-weight: 500;
+  }
+
+  /* «Karten»: the picture sits above the text; a small one becomes a thumbnail beside the title. */
+  .with-image {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .picture {
+    display: block;
+    width: 100%;
+    max-width: 36rem;
+    aspect-ratio: 16 / 9;
+    margin-bottom: 0.7rem;
+    border-radius: var(--radius-s);
+    background: var(--surface-2);
+    object-fit: cover;
+    user-select: none;
+  }
+
+  [data-image='thumb'] {
+    grid-template-columns: minmax(0, 1fr) 5.25rem;
+    column-gap: 0.9rem;
+  }
+
+  [data-image='thumb'] > * {
+    grid-column: 1;
+  }
+
+  [data-image='thumb'] .picture {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    width: 5.25rem;
+    aspect-ratio: 1;
+    margin: 0.2rem 0 0;
+  }
+
+  [data-image='thumb'] .summary {
+    grid-column: 1 / -1;
+  }
+
+  .read .picture {
+    filter: grayscale(1);
+    opacity: 0.5;
+  }
+
+  .read .summary {
+    opacity: 0.75;
   }
 
   .summary {

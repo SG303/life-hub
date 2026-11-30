@@ -56,6 +56,8 @@ export interface FeedItem {
   bookmarked: boolean;
   bookmarkExpiresAt: string | null;
   bookmarkExpired: boolean;
+  /** Same-origin address of the entry's picture (served from the image cache), or `null`. */
+  imageUrl: string | null;
 }
 
 export interface ItemFilter {
@@ -134,6 +136,8 @@ interface ItemRow {
   is_read: number;
   is_bookmarked: number;
   bookmark_expires_at: string | null;
+  image_url: string | null;
+  source_image_url: string | null;
 }
 
 function toSource(row: SourceRow): FeedSource {
@@ -149,6 +153,11 @@ function toSource(row: SourceRow): FeedSource {
     itemCount: row.item_count ?? 0,
     unreadCount: row.unread_count ?? 0,
   };
+}
+
+/** Original picture URL of an item: its own, or the channel cover for podcast episodes. */
+function originalImage(row: Pick<ItemRow, 'type' | 'image_url' | 'source_image_url'>): string | null {
+  return row.image_url ?? (row.type === 'podcast' ? row.source_image_url : null);
 }
 
 function toItem(row: ItemRow, now: string): FeedItem {
@@ -169,12 +178,14 @@ function toItem(row: ItemRow, now: string): FeedItem {
     bookmarked,
     bookmarkExpiresAt,
     bookmarkExpired: bookmarked && bookmarkExpiresAt !== null && bookmarkExpiresAt <= now,
+    imageUrl: originalImage(row) ? `/api/v1/feeds/items/${row.id}/image` : null,
   };
 }
 
 const ITEM_SELECT = `
   SELECT i.id, i.source_id, s.title AS source_title, s.url AS source_url, s.type, i.title, i.url, i.summary,
-         i.published_at, i.fetched_at, i.is_read, i.is_bookmarked, i.bookmark_expires_at
+         i.published_at, i.fetched_at, i.is_read, i.is_bookmarked, i.bookmark_expires_at,
+         i.image_url, s.image_url AS source_image_url
   FROM feed_items i JOIN feed_sources s ON s.id = i.source_id`;
 
 const SOURCE_SELECT = `
@@ -343,8 +354,8 @@ export class FeedService {
       this.assertUniqueUrl(url);
       const result = this.db
         .prepare(
-          `INSERT INTO feed_sources (title, url, site_url, type, type_auto, etag, last_modified, last_fetched_at, last_attempt_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO feed_sources (title, url, site_url, type, type_auto, etag, last_modified, last_fetched_at, last_attempt_at, created_at, image_url)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.title || feed.title,
@@ -357,6 +368,7 @@ export class FeedService {
           now,
           now,
           now,
+          feed.image,
         );
       const sourceId = Number(result.lastInsertRowid);
       this.applyItems(sourceId, feed.items, true, now);
@@ -435,6 +447,7 @@ export class FeedService {
   /**
    * Inserts unseen items. On first subscribe only the newest
    * `firstSubscribeUnread` items stay unread; older archive items are stored as read.
+   * Stored items that are still in the feed get their picture filled in if they had none.
    * Must run inside a transaction.
    */
   private applyItems(sourceId: number, items: ParsedItem[], firstSubscribe: boolean, now: string): number {
@@ -451,8 +464,11 @@ export class FeedService {
       'INSERT OR IGNORE INTO feed_seen_items (source_id, dedup_key, seen_at) VALUES (?, ?, ?)',
     );
     const insertItem = this.db.prepare(
-      `INSERT OR IGNORE INTO feed_items (source_id, dedup_key, title, url, summary, published_at, fetched_at, is_read)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO feed_items (source_id, dedup_key, title, url, summary, published_at, fetched_at, is_read, image_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const fillImage = this.db.prepare(
+      'UPDATE feed_items SET image_url = ? WHERE source_id = ? AND dedup_key = ? AND image_url IS NULL',
     );
     const keys = new Set<string>();
     let inserted = 0;
@@ -460,9 +476,12 @@ export class FeedService {
       const key = dedupKey(item);
       if (keys.has(key)) continue;
       keys.add(key);
-      if (seen.get(sourceId, key)) continue;
+      if (seen.get(sourceId, key)) {
+        if (item.image) fillImage.run(item.image, sourceId, key);
+        continue;
+      }
       const read = firstSubscribe && inserted >= this.config.firstSubscribeUnread ? 1 : 0;
-      insertItem.run(sourceId, key, item.title, item.link, item.summary, item.publishedAt, now, read);
+      insertItem.run(sourceId, key, item.title, item.link, item.summary, item.publishedAt, now, read, item.image);
       insertSeen.run(sourceId, key, now);
       inserted++;
     }
@@ -492,9 +511,9 @@ export class FeedService {
         this.db
           .prepare(
             `UPDATE feed_sources SET etag = ?, last_modified = ?, last_fetched_at = ?, last_error = NULL,
-               site_url = COALESCE(site_url, ?), type = ? WHERE id = ?`,
+               site_url = COALESCE(site_url, ?), type = ?, image_url = ? WHERE id = ?`,
           )
-          .run(fetched.etag, fetched.lastModified, now, fetched.feed.siteUrl, type, id);
+          .run(fetched.etag, fetched.lastModified, now, fetched.feed.siteUrl, type, fetched.feed.image, id);
         return added;
       });
     } catch (error) {
@@ -570,6 +589,26 @@ export class FeedService {
       .prepare('DELETE FROM feed_items WHERE is_read = 1 AND is_bookmarked = 0 AND fetched_at < ?')
       .run(cutoff).changes;
     return { items: Number(items) };
+  }
+
+  /** Original picture URL of an item (its own or, for podcasts, the channel cover). */
+  itemImageSource(id: number): string | null {
+    const row = this.db
+      .prepare('SELECT s.type, i.image_url, s.image_url AS source_image_url FROM feed_items i JOIN feed_sources s ON s.id = i.source_id WHERE i.id = ?')
+      .get(id) as Pick<ItemRow, 'type' | 'image_url' | 'source_image_url'> | undefined;
+    if (!row) throw new HttpError(404, 'item_not_found', 'Eintrag nicht gefunden.');
+    return originalImage(row);
+  }
+
+  /** All picture URLs still referenced by stored items, so the image cache can drop the rest. */
+  imageSourcesInUse(): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT image_url AS url FROM feed_items WHERE image_url IS NOT NULL
+         UNION SELECT image_url FROM feed_sources WHERE image_url IS NOT NULL AND type = 'podcast'`,
+      )
+      .all() as { url: string }[];
+    return new Set(rows.map((row) => row.url));
   }
 
   // ---- Settings ------------------------------------------------------------

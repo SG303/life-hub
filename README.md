@@ -13,7 +13,7 @@ Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feed
 | --- | --- |
 | **Heute** | Agent status dot, overdue and due-today tasks (evaluated in `TZ`), the next open tasks, a compact **Lesezeichen prüfen** review block when bookmarks have expired, a **Lernen** shelf with the decks that have due flashcards when [Scio](https://github.com/SG303/scio) is connected, and the newest unread News, Videos and Podcasts with their excerpt (bounded per type; types without new entries are left out). |
 | **Aufgaben** | Create (via the **Neue Aufgabe** sheet), edit, check off, delete and filter tasks (title, note, `YYYY-MM-DD` due date, list). Each task's **⋯** menu holds **Agent fragen**, **Bearbeiten** and **Löschen**. On touch devices, swipe right to complete/reopen (with Undo) or swipe left for **Bearbeiten** and **Löschen**. Tasks the agent created are marked **Vom Agenten** (also on Heute). Below your tasks, the **Agent** section shows what the agent keeps track of for you (see [Agent list](#agent-list-and-tasks-from-the-agent)): strike an entry (with Undo) or turn it into your own task. |
-| **Feeds** | Unified reader: filter by type, unread and `Gemerkt` (automatically showing read bookmarks too); bookmark or ask the agent directly and mark read/unread or create a task from the **⋯** menu, mark everything read with the check button next to refresh, review expired bookmarks (**Verlängern**, **Dauerhaft**, **Loslassen** with Undo), turn any entry into a task via the prefilled **Neue Aufgabe** sheet, or swipe right on touch devices to mark read/unread (with Undo) and swipe left for **Merken** and **Aufgabe**. Items open the original `http(s)` link (no embedded player), on Android optionally in the app chosen under **Mehr → Links öffnen**. Excerpts are plain text. **Neue Quelle** subscribes to a feed or YouTube channel. |
+| **Feeds** | Unified reader: filter by type, unread and `Gemerkt` (automatically showing read bookmarks too); bookmark or ask the agent directly and mark read/unread or create a task from the **⋯** menu, mark everything read with the check button next to refresh, review expired bookmarks (**Verlängern**, **Dauerhaft**, **Loslassen** with Undo), turn any entry into a task via the prefilled **Neue Aufgabe** sheet, or swipe right on touch devices to mark read/unread (with Undo) and swipe left for **Merken** and **Aufgabe**. Items open the original `http(s)` link (no embedded player), on Android optionally in the app chosen under **Mehr → Links öffnen**. Excerpts are plain text. **Karten** shows each entry's picture from the feed above the text (YouTube thumbnails, podcast episode or cover images; small pictures as a thumbnail beside the title); **Liste** is the text-only list. The choice is stored per filter on this device. Pictures are fetched and cached by Life Hub, never loaded by the browser from the original site. **Neue Quelle** subscribes to a feed or YouTube channel. |
 | **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom. **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **Vom Agenten** and **Neu** until opened, and the Chat button in the dock shows how many are waiting. |
 | **Mehr** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Links öffnen**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); pick **Darstellung** (System, Hell or Dunkel; per device); connect other self-hosted apps under **Verbundene Apps** (currently Scio: on/off, address, **Verbindung prüfen**); shows the version and agent status. The old `/quellen` address redirects here. |
 
@@ -34,7 +34,7 @@ Every release publishes its image to `ghcr.io/sg303/life-hub` (tags `X.Y.Z` and 
 
 - Web app and `/api/v1`: `http://<host>:3000` (no login: keep it on the private network).
 - MCP endpoint for the agent: `http://<host>:3001/mcp` with `Authorization: Bearer <MCP_AUTH_TOKEN>`.
-- Data, including daily backups in `/data/backups`, lives in the `life-hub-data` volume.
+- Data, including daily backups in `/data/backups` and the feed picture cache in `/data/feed-images`, lives in the `life-hub-data` volume.
 
 ### HTTPS and PWA installation (Android)
 
@@ -108,7 +108,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `ALLOW_PRIVATE_FEED_URLS` | `false` | Allow feeds on loopback/LAN/Tailscale addresses (blocked by default against SSRF). |
 | `FEED_RETENTION_DAYS` | `30` | Read, non-bookmarked items older than this (since fetch) are pruned daily. |
 | `BACKUP_KEEP` | `7` | Number of daily and pre-migration backups to keep. |
-| `DATA_DIR` | `data` (`/data` in Docker) | SQLite database and backups. |
+| `DATA_DIR` | `data` (`/data` in Docker) | SQLite database, backups and the feed picture cache (`feed-images`). |
 
 ### Connected apps (Scio)
 
@@ -121,7 +121,7 @@ Under **Mehr → Verbundene Apps** you can connect a [Scio](https://github.com/S
 
 ### Backup and restore
 
-Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before every schema migration to `/data/backups`. To restore:
+Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before every schema migration to `/data/backups`. The feed picture cache in `/data/feed-images` is not backed up: pictures are fetched again when needed. To restore:
 
 1. `docker compose stop life-hub`
 2. In the data volume, delete `life-hub.db`, `life-hub.db-wal` and `life-hub.db-shm`.
