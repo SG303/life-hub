@@ -14,6 +14,7 @@
     swipeOpen = false,
     onswipeopen,
     onswiperight,
+    ontoggle,
     onchange,
   }: {
     task: Task;
@@ -23,6 +24,8 @@
     swipeOpen?: boolean;
     onswipeopen?: (open: boolean) => void;
     onswiperight?: (task: Task) => void;
+    /** Replaces the checkbox's own done toggle, e.g. to offer an undo. */
+    ontoggle?: (task: Task) => void;
     onchange: () => void;
   } = $props();
 
@@ -81,7 +84,7 @@
     <input
       type="checkbox"
       checked={task.done}
-      onchange={() => run(() => api.updateTask(task.id, { done: !task.done }))}
+      onchange={() => (ontoggle ? ontoggle(task) : void run(() => api.updateTask(task.id, { done: !task.done })))}
     />
     <span class="ring" aria-hidden="true"><Icon name="check" size={17} /></span>
     <span class="visually-hidden">{task.done ? 'Als offen markieren' : 'Als erledigt markieren'}: {task.title}</span>

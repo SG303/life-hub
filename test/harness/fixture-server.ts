@@ -91,6 +91,16 @@ export function createFixtureHandler(origin: () => string) {
       case '/scio/api/subjects':
         send(200, 'application/json', JSON.stringify(scioSubjects));
         return true;
+      // The same Scio with nothing due today.
+      case '/scio-done/api/flashcards/streak':
+        send(200, 'application/json', JSON.stringify({ ...scioStreak, due_today: 0, reviews_today: 20 }));
+        return true;
+      case '/scio-done/api/flashcards/decks':
+        send(200, 'application/json', JSON.stringify(scioDecks.map((deck) => ({ ...deck, due_reviews: 0, new_available: 0 }))));
+        return true;
+      case '/scio-done/api/subjects':
+        send(200, 'application/json', JSON.stringify(scioSubjects));
+        return true;
       case '/opml/sample.opml':
         send(
           200,
