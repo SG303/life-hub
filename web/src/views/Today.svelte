@@ -5,7 +5,7 @@
   import TaskCreateSheet from '../components/TaskCreateSheet.svelte';
   import TaskItem from '../components/TaskItem.svelte';
   import UndoToast from '../components/UndoToast.svelte';
-  import { api, type Cockpit, type FeedItem, type FeedType, type ScioSummary } from '../lib/api';
+  import { api, type Cockpit, type FeedItem, type FeedType, type ScioSummary, type Task } from '../lib/api';
   import { TYPE_LABEL } from '../lib/format';
   import { linkFor } from '../lib/linkApps.svelte';
   import { router } from '../lib/router.svelte';
@@ -14,6 +14,7 @@
   let cockpit = $state<Cockpit | undefined>();
   let agent = $state<{ configured: boolean; reachable: boolean | null } | undefined>();
   let scio = $state<ScioSummary | undefined>();
+  let scioLoaded = $state(false);
   let error = $state('');
   let undo = $state<{ id: number; message: string; onundo: () => Promise<void> } | undefined>();
   let undoSeq = 0;
@@ -33,7 +34,10 @@
   $effect(() => {
     void load();
     api.agentStatus().then((s) => (agent = s), () => (agent = undefined));
-    api.scio().then((s) => (scio = s), () => (scio = undefined));
+    api.scio().then(
+      (s) => (scio = s),
+      () => (scio = undefined),
+    ).finally(() => (scioLoaded = true));
   });
 
   const due = $derived(cockpit ? [...cockpit.tasks.overdue, ...cockpit.tasks.dueToday] : []);
@@ -48,10 +52,17 @@
       : [],
   );
   const expiredBookmarks = $derived(cockpit?.feeds.expiredBookmarks);
+  // Sections appear only when they hold something open (#39).
+  const showScio = $derived(
+    scio?.enabled === true && (scio.state === 'error' || (scio.data?.decks.length ?? 0) > 0) ? scio : undefined,
+  );
+  const showReview = $derived(Boolean(expiredBookmarks && expiredBookmarks.total > 0));
+  const showLeft = $derived(due.length > 0 || Boolean(showScio));
   const STATE_LABEL = { up: 'erreichbar', down: 'nicht erreichbar', off: 'nicht konfiguriert' } as const;
   const types: FeedType[] = ['news', 'video', 'podcast'];
-  // Empty shelves are left out; «Nichts Neues» appears once when every type is empty.
+  // Empty shelves are left out; the whole feeds area goes when every type is empty.
   const shelves = $derived(cockpit ? types.filter((type) => cockpit!.feeds[type].items.length) : []);
+  const showRight = $derived(showReview || shelves.length > 0);
   const TYPE_ICON: Record<FeedType, string> = { news: 'feeds', video: 'play', podcast: 'listen' };
 
   function go(event: MouseEvent, path: string) {
@@ -118,6 +129,30 @@
     }
   }
 
+  async function toggleDone(task: Task) {
+    error = '';
+    const targetDone = !task.done;
+    try {
+      await api.updateTask(task.id, { done: targetDone });
+      await load();
+      const token = ++undoSeq;
+      undo = {
+        id: token,
+        message: targetDone ? 'Aufgabe erledigt' : 'Aufgabe wieder geöffnet',
+        onundo: async () => {
+          try {
+            await api.updateTask(task.id, { done: !targetDone });
+            await load();
+          } catch (e) {
+            error = (e as Error).message;
+          }
+        },
+      };
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
   function openTaskSheet(item: FeedItem) {
     taskSourceItem = item;
     taskSheetOpen = true;
@@ -155,115 +190,116 @@
   <p class="notice error" role="alert">{error}</p>
 {/if}
 
-{#if cockpit}
-  <div class="layout">
-    <div class="left" class:pinned={!scio?.enabled}>
-      <section class="sheet slab" aria-labelledby="h-tasks">
-        <div class="slab-head">
-          <h2 id="h-tasks">Aufgaben</h2>
-          {#if due.length}<span class="meta">{due.length} heute</span>{/if}
-        </div>
-        {#if !due.length}
-          <p class="empty">Heute ist nichts fällig.</p>
+{#if cockpit && (showLeft || showRight)}
+  <div class="layout" class:single={!showLeft || !showRight}>
+    {#if showLeft}
+      <div class="left" class:pinned={!showScio}>
+        {#if due.length}
+          <section class="sheet slab" aria-labelledby="h-tasks">
+            <div class="slab-head">
+              <h2 id="h-tasks">Aufgaben</h2>
+              <span class="meta">{due.length} heute</span>
+            </div>
+            {#each groups as group (group.label)}
+              {#if group.tasks.length}
+                <h3 class="group" class:warn={group.label === 'Überfällig'}>{group.label}</h3>
+                <ul class="list" class:later={group.label === 'Demnächst'}>
+                  {#each group.tasks as task (task.id)}
+                    <TaskItem {task} today={cockpit.tasks.today} compact ontoggle={toggleDone} onchange={load} />
+                  {/each}
+                </ul>
+              {/if}
+            {/each}
+            <a class="more" href="/aufgaben" onclick={(e) => go(e, '/aufgaben')}>
+              {cockpit.tasks.openCount === 1 ? '1 offene Aufgabe' : `Alle ${cockpit.tasks.openCount} offenen Aufgaben`}
+            </a>
+          </section>
         {/if}
-        {#each groups as group (group.label)}
-          {#if group.tasks.length}
-            <h3 class="group" class:warn={group.label === 'Überfällig'}>{group.label}</h3>
-            <ul class="list" class:later={group.label === 'Demnächst'}>
-              {#each group.tasks as task (task.id)}
-                <TaskItem {task} today={cockpit.tasks.today} compact onchange={load} />
+        {#if showScio}<ScioShelf summary={showScio} />{/if}
+      </div>
+    {/if}
+
+    {#if showRight}
+      <section class="right" aria-labelledby={shelves.length ? 'h-feeds' : 'h-review'}>
+        {#if showReview && expiredBookmarks}
+          <section class="sheet review" aria-labelledby="h-review" data-testid="expired-bookmarks">
+            <div class="slab-head">
+              <h2 id="h-review">Lesezeichen prüfen</h2>
+              <span class="expired-count">{expiredBookmarks.total} abgelaufen</span>
+            </div>
+            <ul class="list">
+              {#each expiredBookmarks.items as item (item.id)}
+                {@const link = linkFor(item)}
+                <li class="review-item" data-testid="expired-bookmark">
+                  <p class="meta">{item.sourceTitle}</p>
+                  {#if link}
+                    <a
+                      class="review-title"
+                      href={link.href}
+                      target={link.app ? undefined : '_blank'}
+                      rel="noopener noreferrer"
+                      onclick={() => void markRead(item)}
+                      onauxclick={() => void markRead(item)}
+                    >
+                      {item.title}<span class="external"><Icon name="external" size={14} /></span>
+                    </a>
+                  {:else}
+                    <p class="review-title">{item.title}</p>
+                  {/if}
+                  <div class="review-actions">
+                    <button
+                      class="button primary small"
+                      type="button"
+                      title={expiredBookmarks.defaultExpiryDays
+                        ? `Um ${expiredBookmarks.defaultExpiryDays} Tage verlängern`
+                        : 'Dauerhaft behalten'}
+                      onclick={() => extendBookmark(item)}
+                    >
+                      Verlängern
+                    </button>
+                    <button class="button small" type="button" onclick={() => keepPermanent(item)}>Dauerhaft</button>
+                    <button class="button small danger" type="button" onclick={() => releaseBookmark(item)}>Loslassen</button>
+                    <button class="button quiet small" type="button" onclick={() => openTaskSheet(item)}>
+                      <Icon name="tasks" size={16} />Aufgabe
+                    </button>
+                  </div>
+                </li>
               {/each}
             </ul>
-          {/if}
-        {/each}
-        <a class="more" href="/aufgaben" onclick={(e) => go(e, '/aufgaben')}>
-          {cockpit.tasks.openCount === 0
-            ? 'Aufgabe erfassen'
-            : cockpit.tasks.openCount === 1
-              ? '1 offene Aufgabe'
-              : `Alle ${cockpit.tasks.openCount} offenen Aufgaben`}
-        </a>
-      </section>
-      {#if scio?.enabled}<ScioShelf summary={scio} />{/if}
-    </div>
+            {#if expiredBookmarks.total > expiredBookmarks.items.length}
+              <a class="more" href="/feeds?gemerkt=1" onclick={(e) => go(e, '/feeds?gemerkt=1')}>
+                Alle {expiredBookmarks.total} in «Gemerkt» ansehen
+              </a>
+            {/if}
+          </section>
+        {/if}
 
-    <section class="right" aria-labelledby="h-feeds">
-      {#if expiredBookmarks && expiredBookmarks.total > 0}
-        <section class="sheet review" aria-labelledby="h-review" data-testid="expired-bookmarks">
-          <div class="slab-head">
-            <h2 id="h-review">Lesezeichen prüfen</h2>
-            <span class="expired-count">{expiredBookmarks.total} abgelaufen</span>
+        {#if shelves.length}
+          <div class="feeds-head">
+            <h2 id="h-feeds">Neu in deinen Feeds</h2>
+            <a href="/feeds" onclick={(e) => go(e, '/feeds')}>Zu den Feeds</a>
           </div>
-          <ul class="list">
-            {#each expiredBookmarks.items as item (item.id)}
-              {@const link = linkFor(item)}
-              <li class="review-item" data-testid="expired-bookmark">
-                <p class="meta">{item.sourceTitle}</p>
-                {#if link}
-                  <a
-                    class="review-title"
-                    href={link.href}
-                    target={link.app ? undefined : '_blank'}
-                    rel="noopener noreferrer"
-                    onclick={() => void markRead(item)}
-                    onauxclick={() => void markRead(item)}
-                  >
-                    {item.title}<span class="external"><Icon name="external" size={14} /></span>
-                  </a>
-                {:else}
-                  <p class="review-title">{item.title}</p>
-                {/if}
-                <div class="review-actions">
-                  <button
-                    class="button primary small"
-                    type="button"
-                    title={expiredBookmarks.defaultExpiryDays
-                      ? `Um ${expiredBookmarks.defaultExpiryDays} Tage verlängern`
-                      : 'Dauerhaft behalten'}
-                    onclick={() => extendBookmark(item)}
-                  >
-                    Verlängern
-                  </button>
-                  <button class="button small" type="button" onclick={() => keepPermanent(item)}>Dauerhaft</button>
-                  <button class="button small danger" type="button" onclick={() => releaseBookmark(item)}>Loslassen</button>
-                  <button class="button quiet small" type="button" onclick={() => openTaskSheet(item)}>
-                    <Icon name="tasks" size={16} />Aufgabe
-                  </button>
-                </div>
-              </li>
-            {/each}
-          </ul>
-          {#if expiredBookmarks.total > expiredBookmarks.items.length}
-            <a class="more" href="/feeds?gemerkt=1" onclick={(e) => go(e, '/feeds?gemerkt=1')}>
-              Alle {expiredBookmarks.total} in «Gemerkt» ansehen
-            </a>
-          {/if}
-        </section>
-      {/if}
-
-      <div class="feeds-head">
-        <h2 id="h-feeds">Neu in deinen Feeds</h2>
-        <a href="/feeds" onclick={(e) => go(e, '/feeds')}>Zu den Feeds</a>
-      </div>
-      {#each shelves as type (type)}
-        {@const group = cockpit.feeds[type]}
-        <div class="shelf" data-testid="today-{type}">
-          <h3>
-            <span class="badge" aria-hidden="true"><Icon name={TYPE_ICON[type]} size={18} /></span>
-            {TYPE_LABEL[type]}
-            <span class="count">{group.unreadCount} ungelesen</span>
-          </h3>
-          <ul class="cards">
-            {#each group.items as item (item.id)}
-              <FeedEntry {item} compact onchange={load} />
-            {/each}
-          </ul>
-        </div>
-      {:else}
-        <p class="empty">Nichts Neues in deinen Feeds.</p>
-      {/each}
-    </section>
+        {/if}
+        {#each shelves as type (type)}
+          {@const group = cockpit.feeds[type]}
+          <div class="shelf" data-testid="today-{type}">
+            <h3>
+              <span class="badge" aria-hidden="true"><Icon name={TYPE_ICON[type]} size={18} /></span>
+              {TYPE_LABEL[type]}
+              <span class="count">{group.unreadCount} ungelesen</span>
+            </h3>
+            <ul class="cards">
+              {#each group.items as item (item.id)}
+                <FeedEntry {item} compact onchange={load} />
+              {/each}
+            </ul>
+          </div>
+        {/each}
+      </section>
+    {/if}
   </div>
+{:else if cockpit && scioLoaded}
+  <p class="all-clear" data-testid="all-clear">Alles erledigt</p>
 {/if}
 
 <TaskCreateSheet
@@ -425,6 +461,17 @@
     margin-top: 0.6rem;
   }
 
+  .right > :first-child {
+    margin-top: 0;
+  }
+
+  .all-clear {
+    margin: 3rem 0;
+    color: var(--soft);
+    font-size: var(--step-1);
+    text-align: center;
+  }
+
   .feeds-head {
     display: flex;
     flex-wrap: wrap;
@@ -487,6 +534,10 @@
       grid-template-columns: 26rem minmax(0, 1fr);
       gap: 3rem;
       align-items: start;
+    }
+
+    .layout.single {
+      grid-template-columns: minmax(0, 1fr);
     }
 
     /* Only the short tasks card stays in view; with the Scio shelf the column can outgrow the screen. */

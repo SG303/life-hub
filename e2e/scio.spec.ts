@@ -35,6 +35,16 @@ test('connects Scio under Mehr and shows due decks as a shelf in Heute', async (
   await nav(page, 'Mehr');
   await page.getByTestId('app-scio').getByRole('button', { name: 'Aus', exact: true }).click();
   await nav(page, 'Heute');
-  await expect(page.getByRole('heading', { name: 'Aufgaben' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Heute', level: 1 })).toBeVisible();
+  await expect(page.getByTestId('scio-shelf')).toHaveCount(0);
+});
+
+test('Heute leaves Scio out when nothing is due', async ({ page, request }) => {
+  const scio = `${await fixturesForApp()}/scio-done`;
+  await api(request).patch('/integrations/scio/settings', { enabled: true, url: scio });
+  // Wait until Scio has answered before checking that its shelf stays away.
+  const answered = page.waitForResponse((res) => res.url().endsWith('/api/v1/integrations/scio'));
+  await page.goto('/');
+  expect((await (await answered).json()).data.dueToday).toBe(0);
   await expect(page.getByTestId('scio-shelf')).toHaveCount(0);
 });
