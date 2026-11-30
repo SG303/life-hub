@@ -162,4 +162,12 @@ export const migrations: { version: number; sql: string }[] = [
       ALTER TABLE tasks ADD COLUMN created_by_agent INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // Feed pictures: the entry's image URL from the feed and the channel picture (podcast cover).
+    version: 8,
+    sql: `
+      ALTER TABLE feed_items ADD COLUMN image_url TEXT;
+      ALTER TABLE feed_sources ADD COLUMN image_url TEXT;
+    `,
+  },
 ];

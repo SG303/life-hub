@@ -2,6 +2,7 @@
  * Deterministic feed fixtures shared by the Vitest suite and the local test
  * harness. All hosts are reserved example domains; nothing here is real data.
  */
+import zlib from 'node:zlib';
 
 export const CHANNEL_ID = 'UCabcdefghijklmnopqrstuv';
 export const CHANNEL_HANDLE = '@lifehub-test';
@@ -63,7 +64,12 @@ export function newsRss(count = 15, origin = 'https://news.example'): string {
  * `shorts` Shorts (linked as `/shorts/<id>`); `longForm` renders the channel's
  * long-form uploads feed (playlist `UULF…`, titled "Videos", no Shorts).
  */
-export function youtubeAtom(channelId = CHANNEL_ID, count = 3, { longForm = false, shorts = 0 } = {}): string {
+export function youtubeAtom(
+  channelId = CHANNEL_ID,
+  count = 3,
+  { longForm = false, shorts = 0, thumbnailBase = '' } = {},
+): string {
+  const thumbnail = thumbnailBase ? `<media:thumbnail url="${thumbnailBase}/images/wide.png" width="480" height="360"/>` : '';
   const entry = (id: string, title: string, link: string, offset: number, description: string) => `<entry>
       <id>yt:video:${id}</id>
       <yt:videoId>${id}</yt:videoId>
@@ -75,6 +81,7 @@ export function youtubeAtom(channelId = CHANNEL_ID, count = 3, { longForm = fals
       <media:group>
         <media:title>${title}</media:title>
         <media:description>${description}</media:description>
+        ${thumbnail}
       </media:group>
     </entry>`;
   const videos = Array.from({ length: count }, (_, index) =>
@@ -105,7 +112,7 @@ export function youtubeAtom(channelId = CHANNEL_ID, count = 3, { longForm = fals
 }
 
 /** Podcast RSS with iTunes namespace and audio enclosures. */
-export function podcastRss(count = 4): string {
+export function podcastRss(count = 4, coverBase = ''): string {
   const items = Array.from({ length: count }, (_, index) => {
     const n = index + 1;
     return `<item>
@@ -123,7 +130,58 @@ export function podcastRss(count = 4): string {
     <title>Testpodcast</title>
     <link>https://podcast.example/</link>
     <itunes:author>Fixture</itunes:author>
+    ${coverBase ? `<itunes:image href="${coverBase}/images/wide.png"/>` : ''}
     ${items}
+  </channel>
+</rss>`;
+}
+
+/** A solid-colour PNG of the given size (a real, decodable picture for image tests). */
+export function solidPng(width: number, height: number, rgb: [number, number, number] = [141, 154, 78]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8 bit, RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3).map((_, i) => rgb[i % 3]!)]);
+  const pixels = zlib.deflateSync(Buffer.concat(Array.from({ length: height }, () => row)));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', pixels),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/**
+ * News feed with pictures in the usual places: a wide Media RSS picture, a small
+ * image enclosure, no picture, and an `<img>` that is not a picture at all.
+ */
+export function galleryRss(origin: string): string {
+  const item = (n: number, title: string, extra: string, description = `Text zu Bild ${n}.`) => `<item>
+      <title>${title}</title>
+      <link>${origin}/galerie/${n}</link>
+      <guid isPermaLink="false">gallery-${n}</guid>
+      <pubDate>${day(n - 1).toUTCString()}</pubDate>
+      <description><![CDATA[${description}]]></description>
+      ${extra}
+    </item>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Bildergalerie</title>
+    <link>${origin}/</link>
+    ${item(1, 'Breites Bild', `<media:content url="${origin}/images/small.png" medium="image" width="200"/><media:content url="${origin}/images/wide.png" medium="image" width="960"/>`)}
+    ${item(2, 'Kleines Bild', `<enclosure url="${origin}/images/small.png" type="image/png" length="1"/>`)}
+    ${item(3, 'Ohne Bild', '')}
+    ${item(4, 'Kaputtes Bild', '', `<img src="${origin}/images/not-a-picture.png"> Text zu Bild 4.`)}
   </channel>
 </rss>`;
 }

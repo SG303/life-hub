@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-11-30
+
+### Added
+
+- **Feeds** shows pictures: each entry's image from the feed sits above the text (YouTube thumbnails, podcast episode or cover images; SRF pictures in high resolution), small pictures appear as a thumbnail beside the title, and read entries show them dimmed. Entries already stored get their picture on the next refresh.
+- **Karten / Liste** switch in Feeds, stored per filter on this device; **Liste** is the text-only list as before.
+- Pictures are fetched and cached by Life Hub (max. 5 MB each, 500 MB in total, removed with their entries and not part of the backups), so the browser never contacts the news sites.
+
 ## [0.18.0] - 2026-11-30
 
 ### Added
@@ -178,7 +186,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/SG303/life-hub/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/SG303/life-hub/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/SG303/life-hub/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/SG303/life-hub/compare/v0.15.0...v0.16.0

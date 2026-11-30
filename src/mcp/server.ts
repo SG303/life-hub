@@ -145,7 +145,8 @@ let traceCounter = 0;
 export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
   const server = new McpServer({ name: 'life-hub', version: deps.version });
   const task = (t: Task) => (deps.exposeTaskNotes ? t : { ...t, note: undefined });
-  const feedItem = (item: FeedItem) => ({ ...item, untrustedExternalContent: true });
+  // Pictures stay in the app: the agent gets no image address.
+  const feedItem = ({ imageUrl: _imageUrl, ...item }: FeedItem) => ({ ...item, untrustedExternalContent: true });
   const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   const limit = z.number().int().min(1).max(MAX_PAGE).optional().describe(`Page size (1-${MAX_PAGE}, default 20)`);
   const cursor = z.string().max(20).optional().describe('Opaque cursor from nextCursor of the previous page');

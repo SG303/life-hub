@@ -19,7 +19,7 @@ import { serveStatic } from './core/static.js';
 import { createMcpHandler, MIN_TOKEN_LENGTH, postTokenUsable } from './mcp/server.js';
 import { createChatModule, type ChatModule } from './modules/chat/index.js';
 import { createCockpitModule } from './modules/cockpit/index.js';
-import { createFeedsModule, type FeedsModule, type Fetcher } from './modules/feeds/index.js';
+import { createFeedsModule, type BytesFetcher, type FeedsModule, type Fetcher } from './modules/feeds/index.js';
 import { createIntegrationsModule, type IntegrationsModule } from './modules/integrations/index.js';
 import { createTasksModule, type TasksModule } from './modules/tasks/index.js';
 
@@ -45,6 +45,7 @@ function failRequest(res: http.ServerResponse, error: unknown): void {
 export interface AppOverrides {
   db?: Db;
   fetcher?: Fetcher;
+  imageFetcher?: BytesFetcher;
   agentFetch?: typeof fetch;
 }
 
@@ -65,7 +66,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const version = readVersion();
   const db = overrides.db ?? openDatabase(config.dataDir, { backupKeep: config.backupKeep });
   const tasks = createTasksModule(db, config.timeZone);
-  const feeds = createFeedsModule(db, config.feeds, overrides.fetcher);
+  const feeds = createFeedsModule(db, config.feeds, {
+    dataDir: config.dataDir,
+    fetcher: overrides.fetcher,
+    imageFetcher: overrides.imageFetcher,
+  });
   const chat = createChatModule(
     db,
     config.agent,

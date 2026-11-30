@@ -1,21 +1,25 @@
 import { log } from '../../core/log.js';
+import type { FeedImageCache } from './images.js';
 import type { FeedService } from './service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Timers for the feed poller and the retention cleanup. On start it catches up
+ * Timers for the feed poller and the retention cleanup (items and their cached
+ * pictures). On start it catches up
  * overdue sources and prunes once; afterwards it refreshes every
  * `intervalMs` and prunes daily. Overlap is prevented by `FeedService.refreshAll`.
  */
 export class FeedScheduler {
   private readonly service: FeedService;
   private readonly intervalMs: number;
+  private readonly images: FeedImageCache | undefined;
   private timers: NodeJS.Timeout[] = [];
 
-  constructor(service: FeedService, intervalMs: number) {
+  constructor(service: FeedService, intervalMs: number, images?: FeedImageCache) {
     this.service = service;
     this.intervalMs = intervalMs;
+    this.images = images;
   }
 
   start(): void {
@@ -43,7 +47,8 @@ export class FeedScheduler {
   private prune(): void {
     try {
       const result = this.service.pruneRetention();
-      if (result.items) log.info('feed retention cleanup', result);
+      const images = this.images?.prune(this.service.imageSourcesInUse()) ?? 0;
+      if (result.items || images) log.info('feed retention cleanup', { ...result, images });
     } catch (error) {
       log.error('feed retention cleanup failed', { error: String(error) });
     }
