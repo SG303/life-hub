@@ -54,15 +54,22 @@ interface Route {
   method: string;
   parts: string[];
   handler: ApiHandler;
+  /** Set for upload routes: the body is passed as raw bytes (a `Buffer`) up to this size instead of as JSON. */
+  rawLimit?: number;
 }
 
 /** Tiny path router: `/tasks/:id` style patterns, exact segment matching. */
 export class Router {
   private readonly routes: Route[] = [];
 
-  add(method: string, pattern: string, handler: ApiHandler): this {
-    this.routes.push({ method, parts: pattern.split('/').filter(Boolean), handler });
+  add(method: string, pattern: string, handler: ApiHandler, rawLimit?: number): this {
+    this.routes.push({ method, parts: pattern.split('/').filter(Boolean), handler, rawLimit });
     return this;
+  }
+
+  /** POST route that receives the request body as raw bytes (any content type), at most `limit` bytes. */
+  upload(pattern: string, limit: number, handler: ApiHandler): this {
+    return this.add('POST', pattern, handler, limit);
   }
 
   get(pattern: string, handler: ApiHandler): this {
@@ -88,14 +95,17 @@ export class Router {
     return this;
   }
 
-  match(method: string, path: string): { handler: ApiHandler; params: Record<string, string> } | 'method' | undefined {
+  match(
+    method: string,
+    path: string,
+  ): { handler: ApiHandler; params: Record<string, string>; rawLimit?: number } | 'method' | undefined {
     const segments = path.split('/').filter(Boolean);
     let pathMatched = false;
     for (const route of this.routes) {
       const params = matchParts(route.parts, segments);
       if (!params) continue;
       pathMatched = true;
-      if (route.method === method) return { handler: route.handler, params };
+      if (route.method === method) return { handler: route.handler, params, rawLimit: route.rawLimit };
     }
     return pathMatched ? 'method' : undefined;
   }
@@ -144,15 +154,19 @@ export function sendJson(res: ServerResponse, status: number, body?: unknown): v
   res.end(text);
 }
 
-export async function readBody(req: IncomingMessage, limit: number): Promise<string> {
+export async function readBytes(req: IncomingMessage, limit: number, tooLarge = 'Request body too large'): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > limit) throw new HttpError(413, 'payload_too_large', 'Request body too large');
+    if (size > limit) throw new HttpError(413, 'payload_too_large', tooLarge);
     chunks.push(chunk as Buffer);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
+}
+
+export async function readBody(req: IncomingMessage, limit: number): Promise<string> {
+  return (await readBytes(req, limit)).toString('utf8');
 }
 
 export function parseJson(text: string): unknown {

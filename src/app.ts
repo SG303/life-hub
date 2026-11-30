@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Config } from './config.js';
 import { backupDatabase, openDatabase, type Db } from './core/db.js';
-import { handleApi, HttpError, parseJson, readBody, requestUrl, Router, sendJson } from './core/http.js';
+import { handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson } from './core/http.js';
 import { log } from './core/log.js';
 import {
   hostnameOf,
@@ -76,6 +76,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     config.agent,
     { task: (id) => tasks.service.get(id), feedItem: (id) => feeds.service.getItem(id) },
     config.timeZone,
+    config.dataDir,
     overrides.agentFetch,
   );
   const cockpit = createCockpitModule([tasks.cockpit, feeds.cockpit]);
@@ -117,6 +118,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         let body: unknown;
         if (isMutating(req.method)) {
           if (!isSameOrigin(req, origin)) throw new HttpError(403, 'cross_origin', 'Anfrage von fremder Herkunft abgelehnt.');
+          const route = api.match(req.method ?? 'GET', url.pathname);
+          if (typeof route === 'object' && route.rawLimit !== undefined) {
+            // Upload routes take the file itself as the body; the route checks its content.
+            body = await readBytes(req, route.rawLimit, 'Datei zu gross.');
+            await handleApi(api, req, res, url, body);
+            return;
+          }
           const text = await readBody(req, API_BODY_LIMIT);
           if (req.method !== 'DELETE' && !isJsonContentType(req)) {
             throw new HttpError(415, 'json_required', 'Nur JSON-Anfragen werden akzeptiert.');
@@ -155,6 +163,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   let backupTimer: NodeJS.Timeout | undefined;
+  const pruneAttachments = () => {
+    try {
+      chat.service.attachments.prune();
+    } catch (error) {
+      log.error('chat attachment cleanup failed', { error: String(error) });
+    }
+  };
   const backup = () => {
     try {
       const dir = path.join(config.dataDir, 'backups');
@@ -193,7 +208,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
       feeds.scheduler.start();
       backup();
-      backupTimer = setInterval(backup, DAY_MS);
+      pruneAttachments();
+      backupTimer = setInterval(() => {
+        backup();
+        pruneAttachments();
+      }, DAY_MS);
       backupTimer.unref();
       log.info('life-hub started', { version, host: config.host, port: config.port, mcpPort: config.mcpPort });
     },

@@ -3,7 +3,8 @@ import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
 import { civilToday, nowIso } from '../../core/time.js';
-import { AgentError, type AgentClient, type AgentMessage } from './agent.js';
+import { AgentError, type AgentClient, type AgentContentPart, type AgentMessage } from './agent.js';
+import { ATTACHMENT_LIMITS, KIND_LABEL, type AttachmentStore, type ChatAttachment } from './attachments.js';
 
 export type ContextType = 'task' | 'feed_item';
 export type MessageRole = 'user' | 'assistant' | 'error';
@@ -58,6 +59,8 @@ export interface ChatMessage {
   role: MessageRole;
   content: string;
   toolTrace: ToolTraceStep[];
+  /** Files sent with a user message. */
+  attachments: ChatAttachment[];
   createdAt: string;
 }
 
@@ -111,6 +114,13 @@ export interface ChatContextProvider {
   feedItem(id: number):
     | { title: string; sourceTitle: string; type: string; url: string | null; summary: string; publishedAt: string | null }
     | undefined;
+}
+
+export interface SendInput {
+  content: string;
+  context?: { type: ContextType; id: number };
+  /** Uploaded, not yet sent attachments to send with this message. */
+  attachmentIds?: number[];
 }
 
 export const CHAT_LIMITS = { message: 8000, snapshot: 2000, reply: 20_000, title: 120 };
@@ -249,6 +259,25 @@ function agentVisibleText(role: MessageRole, content: string, hideTaskNotes: boo
   return note < 0 ? content : content.slice(0, note);
 }
 
+/** What the agent sees of attachments when it reads past chats over MCP: name and type, never the content. */
+function withAttachmentNote(text: string, files: Pick<ChatAttachment, 'name' | 'kind'>[] | undefined): string {
+  if (!files?.length) return text;
+  const notes = files.map((file) => `[Anhang: ${file.name} (${KIND_LABEL[file.kind]})]`).join('\n');
+  return text ? `${text}\n${notes}` : notes;
+}
+
+/** An attachment as an OpenAI content part: pictures and PDFs as base64 data URLs, text files inline. */
+function attachmentPart(file: ChatAttachment, bytes: Buffer): AgentContentPart {
+  if (file.kind === 'image') return { type: 'image_url', image_url: { url: `data:${file.mime};base64,${bytes.toString('base64')}` } };
+  if (file.kind === 'pdf') return { type: 'file', file: { filename: file.name, file_data: `data:application/pdf;base64,${bytes.toString('base64')}` } };
+  return { type: 'text', text: `[Datei: ${file.name}]\n${bytes.toString('utf8')}` };
+}
+
+/** Upstream statuses that, with attachments in the request, most likely mean the model or agent cannot handle them. */
+const ATTACHMENT_REJECT_STATUSES = new Set([400, 413, 415, 422]);
+const ATTACHMENTS_REJECTED_MESSAGE =
+  'Der Agent konnte die Anhänge nicht verarbeiten. Vielleicht unterstützt das Modell oder der Agent keine Bilder oder PDFs.';
+
 const FEED_TYPE_LABEL: Record<string, string> = { news: 'News', video: 'Video', podcast: 'Podcast' };
 
 export class ChatService {
@@ -257,11 +286,20 @@ export class ChatService {
   private readonly config: AgentConfig;
   private readonly context: ChatContextProvider;
   private readonly timeZone: string;
+  readonly attachments: AttachmentStore;
   private readonly inFlight = new Map<number, ActiveTurn>();
   private agentToolSeq = 0;
 
-  constructor(db: Db, agent: AgentClient, config: AgentConfig, context: ChatContextProvider, timeZone: string) {
+  constructor(
+    db: Db,
+    agent: AgentClient,
+    config: AgentConfig,
+    context: ChatContextProvider,
+    timeZone: string,
+    attachments: AttachmentStore,
+  ) {
     this.db = db;
+    this.attachments = attachments;
     this.agent = agent;
     this.config = config;
     this.context = context;
@@ -358,12 +396,14 @@ export class ChatService {
     const rows = this.db
       .prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY id ASC')
       .all(threadId) as unknown as MessageRow[];
+    const files = this.attachments.forThread(threadId);
     return rows.map((row) => ({
       id: row.id,
       threadId: row.thread_id,
       role: row.role,
       content: row.content,
       toolTrace: parseToolTrace(row.tool_trace),
+      attachments: files.get(row.id) ?? [],
       createdAt: row.created_at,
     }));
   }
@@ -389,7 +429,12 @@ export class ChatService {
       context: thread.contextType && thread.contextRefId !== null ? { type: thread.contextType, id: thread.contextRefId } : null,
       startedByAgent: thread.startedByAgent,
       unread: thread.unread,
-      preview: last ? flatCut(agentVisibleText(last.role, last.content, hideTaskNotes), AGENT_READ_LIMITS.preview) : null,
+      preview: last
+        ? flatCut(
+            withAttachmentNote(agentVisibleText(last.role, last.content, hideTaskNotes), this.attachments.forThread(thread.id).get(last.id)),
+            AGENT_READ_LIMITS.preview,
+          )
+        : null,
     };
   }
 
@@ -418,8 +463,9 @@ export class ChatService {
     const rows = this.db
       .prepare("SELECT * FROM chat_messages WHERE thread_id = ? AND role != 'error' ORDER BY id DESC LIMIT ? OFFSET ?")
       .all(id, options.limit, options.offset) as unknown as MessageRow[];
+    const files = this.attachments.forThread(id);
     const items = rows.reverse().map((message) => {
-      const text = agentVisibleText(message.role, message.content, options.hideTaskNotes);
+      const text = withAttachmentNote(agentVisibleText(message.role, message.content, options.hideTaskNotes), files.get(message.id));
       const truncated = text.length > AGENT_READ_LIMITS.message;
       return {
         id: message.id,
@@ -455,6 +501,15 @@ export class ChatService {
         role: row.role as 'user' | 'assistant',
         text: `${start > 0 ? '…' : ''}${excerpt}${end < text.length ? '…' : ''}`,
       });
+    }
+    // Attachments are found by file name only, never by their content.
+    for (const [threadId, files] of this.attachments.searchNames(query)) {
+      const list = snippets.get(threadId) ?? [];
+      snippets.set(threadId, list);
+      for (const file of files) {
+        if (list.length >= AGENT_READ_LIMITS.snippetsPerChat) break;
+        list.push({ messageId: file.messageId, role: 'user', text: withAttachmentNote('', [file]) });
+      }
     }
     const matches = this.agentThreads().filter((thread) => snippets.has(thread.id) || thread.title.toLowerCase().includes(needle));
     return {
@@ -516,7 +571,9 @@ export class ChatService {
   deleteThread(id: number): void {
     this.requireThread(id);
     if (this.inFlight.has(id)) throw new HttpError(409, 'turn_in_progress', 'Der Agent antwortet noch.');
+    const files = this.attachments.idsOfThread(id);
     this.db.prepare('DELETE FROM chat_threads WHERE id = ?').run(id);
+    this.attachments.removeFiles(files);
   }
 
   private insertMessage(
@@ -524,21 +581,23 @@ export class ChatService {
     role: MessageRole,
     content: string,
     options: { toolTrace?: ToolTraceStep[]; postedByAgent?: boolean; keepSnooze?: boolean; now?: Date } = {},
-  ): void {
+  ): number {
     const now = nowIso(options.now);
     const toolTrace = options.toolTrace ?? [];
     const serializedTrace = toolTrace.length > 0 ? JSON.stringify(toolTrace) : null;
-    this.db
+    const result = this.db
       .prepare('INSERT INTO chat_messages (thread_id, role, content, tool_trace, posted_by_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(threadId, role, content, serializedTrace, options.postedByAgent ? 1 : 0, now);
+    const id = Number(result.lastInsertRowid);
     if (options.keepSnooze) {
       this.db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(now, threadId);
-      return;
+      return id;
     }
     // Any new message brings a snoozed or settled thread back to «Aktiv».
     this.db
       .prepare('UPDATE chat_threads SET updated_at = ?, snoozed_until = NULL, settled_at = NULL WHERE id = ?')
       .run(now, threadId);
+    return id;
   }
 
   /** Agent messages posted over MCP today (calendar day in the configured time zone). */
@@ -601,17 +660,23 @@ export class ChatService {
    */
   startSend(
     threadId: number,
-    input: { content: string; context?: { type: ContextType; id: number } },
+    input: SendInput,
   ): { thread: ChatThread; messages: ChatMessage[] } {
     const thread = this.requireThread(threadId);
     if (thread.pending) throw new HttpError(409, 'turn_in_progress', 'Der Agent antwortet noch.');
-    let content = cut(input.content, CHAT_LIMITS.message);
-    if (input.context) content += `\n\n---\n${this.snapshot(input.context.type, input.context.id).text}`;
+    const attachmentIds = input.attachmentIds ?? [];
+    const files = this.attachments.requireUnsent(attachmentIds);
+    const text = input.content.trim();
+    if (!text && files.length === 0) throw new HttpError(400, 'invalid_field', 'Feld «Nachricht» fehlt.');
+    let content = cut(text, CHAT_LIMITS.message);
+    if (input.context) content = `${content}\n\n---\n${this.snapshot(input.context.type, input.context.id).text}`.trimStart();
     transaction(this.db, () => {
       if (thread.title === 'Neuer Chat' && !thread.contextType) {
-        this.db.prepare('UPDATE chat_threads SET title = ? WHERE id = ?').run(cut(input.content.replace(/\s+/g, ' '), 60), threadId);
+        const title = (text || files[0]!.name).replace(/\s+/g, ' ');
+        this.db.prepare('UPDATE chat_threads SET title = ? WHERE id = ?').run(cut(title, 60), threadId);
       }
-      this.insertMessage(threadId, 'user', content);
+      const messageId = this.insertMessage(threadId, 'user', content);
+      this.attachments.attach(messageId, attachmentIds);
     });
     this.runTurn(threadId);
     return { thread: this.requireThread(threadId), messages: this.messages(threadId) };
@@ -621,7 +686,7 @@ export class ChatService {
    * Stores the user message first, then asks the agent. The turn keeps running
    * if the HTTP client disconnects, so the reply is persisted either way.
    */
-  async send(threadId: number, input: { content: string; context?: { type: ContextType; id: number } }): Promise<void> {
+  async send(threadId: number, input: SendInput): Promise<void> {
     this.startSend(threadId, input);
     await this.inFlight.get(threadId)?.promise;
   }
@@ -724,10 +789,10 @@ export class ChatService {
   history(threadId: number): AgentMessage[] {
     const all = (
       this.db
-        .prepare("SELECT role, content, posted_by_agent FROM chat_messages WHERE thread_id = ? AND role != 'error' ORDER BY id ASC")
-        .all(threadId) as unknown as { role: 'user' | 'assistant'; content: string; posted_by_agent: number }[]
-    ).map((row) => ({ role: row.role, content: row.content, posted: row.posted_by_agent === 1 }));
-    const picked: (AgentMessage & { posted: boolean })[] = [];
+        .prepare("SELECT id, role, content, posted_by_agent FROM chat_messages WHERE thread_id = ? AND role != 'error' ORDER BY id ASC")
+        .all(threadId) as unknown as { id: number; role: 'user' | 'assistant'; content: string; posted_by_agent: number }[]
+    ).map((row) => ({ id: row.id, role: row.role, content: row.content, posted: row.posted_by_agent === 1 }));
+    const picked: { id: number; role: 'user' | 'assistant'; content: string; posted: boolean }[] = [];
     let chars = 0;
     for (let i = all.length - 1; i >= 0; i--) {
       const message = all[i]!;
@@ -739,7 +804,30 @@ export class ChatService {
       chars += message.content.length;
     }
     while (picked.length > 1 && picked[0]!.role !== 'user' && !picked[0]!.posted) picked.shift();
-    const history: AgentMessage[] = picked.map(({ role, content }) => ({ role, content }));
+    // Attachments go along while their message is in the window, newest first within a fixed byte budget;
+    // the rest become a short placeholder so the agent knows something was there.
+    const files = this.attachments.forThread(threadId);
+    let budget = ATTACHMENT_LIMITS.totalBytes;
+    const history: AgentMessage[] = new Array<AgentMessage>(picked.length);
+    for (let i = picked.length - 1; i >= 0; i--) {
+      const { id, role, content } = picked[i]!;
+      const attached = role === 'user' ? files.get(id) : undefined;
+      if (!attached?.length) {
+        history[i] = { role, content };
+        continue;
+      }
+      const parts: AgentContentPart[] = content ? [{ type: 'text', text: content }] : [];
+      for (const file of attached) {
+        const bytes = file.size <= budget ? this.attachments.read(file.id) : undefined;
+        if (bytes) {
+          budget -= file.size;
+          parts.push(attachmentPart(file, bytes));
+        } else {
+          parts.push({ type: 'text', text: `[Anhang «${file.name}» nicht mehr mitgeschickt]` });
+        }
+      }
+      history[i] = { role, content: parts };
+    }
     if (picked[0]?.role === 'assistant' && picked[0].posted) history.unshift({ role: 'user', content: AGENT_POST_PREFACE });
     return history;
   }
@@ -752,8 +840,11 @@ export class ChatService {
       listeners: new Set(),
     };
     const turn = (async () => {
+      let withFiles = false;
       try {
-        const reply = await this.agent.stream(this.history(threadId), {
+        const history = this.history(threadId);
+        withFiles = history.some((message) => Array.isArray(message.content));
+        const reply = await this.agent.stream(history, {
           onDelta: (chunk) => {
             const room = CHAT_LIMITS.reply - active.text.length;
             if (room <= 0) return;
@@ -782,7 +873,9 @@ export class ChatService {
         const agentError = error instanceof AgentError ? error : new AgentError('invalid');
         if (agentError.reason === 'timeout' || agentError.reason === 'unreachable') this.agent.markUnreachable();
         log.warn('agent turn failed', { threadId, reason: agentError.reason, status: agentError.status });
-        if (this.threadExists(threadId)) this.insertMessage(threadId, 'error', agentError.userMessage);
+        const rejected = withFiles && agentError.reason === 'http' && ATTACHMENT_REJECT_STATUSES.has(agentError.status ?? 0);
+        const message = rejected ? `${ATTACHMENTS_REJECTED_MESSAGE} (HTTP ${agentError.status})` : agentError.userMessage;
+        if (this.threadExists(threadId)) this.insertMessage(threadId, 'error', message);
       } finally {
         this.inFlight.delete(threadId);
         if (this.threadExists(threadId)) {

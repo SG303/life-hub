@@ -10,10 +10,22 @@ export interface MockAgentOptions {
   mcpToken: string;
 }
 
+/** A message as sent by Life Hub: plain text, or OpenAI content parts when files are attached. */
+export type MockContent = string | { type: string; text?: string; image_url?: { url: string }; file?: { filename: string; file_data: string } }[];
+
+/** The text of a message; attachments are summarized as `[Bild]`, `[PDF name]`. */
+function textOf(content: MockContent | undefined): string {
+  if (content === undefined) return '';
+  if (typeof content === 'string') return content;
+  return content
+    .map((part) => (part.type === 'image_url' ? '[Bild]' : part.type === 'file' ? `[PDF ${part.file?.filename}]` : (part.text ?? '')))
+    .join(' ');
+}
+
 export interface RecordedTurn {
   authorization: string | undefined;
   model: string;
-  messages: { role: string; content: string }[];
+  messages: { role: string; content: MockContent }[];
   mcp: { tools: string[]; openTasks: string[]; feedItems: string[]; chats: string[] } | { error: string };
 }
 
@@ -97,10 +109,10 @@ export function createMockAgent(options: MockAgentOptions) {
 
       let body = '';
       for await (const chunk of req) body += chunk;
-      const request = JSON.parse(body) as { model: string; messages: { role: string; content: string }[]; stream?: boolean };
+      const request = JSON.parse(body) as { model: string; messages: { role: string; content: MockContent }[]; stream?: boolean };
       const mcp = await readMcp(options);
       turns.push({ authorization: req.headers.authorization, model: request.model, messages: request.messages, mcp });
-      const last = request.messages.at(-1)?.content ?? '';
+      const last = textOf(request.messages.at(-1)?.content);
       const summary =
         'error' in mcp
           ? `MCP-Fehler: ${mcp.error}`
