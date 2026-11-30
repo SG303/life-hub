@@ -1,8 +1,17 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { canonicalItemUrl } from './url.js';
+
+export interface Migration {
+  version: number;
+  sql: string;
+  run?: (db: DatabaseSync) => void;
+}
+
 /**
  * Forward-only schema migrations. Never edit a released migration; add a new one.
  * Each runs in its own transaction and bumps `PRAGMA user_version`.
  */
-export const migrations: { version: number; sql: string }[] = [
+export const migrations: Migration[] = [
   {
     version: 1,
     sql: `
@@ -169,5 +178,94 @@ export const migrations: { version: number; sql: string }[] = [
       ALTER TABLE feed_items ADD COLUMN image_url TEXT;
       ALTER TABLE feed_sources ADD COLUMN image_url TEXT;
     `,
+  },
+  {
+    // Cross-feed deduplication by normalized article URL: store canonical URLs on items and
+    // tombstones, backfill existing rows, and remove duplicate copies from other sources
+    // (preserving all bookmarked items).
+    version: 9,
+    sql: `
+      ALTER TABLE feed_items ADD COLUMN canonical_url TEXT;
+      CREATE INDEX feed_items_canonical_url ON feed_items (canonical_url) WHERE canonical_url IS NOT NULL;
+
+      ALTER TABLE feed_seen_items ADD COLUMN canonical_url TEXT;
+      CREATE INDEX feed_seen_items_canonical_url ON feed_seen_items (canonical_url) WHERE canonical_url IS NOT NULL;
+    `,
+    run: (db) => {
+      const items = db
+        .prepare(
+          `SELECT id, source_id, dedup_key, url, fetched_at, is_read, is_bookmarked, image_url
+           FROM feed_items
+           WHERE url IS NOT NULL`,
+        )
+        .all() as {
+        id: number;
+        source_id: number;
+        dedup_key: string;
+        url: string;
+        fetched_at: string;
+        is_read: number;
+        is_bookmarked: number;
+        image_url: string | null;
+      }[];
+
+      const setCanonical = db.prepare('UPDATE feed_items SET canonical_url = ? WHERE id = ?');
+      const byCanonical = new Map<string, typeof items>();
+      for (const item of items) {
+        const canonical = canonicalItemUrl(item.url);
+        if (!canonical) continue;
+        setCanonical.run(canonical, item.id);
+        const group = byCanonical.get(canonical);
+        if (group) group.push(item);
+        else byCanonical.set(canonical, [item]);
+      }
+
+      const ensureSeen = db.prepare(
+        `INSERT INTO feed_seen_items (source_id, dedup_key, seen_at, canonical_url)
+         VALUES (?, ?, ?, NULL)
+         ON CONFLICT(source_id, dedup_key) DO UPDATE SET canonical_url = NULL`,
+      );
+      const deleteItem = db.prepare('DELETE FROM feed_items WHERE id = ?');
+
+      for (const group of byCanonical.values()) {
+        const sources = new Set(group.map((item) => item.source_id));
+        if (sources.size <= 1) continue;
+
+        const bookmarked = group.filter((item) => item.is_bookmarked === 1);
+        let keptSources: Set<number>;
+        if (bookmarked.length > 0) {
+          keptSources = new Set(bookmarked.map((item) => item.source_id));
+        } else {
+          const winner = [...group].sort((a, b) => {
+            if (a.is_read !== b.is_read) return b.is_read - a.is_read;
+            const aImg = a.image_url !== null ? 1 : 0;
+            const bImg = b.image_url !== null ? 1 : 0;
+            if (aImg !== bImg) return bImg - aImg;
+            if (a.fetched_at !== b.fetched_at) return a.fetched_at < b.fetched_at ? -1 : 1;
+            return a.id - b.id;
+          })[0]!;
+          keptSources = new Set([winner.source_id]);
+        }
+
+        for (const item of group) {
+          if (item.is_bookmarked === 1 || keptSources.has(item.source_id)) continue;
+          ensureSeen.run(item.source_id, item.dedup_key, item.fetched_at);
+          deleteItem.run(item.id);
+        }
+      }
+
+      db.exec(`
+        UPDATE feed_seen_items
+        SET canonical_url = (
+          SELECT i.canonical_url FROM feed_items i
+          WHERE i.source_id = feed_seen_items.source_id AND i.dedup_key = feed_seen_items.dedup_key
+        )
+        WHERE EXISTS (
+          SELECT 1 FROM feed_items i
+          WHERE i.source_id = feed_seen_items.source_id AND i.dedup_key = feed_seen_items.dedup_key
+            AND i.canonical_url IS NOT NULL
+        );
+      `);
+    },
   },
 ];

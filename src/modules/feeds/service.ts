@@ -3,6 +3,7 @@ import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
 import { nowIso } from '../../core/time.js';
+import { canonicalItemUrl } from '../../core/url.js';
 import { FetchError, safeFetch, type FetchOptions, type Fetcher } from './net.js';
 import { parseOpml } from './opml.js';
 import { dedupKey, FeedParseError, parseFeed, type ParsedFeed, type ParsedItem } from './parser.js';
@@ -445,7 +446,8 @@ export class FeedService {
   // ---- Refresh -------------------------------------------------------------
 
   /**
-   * Inserts unseen items. On first subscribe only the newest
+   * Inserts unseen items, skipping articles whose normalized URL already exists
+   * (or was seen) in another source. On first subscribe only the newest
    * `firstSubscribeUnread` items stay unread; older archive items are stored as read.
    * Stored items that are still in the feed get their picture filled in if they had none.
    * Must run inside a transaction.
@@ -460,12 +462,18 @@ export class FeedService {
       });
     }
     const seen = this.db.prepare('SELECT 1 FROM feed_seen_items WHERE source_id = ? AND dedup_key = ?');
+    const seenInOtherSource = this.db.prepare(
+      `SELECT 1 FROM feed_items WHERE canonical_url = ? AND source_id != ?
+       UNION ALL
+       SELECT 1 FROM feed_seen_items WHERE canonical_url = ? AND source_id != ?
+       LIMIT 1`,
+    );
     const insertSeen = this.db.prepare(
-      'INSERT OR IGNORE INTO feed_seen_items (source_id, dedup_key, seen_at) VALUES (?, ?, ?)',
+      'INSERT OR IGNORE INTO feed_seen_items (source_id, dedup_key, seen_at, canonical_url) VALUES (?, ?, ?, ?)',
     );
     const insertItem = this.db.prepare(
-      `INSERT OR IGNORE INTO feed_items (source_id, dedup_key, title, url, summary, published_at, fetched_at, is_read, image_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO feed_items (source_id, dedup_key, title, url, canonical_url, summary, published_at, fetched_at, is_read, image_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const fillImage = this.db.prepare(
       'UPDATE feed_items SET image_url = ? WHERE source_id = ? AND dedup_key = ? AND image_url IS NULL',
@@ -480,9 +488,14 @@ export class FeedService {
         if (item.image) fillImage.run(item.image, sourceId, key);
         continue;
       }
+      const canonical = canonicalItemUrl(item.link);
+      if (canonical && seenInOtherSource.get(canonical, sourceId, canonical, sourceId)) {
+        insertSeen.run(sourceId, key, now, null);
+        continue;
+      }
       const read = firstSubscribe && inserted >= this.config.firstSubscribeUnread ? 1 : 0;
-      insertItem.run(sourceId, key, item.title, item.link, item.summary, item.publishedAt, now, read, item.image);
-      insertSeen.run(sourceId, key, now);
+      insertItem.run(sourceId, key, item.title, item.link, canonical, item.summary, item.publishedAt, now, read, item.image);
+      insertSeen.run(sourceId, key, now, canonical);
       inserted++;
     }
     return inserted;

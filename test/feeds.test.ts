@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DB_FILE, openDatabase, openMemoryDatabase } from '../src/core/db.ts';
 import { migrations } from '../src/core/migrations.ts';
+import { canonicalItemUrl } from '../src/core/url.ts';
 import { FeedService } from '../src/modules/feeds/index.ts';
 import { FeedScheduler } from '../src/modules/feeds/scheduler.ts';
 import { parseOpml } from '../src/modules/feeds/opml.ts';
@@ -590,6 +591,209 @@ describe('YouTube without Shorts', () => {
         News: NEWS,
       });
       expect(feeds.listItems().items.map((item) => item.title)).toEqual(['Video']);
+      db.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+function customRss(
+  title: string,
+  items: { guid: string; title: string; link: string | null; pubDate?: string }[],
+): string {
+  const body = items
+    .map(
+      (item, index) => `<item>
+        <title>${item.title}</title>
+        ${item.link ? `<link>${item.link.replace(/&/g, '&amp;')}</link>` : ''}
+        <guid isPermaLink="false">${item.guid}</guid>
+        <pubDate>${item.pubDate ?? new Date(Date.UTC(2026, 10, 20, 10 - index, 0, 0)).toUTCString()}</pubDate>
+        <description>Text zu ${item.title}.</description>
+      </item>`,
+    )
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>${title}</title><link>https://publisher.example/</link>${body}</channel></rss>`;
+}
+
+describe('cross-feed duplicate filtering', () => {
+  it('normalizes article URLs and ignores bare roots and non-http links', () => {
+    expect(
+      canonicalItemUrl('http://www.publisher.example/sport/match-1/?utm_source=rss&utm_medium=feed&b=2&a=1&fbclid=xyz#top'),
+    ).toBe('https://publisher.example/sport/match-1?a=1&b=2');
+    expect(canonicalItemUrl('https://publisher.example/sport/match-1?a=1&b=2&wt_mc=rss&at_campaign=news')).toBe(
+      'https://publisher.example/sport/match-1?a=1&b=2',
+    );
+    expect(canonicalItemUrl('https://www.youtube.com/watch?v=abc123&utm_source=feed')).toBe(
+      'https://youtube.com/watch?v=abc123',
+    );
+    expect(canonicalItemUrl('https://www.ch/artikel')).toBe('https://www.ch/artikel');
+    expect(canonicalItemUrl('https://publisher.example/')).toBeNull();
+    expect(canonicalItemUrl('https://www.publisher.example/?utm_source=rss#top')).toBeNull();
+    expect(canonicalItemUrl('javascript:alert(1)')).toBeNull();
+    expect(canonicalItemUrl(null)).toBeNull();
+  });
+
+  it('skips articles whose normalized URL already exists in another subscribed feed', async () => {
+    const feedNews = 'https://publisher.example/news.xml';
+    const feedSport = 'https://publisher.example/sport.xml';
+    const { feeds } = service({
+      [feedNews]: customRss('News', [
+        { guid: 'n1', title: 'Gemeinsamer Sportartikel', link: 'https://www.publisher.example/sport/spiel-1?utm_source=news' },
+        { guid: 'n2', title: 'Nur in News', link: 'https://www.publisher.example/news/politik-1' },
+      ]),
+      [feedSport]: customRss('Sport', [
+        { guid: 's1', title: 'Gemeinsamer Sportartikel', link: 'http://publisher.example/sport/spiel-1/#kommentare' },
+        { guid: 's2', title: 'Nur in Sport', link: 'https://www.publisher.example/sport/spiel-2' },
+      ]),
+    });
+
+    const newsSource = await feeds.addSource({ url: feedNews });
+    const sportSource = await feeds.addSource({ url: feedSport });
+    expect(newsSource.itemCount).toBe(2);
+    expect(sportSource.itemCount).toBe(1);
+    expect(feeds.listItems({ limit: 20 }).items.map((item) => item.title).sort()).toEqual([
+      'Gemeinsamer Sportartikel',
+      'Nur in News',
+      'Nur in Sport',
+    ]);
+
+    // Re-polling never inserts the skipped duplicate.
+    await feeds.refreshAll();
+    expect(feeds.listItems({ limit: 20 }).total).toBe(3);
+  });
+
+  it('does not resurrect pruned articles from another source, and allows new sources after deletion', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-01T10:00:00Z'));
+
+    const feedA = 'https://publisher.example/a.xml';
+    const feedB = 'https://publisher.example/b.xml';
+    const feedC = 'https://publisher.example/c.xml';
+    const sharedUrl = 'https://www.publisher.example/artikel/alt';
+    const { feeds } = service({
+      [feedA]: customRss('Feed A', [{ guid: 'a1', title: 'Alter Artikel', link: sharedUrl }]),
+      [feedB]: customRss('Feed B', [{ guid: 'b1', title: 'Alter Artikel', link: `${sharedUrl}?utm_source=b` }]),
+      [feedC]: customRss('Feed C', [{ guid: 'c1', title: 'Alter Artikel', link: sharedUrl }]),
+    });
+
+    const sourceA = await feeds.addSource({ url: feedA });
+    const itemA = feeds.listItems().items[0]!;
+    feeds.setItemState(itemA.id, { read: true });
+
+    // Retention prunes the read item from Feed A, leaving its tombstone.
+    vi.setSystemTime(new Date('2026-11-10T10:00:00Z'));
+    expect(feeds.pruneRetention(new Date())).toEqual({ items: 1 });
+    expect(feeds.listItems().total).toBe(0);
+
+    // Feed B sees the same URL later -> skipped because Feed A already saw it.
+    const sourceB = await feeds.addSource({ url: feedB });
+    expect(sourceB.itemCount).toBe(0);
+    expect(feeds.listItems().total).toBe(0);
+
+    // Deleting Feed A clears its tombstones; Feed B does not resurrect its skipped item,
+    // while a newly added Feed C can ingest the article cleanly.
+    feeds.deleteSource(sourceA.id);
+    await feeds.refreshAll();
+    expect(feeds.listItems().total).toBe(0);
+
+    const sourceC = await feeds.addSource({ url: feedC });
+    expect(sourceC.itemCount).toBe(1);
+  });
+
+  it('never collapses distinct entries within the same source or entries with bare root URLs', async () => {
+    const feedA = 'https://changelog.example/feed.xml';
+    const feedB = 'https://other.example/feed.xml';
+    const { feeds } = service({
+      [feedA]: customRss('Changelog', [
+        { guid: 'v1', title: 'Version 1', link: 'https://changelog.example/notes#v1' },
+        { guid: 'v2', title: 'Version 2', link: 'https://changelog.example/notes#v2' },
+        { guid: 'root1', title: 'Startseite A', link: 'https://shared.example/' },
+      ]),
+      [feedB]: customRss('Other', [{ guid: 'root2', title: 'Startseite B', link: 'https://www.shared.example/?utm_source=b' }]),
+    });
+
+    await feeds.addSource({ url: feedA });
+    await feeds.addSource({ url: feedB });
+    expect(feeds.listItems({ limit: 20 }).items.map((item) => item.title).sort()).toEqual([
+      'Startseite A',
+      'Startseite B',
+      'Version 1',
+      'Version 2',
+    ]);
+  });
+
+  it('migration v9 cleans existing cross-feed duplicates while keeping bookmarks, read state and same-source entries', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'life-hub-mig9-'));
+    try {
+      const legacy = new DatabaseSync(path.join(dir, DB_FILE));
+      for (const m of migrations.filter((m) => m.version <= 8)) {
+        legacy.exec(m.sql);
+        legacy.exec(`PRAGMA user_version = ${m.version}`);
+      }
+      legacy
+        .prepare(
+          `INSERT INTO feed_sources (id, title, url, type, created_at) VALUES
+            (1, 'News', 'https://publisher.example/news.xml', 'news', '2026-01-01T00:00:00.000Z'),
+            (2, 'Sport', 'https://publisher.example/sport.xml', 'news', '2026-01-01T00:00:00.000Z')`,
+        )
+        .run();
+      legacy
+        .prepare(
+          `INSERT INTO feed_items (source_id, dedup_key, title, url, summary, fetched_at, is_read, is_bookmarked, image_url) VALUES
+            -- Duplicate unread pair: source 2 has an image, so it wins
+            (1, 'k-img-1', 'Mit Bild (News)', 'https://www.publisher.example/a?utm_source=news', '', '2026-01-01T01:00:00.000Z', 0, 0, NULL),
+            (2, 'k-img-2', 'Mit Bild (Sport)', 'http://publisher.example/a/', '', '2026-01-01T02:00:00.000Z', 0, 0, 'https://publisher.example/img.jpg'),
+            -- One read + one unread: keep the already-read copy
+            (1, 'k-read-1', 'Gelesen (News)', 'https://publisher.example/b', '', '2026-01-01T01:00:00.000Z', 1, 0, NULL),
+            (2, 'k-read-2', 'Gelesen (Sport)', 'https://www.publisher.example/b#top', '', '2026-01-01T02:00:00.000Z', 0, 0, NULL),
+            -- One bookmarked + one unbookmarked: keep the bookmarked copy
+            (1, 'k-bm-1', 'Gemerkt (News)', 'https://publisher.example/c', '', '2026-01-01T01:00:00.000Z', 0, 0, NULL),
+            (2, 'k-bm-2', 'Gemerkt (Sport)', 'https://publisher.example/c?fbclid=1', '', '2026-01-01T02:00:00.000Z', 0, 1, NULL),
+            -- Both bookmarked: never delete a bookmark
+            (1, 'k-both-1', 'Beide gemerkt (News)', 'https://publisher.example/d', '', '2026-01-01T01:00:00.000Z', 0, 1, NULL),
+            (2, 'k-both-2', 'Beide gemerkt (Sport)', 'https://publisher.example/d', '', '2026-01-01T02:00:00.000Z', 0, 1, NULL),
+            -- Same source, same canonical URL: leave untouched
+            (1, 'k-same-1', 'Anchor 1', 'https://publisher.example/notes#1', '', '2026-01-01T01:00:00.000Z', 0, 0, NULL),
+            (1, 'k-same-2', 'Anchor 2', 'https://publisher.example/notes#2', '', '2026-01-01T02:00:00.000Z', 0, 0, NULL)`,
+        )
+        .run();
+      legacy
+        .prepare(
+          `INSERT INTO feed_seen_items (source_id, dedup_key, seen_at)
+           SELECT source_id, dedup_key, fetched_at FROM feed_items`,
+        )
+        .run();
+      legacy.close();
+
+      const feedThird = 'https://publisher.example/third.xml';
+      const db = openDatabase(dir);
+      const feeds = new FeedService(
+        db,
+        testConfig().feeds,
+        fakeFetcher({
+          [feedThird]: customRss('Third', [
+            { guid: 't1', title: 'Schon da', link: 'https://publisher.example/a?utm_source=third' },
+            { guid: 't2', title: 'Wirklich neu', link: 'https://publisher.example/neu' },
+          ]),
+        }),
+      );
+
+      expect(feeds.listItems({ limit: 20 }).items.map((item) => item.title).sort()).toEqual([
+        'Anchor 1',
+        'Anchor 2',
+        'Beide gemerkt (News)',
+        'Beide gemerkt (Sport)',
+        'Gelesen (News)',
+        'Gemerkt (Sport)',
+        'Mit Bild (Sport)',
+      ]);
+
+      // A third source added after migration deduplicates against migrated items.
+      const third = await feeds.addSource({ url: feedThird });
+      expect(third.itemCount).toBe(1);
+      expect(feeds.listItems({ sourceId: third.id }).items.map((item) => item.title)).toEqual(['Wirklich neu']);
       db.close();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
