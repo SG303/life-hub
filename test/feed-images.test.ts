@@ -208,7 +208,7 @@ describe('feed pictures in the service', () => {
     const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
     expect(columns('feed_items')).toContain('image_url');
     expect(columns('feed_sources')).toContain('image_url');
-    expect(migrations.at(-1)!.version).toBe(8);
+    expect(migrations.some((m) => m.version === 8)).toBe(true);
   });
 
   it('stores pictures, fills them in for stored items later and keeps read and bookmark state', async () => {

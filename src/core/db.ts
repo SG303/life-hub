@@ -40,6 +40,7 @@ function migrate(db: Db, dataDir: string | undefined, backupKeep: number): void 
   for (const migration of pending) {
     transaction(db, () => {
       db.exec(migration.sql);
+      migration.run?.(db);
       db.exec(`PRAGMA user_version = ${migration.version}`);
     });
     log.info('migration applied', { version: migration.version });
