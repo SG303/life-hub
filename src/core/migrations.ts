@@ -140,4 +140,26 @@ export const migrations: { version: number; sql: string }[] = [
       ALTER TABLE chat_messages ADD COLUMN posted_by_agent INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // The agent's own follow-up list («Agent») and the «Vom Agenten» marker on tasks it creates.
+    version: 7,
+    sql: `
+      CREATE TABLE agent_items (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        note TEXT,
+        follow_up_date TEXT,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped', 'taken_over')),
+        close_reason TEXT,
+        task_id INTEGER REFERENCES tasks (id) ON DELETE SET NULL,
+        chat_thread_id INTEGER REFERENCES chat_threads (id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        closed_at TEXT
+      );
+      CREATE INDEX agent_items_status ON agent_items (status, closed_at);
+
+      ALTER TABLE tasks ADD COLUMN created_by_agent INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

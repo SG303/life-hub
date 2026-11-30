@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import AgentItemRow from '../components/AgentItemRow.svelte';
   import Icon from '../components/Icon.svelte';
   import TaskCreateSheet from '../components/TaskCreateSheet.svelte';
   import TaskItem from '../components/TaskItem.svelte';
   import UndoToast from '../components/UndoToast.svelte';
-  import { api, type Task } from '../lib/api';
+  import { api, type AgentItem, type Task, type TaskPatch } from '../lib/api';
   import { router } from '../lib/router.svelte';
 
   type Status = 'open' | 'done' | 'all';
@@ -22,14 +24,25 @@
   let error = $state('');
   let creating = $state(false);
   let openSwipeId = $state<number | null>(null);
-  let undo = $state<{ id: number; message: string; onundo: () => Promise<void> } | undefined>();
+  let undo = $state<{ id: number; message: string; onundo: () => Promise<void>; ondismiss?: () => void } | undefined>();
   let undoSeq = 0;
+  let agentItems = $state<AgentItem[]>([]);
+  let struck = $state<number[]>([]);
+  let converting = $state<AgentItem | undefined>();
+  let convertOpen = $state(false);
+  // A struck entry is deleted only once its Undo toast is gone, so «Rückgängig» needs no restore.
+  let pendingStrike: { itemId: number; cancelled: boolean } | undefined;
+
+  const visibleAgent = $derived(agentItems.filter((item) => !struck.includes(item.id)));
+  const openAgent = $derived(visibleAgent.filter((item) => item.status === 'open'));
+  const closedAgent = $derived(visibleAgent.filter((item) => item.status !== 'open'));
 
   async function load() {
     try {
-      const [list, cats] = await Promise.all([api.tasks({ status, category }), api.categories()]);
+      const [list, cats, agent] = await Promise.all([api.tasks({ status, category }), api.categories(), api.agentItems()]);
       tasks = list.items;
       categories = cats.items;
+      agentItems = agent.items;
       today = list.today;
       if (category && !categories.includes(category)) category = '';
       error = '';
@@ -44,9 +57,50 @@
     void status;
     void category;
     openSwipeId = null;
+    void flushStrike();
     undo = undefined;
     void load();
   });
+
+  onDestroy(() => void flushStrike());
+
+  async function flushStrike() {
+    const pending = pendingStrike;
+    pendingStrike = undefined;
+    if (!pending || pending.cancelled) return;
+    try {
+      await api.deleteAgentItem(pending.itemId);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+    struck = struck.filter((id) => id !== pending.itemId);
+    agentItems = agentItems.filter((item) => item.id !== pending.itemId);
+  }
+
+  function strike(item: AgentItem) {
+    void flushStrike();
+    const pending = { itemId: item.id, cancelled: false };
+    pendingStrike = pending;
+    struck = [...struck, item.id];
+    undo = {
+      id: ++undoSeq,
+      message: 'Eintrag gestrichen',
+      onundo: async () => {
+        pending.cancelled = true;
+        struck = struck.filter((id) => id !== item.id);
+      },
+      ondismiss: () => void flushStrike(),
+    };
+  }
+
+  function startConvert(item: AgentItem) {
+    converting = item;
+    convertOpen = true;
+  }
+
+  async function convert(task: TaskPatch): Promise<Task> {
+    return (await api.convertAgentItem(converting!.id, task)).task;
+  }
 
   // «Neue Aufgabe» from the home-screen shortcut: open the form once, then drop the flag
   // so a reload or «Zurück» does not open it again.
@@ -56,6 +110,7 @@
   }
 
   async function swipeToggleDone(task: Task) {
+    void flushStrike();
     openSwipeId = null;
     error = '';
     const targetDone = !task.done;
@@ -87,6 +142,15 @@
 </header>
 
 <TaskCreateSheet bind:open={creating} {categories} keepCategory oncreated={load} />
+<TaskCreateSheet
+  bind:open={convertOpen}
+  {categories}
+  initial={converting
+    ? { title: converting.title, note: converting.note ?? undefined, dueDate: converting.followUpDate ?? undefined }
+    : undefined}
+  create={convert}
+  oncreated={load}
+/>
 
 <div class="toolbar filters">
   <div class="segments" role="group" aria-label="Status">
@@ -125,13 +189,79 @@
   </p>
 {/if}
 
+{#if visibleAgent.length}
+  <section class="agent" aria-labelledby="h-agent">
+    <div class="agent-head">
+      <h2 id="h-agent">Agent</h2>
+      <p class="meta">Was sich der Agent für dich merkt</p>
+    </div>
+    {#if openAgent.length}
+      <ul class="sheet">
+        {#each openAgent as item (item.id)}
+          <AgentItemRow {item} {today} onconvert={startConvert} onstrike={strike} />
+        {/each}
+      </ul>
+    {:else}
+      <p class="empty">Gerade nichts offen.</p>
+    {/if}
+    {#if closedAgent.length}
+      <details class="closed">
+        <summary>Abgeschlossen ({closedAgent.length})</summary>
+        <ul class="sheet">
+          {#each closedAgent as item (item.id)}
+            <AgentItemRow {item} {today} onconvert={startConvert} onstrike={strike} />
+          {/each}
+        </ul>
+      </details>
+    {/if}
+  </section>
+{/if}
+
 {#if undo}
-  <UndoToast id={undo.id} message={undo.message} onundo={undo.onundo} ondismiss={() => (undo = undefined)} />
+  <UndoToast
+    id={undo.id}
+    message={undo.message}
+    onundo={undo.onundo}
+    ondismiss={() => {
+      undo?.ondismiss?.();
+      undo = undefined;
+    }}
+  />
 {/if}
 
 <style>
   .filters {
     margin-bottom: 0.5rem;
+  }
+
+  .agent {
+    margin-top: 2rem;
+  }
+
+  .agent-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    margin: 0 0 0.6rem 0.25rem;
+  }
+
+  .agent-head h2,
+  .agent-head p {
+    margin: 0;
+  }
+
+  .closed {
+    margin-top: 0.75rem;
+  }
+
+  .closed summary {
+    width: fit-content;
+    min-height: 2.75rem;
+    padding: 0.6rem 0.25rem;
+    color: var(--soft);
+    font-weight: 600;
+    cursor: pointer;
   }
 
   .select {

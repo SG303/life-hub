@@ -178,6 +178,11 @@ const KNOWN_TOOL_LABELS: Record<string, string> = {
   list_chats: 'Chats abfragen',
   get_chat: 'Chat lesen',
   search_chats: 'In Chats suchen',
+  list_agent_items: 'Agent-Liste abfragen',
+  add_agent_item: 'Eintrag merken',
+  update_agent_item: 'Eintrag ändern',
+  close_agent_item: 'Eintrag abschliessen',
+  create_task: 'Aufgabe anlegen',
 };
 
 function cut(text: string, max: number): string {
@@ -673,6 +678,14 @@ export class ChatService {
       return;
     }
     this.emit(active, { type: 'tool', step });
+  }
+
+  /**
+   * The chat whose agent turn is running, when exactly one is; MCP calls are attributed to it
+   * the same way as the live tool trace. Undefined when no turn or several turns run.
+   */
+  soleActiveThreadId(): number | undefined {
+    return this.inFlight.size === 1 ? this.inFlight.keys().next().value : undefined;
   }
 
   /**

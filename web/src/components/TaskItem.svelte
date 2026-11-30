@@ -112,6 +112,7 @@
         <p class="meta">
           {#if task.dueDate}<span class="due">{dueLabel(task.dueDate, today)}</span>{/if}
           {#if task.category}<span class="category">{task.category}</span>{/if}
+          {#if task.createdByAgent}<span class="origin">Vom Agenten</span>{/if}
         </p>
         {#if task.note}<p class="note">{task.note}</p>{/if}
       {/if}
@@ -120,7 +121,13 @@
   </div>
 
   {#if compact}
-    {#if aside}<span class="aside" class:due={overdue}>{aside}</span>{/if}
+    {#if aside || task.createdByAgent}
+      <span class="aside" class:due={overdue}>
+        {#if task.createdByAgent}
+          <span class="origin-mark" title="Vom Agenten"><Icon name="agent" size={15} /><span class="visually-hidden">Vom Agenten</span></span>
+        {/if}{aside}
+      </span>
+    {/if}
   {:else if confirmDelete}
     <div class="actions">
       <span class="confirm">Aufgabe löschen?</span>
@@ -273,6 +280,21 @@
     background: var(--badge);
     color: var(--badge-ink);
     font-weight: 650;
+  }
+
+  .origin {
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--soft);
+    font-weight: 600;
+  }
+
+  .origin-mark {
+    display: inline-flex;
+    vertical-align: -0.15em;
+    margin-right: 0.3rem;
+    color: var(--accent-ink);
   }
 
   .note {

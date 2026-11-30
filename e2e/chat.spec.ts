@@ -68,6 +68,7 @@ test('Agent fragen on a task and a feed item; the agent reads live data over MCP
     'get_chat',
     'get_feed_item',
     'get_task',
+    'list_agent_items',
     'list_chats',
     'list_feed_items',
     'list_tasks',

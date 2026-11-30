@@ -80,6 +80,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     .get('/api/v1/health', () => ({ status: 'ok', version }))
     .mount('/api/v1/cockpit', cockpit.routes)
     .mount('/api/v1/tasks', tasks.routes)
+    .mount('/api/v1/agent-items', tasks.agentItemRoutes)
     .mount('/api/v1/feeds', feeds.routes)
     .mount('/api/v1/chat', chat.routes)
     .mount('/api/v1/integrations', integrations.routes);
@@ -135,6 +136,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const mcpServer = http.createServer((req, res) => {
     createMcpHandler({
       tasks: tasks.service,
+      agentItems: tasks.agentItems,
       feeds: feeds.service,
       chat: chat.service,
       token: config.mcpAuthToken,
@@ -182,7 +184,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         log.warn(`MCP endpoint disabled: MCP_AUTH_TOKEN missing or shorter than ${MIN_TOKEN_LENGTH} characters`);
       }
       if (config.mcpPostToken && !postTokenUsable(config.mcpAuthToken, config.mcpPostToken)) {
-        log.warn(`post_to_chat disabled: MCP_POST_TOKEN shorter than ${MIN_TOKEN_LENGTH} characters or equal to MCP_AUTH_TOKEN`);
+        log.warn(`agent writing tools disabled: MCP_POST_TOKEN shorter than ${MIN_TOKEN_LENGTH} characters or equal to MCP_AUTH_TOKEN`);
       }
       feeds.scheduler.start();
       backup();
