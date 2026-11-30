@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-11-30
+
+### Added
+
+- **Chat** can send photos, PDFs and text files to the agent: attach them with the paperclip (camera, gallery or files on Android; paste or drop on a computer), see them as tiles before sending and with your message afterwards. Pictures are scaled down and lose their metadata (including GPS) before upload. Up to 4 files and 20 MB per message.
+- `node dist/server/tools/check-attachments.js` checks once whether the configured agent understands pictures and PDFs.
+
 ## [0.21.0] - 2026-11-30
 
 ### Changed
@@ -205,7 +212,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/SG303/life-hub/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/SG303/life-hub/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/SG303/life-hub/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/SG303/life-hub/compare/v0.19.0...v0.20.0

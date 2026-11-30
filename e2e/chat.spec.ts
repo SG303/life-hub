@@ -411,3 +411,71 @@ test('an external agent starts a chat over MCP: marked «Vom Agenten» and «Neu
   await expect(page.getByRole('link', { name: new RegExp(`Morgen-Briefing ${tag}`) })).not.toContainText('Neu');
   await expect(page.getByRole('link', { name: new RegExp(`Morgen-Briefing ${tag}`) })).toContainText('Vom Agenten');
 });
+
+/** A JPEG wider than 2048 px with an EXIF block that carries a fake GPS marker. */
+async function photoWithGps(page: Page, marker: string): Promise<Buffer> {
+  const base64 = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3000;
+    canvas.height = 1000;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#56652a';
+    context.fillRect(0, 0, 3000, 1000);
+    return canvas.toDataURL('image/jpeg', 0.6).split(',')[1]!;
+  });
+  const jpeg = Buffer.from(base64, 'base64');
+  const payload = Buffer.concat([Buffer.from('Exif\0\0'), Buffer.from(marker)]);
+  const length = Buffer.alloc(2);
+  length.writeUInt16BE(payload.length + 2);
+  // APP1 segment right after the start-of-image marker.
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1]), length, payload, jpeg.subarray(2)]);
+}
+
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
+
+test('attaches a photo and a PDF: downscaled without metadata, previewed, sent to the agent as parts and kept in the chat', async ({
+  page,
+  request,
+}, info) => {
+  const tag = `${info.project.name}-${Date.now()}`;
+  const marker = `GPS-SECRET-${tag}`;
+  await page.goto('/chat?neu');
+  const picker = page.getByTestId('file-input');
+  const photo = await photoWithGps(page, marker);
+  await picker.setInputFiles([
+    { name: 'IMG_0001.jpg', mimeType: 'image/jpeg', buffer: photo },
+    { name: 'brief.pdf', mimeType: 'application/pdf', buffer: PDF },
+  ]);
+  const tiles = page.getByTestId('draft-attachment');
+  await expect(tiles).toHaveCount(2);
+  await expect(tiles.nth(0).getByRole('img', { name: 'IMG_0001.jpg' })).toBeVisible();
+  await expect(tiles.nth(1)).toContainText('brief.pdf');
+
+  // Unsupported types are refused with a German message; a third file can be removed again.
+  await picker.setInputFiles({ name: 'vertrag.docx', mimeType: 'application/msword', buffer: Buffer.from('PK') });
+  await expect(page.getByRole('alert')).toContainText('Dateityp nicht unterstützt');
+  await picker.setInputFiles({ name: 'notiz.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notiz') });
+  await expect(tiles).toHaveCount(3);
+  await page.getByRole('button', { name: 'Anhang «notiz.md» entfernen' }).click();
+  await expect(tiles).toHaveCount(2);
+
+  await send(page, 'Was steht da?');
+  const sent = page.getByTestId('message-attachments').last();
+  await expect(sent.getByRole('img', { name: 'IMG_0001.jpg' })).toBeVisible();
+  await expect(sent.getByRole('link', { name: /brief\.pdf/ })).toBeVisible();
+  await expect(page.getByTestId('draft-attachment')).toHaveCount(0);
+  await expect(page.getByTestId('message-assistant').last()).toContainText('«Was steht da? [Bild] [PDF brief.pdf]»');
+
+  const last = (await turns()).at(-1)!.messages.at(-1)!.content as unknown as { type: string }[];
+  expect(last.map((part) => part.type)).toEqual(['text', 'image_url', 'file']);
+
+  // The stored picture is at most 2048 px wide and has lost its metadata.
+  const image = sent.getByRole('img', { name: 'IMG_0001.jpg' });
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2048);
+  const bytes = await (await request.get((await image.getAttribute('src'))!)).body();
+  expect(bytes.includes(Buffer.from(marker))).toBe(false);
+
+  // Still there after a reload.
+  await page.reload();
+  await expect(page.getByTestId('message-attachments').last().getByRole('img', { name: 'IMG_0001.jpg' })).toBeVisible();
+});

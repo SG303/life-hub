@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { backupDatabase, DB_FILE, openDatabase, openMemoryDatabase, restoreDatabase } from '../src/core/db.ts';
 import { migrations } from '../src/core/migrations.ts';
-import { AGENT_POST_LIMITS, AgentClient, AgentPostError, ChatService, type TurnEvent } from '../src/modules/chat/index.ts';
+import { AGENT_POST_LIMITS, AgentClient, AgentPostError, AttachmentStore, ChatService, type TurnEvent } from '../src/modules/chat/index.ts';
 import { TaskService } from '../src/modules/tasks/index.ts';
 import { tempDir, testConfig } from './helpers.ts';
 
@@ -66,6 +66,7 @@ function setup(handler: (call: Call) => Response | Promise<Response>, env: Recor
     config.agent,
     { task: (id) => tasks.get(id), feedItem: (id) => feedItems.get(id) },
     'Europe/Zurich',
+    new AttachmentStore(db, tempDir()),
   );
   return { chat, tasks, feedItems, calls: fetch.calls, db };
 }

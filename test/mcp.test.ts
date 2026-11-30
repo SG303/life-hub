@@ -4,11 +4,11 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openMemoryDatabase } from '../src/core/db.ts';
 import { createMcpHandler, postTokenUsable, tokenMatches, type McpToolEvent } from '../src/mcp/server.ts';
-import { AgentClient, ChatService } from '../src/modules/chat/index.ts';
+import { AgentClient, AttachmentStore, ChatService } from '../src/modules/chat/index.ts';
 import { FeedService } from '../src/modules/feeds/index.ts';
 import { AgentItemService, TaskService } from '../src/modules/tasks/index.ts';
 import { newsRss } from './fixtures/feeds.ts';
-import { fakeFetcher, testConfig } from './helpers.ts';
+import { fakeFetcher, tempDir, testConfig } from './helpers.ts';
 
 const TOKEN = 'mcp-test-token-0123456789abcdefghij';
 const POST_TOKEN = 'mcp-post-token-0123456789abcdefghij';
@@ -16,7 +16,8 @@ const POST_TOKEN = 'mcp-post-token-0123456789abcdefghij';
 function chatService(): ChatService {
   const config = testConfig();
   const context = { task: () => undefined, feedItem: () => undefined };
-  return new ChatService(openMemoryDatabase(), new AgentClient(config.agent), config.agent, context, 'Europe/Zurich');
+  const db = openMemoryDatabase();
+  return new ChatService(db, new AgentClient(config.agent), config.agent, context, 'Europe/Zurich', new AttachmentStore(db, tempDir()));
 }
 
 async function startMcp(
@@ -360,7 +361,7 @@ describe('MCP chat tools', () => {
     await hold;
     return Response.json({ choices: [{ message: { role: 'assistant', content: 'Antwort vom Agenten' } }] });
   }) as typeof fetch);
-  const chat = new ChatService(db, agent, config.agent, { task: (id) => tasks.get(id), feedItem: () => undefined }, 'Europe/Zurich');
+  const chat = new ChatService(db, agent, config.agent, { task: (id) => tasks.get(id), feedItem: () => undefined }, 'Europe/Zurich', new AttachmentStore(db, tempDir()));
   const ids = { velo: 0, taxes: 0, long: 0, briefing: 0, live: 0 };
   let running: Promise<void> | undefined;
 
@@ -535,7 +536,7 @@ describe('MCP agent list and create_task', () => {
     await hold;
     return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] });
   }) as typeof fetch);
-  const chat = new ChatService(db, agent, config.agent, { task: (id) => tasks.get(id), feedItem: () => undefined }, 'Europe/Zurich');
+  const chat = new ChatService(db, agent, config.agent, { task: (id) => tasks.get(id), feedItem: () => undefined }, 'Europe/Zurich', new AttachmentStore(db, tempDir()));
   const feeds = new FeedService(openMemoryDatabase(), config.feeds, fakeFetcher({}));
   const WRITE_TOOLS = ['add_agent_item', 'update_agent_item', 'close_agent_item', 'create_task'];
   const events: McpToolEvent[] = [];

@@ -14,7 +14,7 @@ Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feed
 | **Heute** | Agent status dot, overdue and due-today tasks (evaluated in `TZ`), the next open tasks, a compact **Lesezeichen prüfen** review block when bookmarks have expired, a **Lernen** shelf with the decks that have due flashcards when [Scio](https://github.com/SG303/scio) is connected, and the newest unread News, Videos and Podcasts with their excerpt (bounded per type; types without new entries are left out). Only sections with something open appear: the tasks card needs an overdue or due-today task, the Lernen shelf due cards (or a connection error), the feeds area unread entries; otherwise the page shows «Alles erledigt». Ticking off a task there offers Undo. |
 | **Aufgaben** | Create (via the **Neue Aufgabe** sheet), edit, check off, delete and filter tasks (title, note, `YYYY-MM-DD` due date, list). Each task's **⋯** menu holds **Agent fragen**, **Bearbeiten** and **Löschen**. On touch devices, swipe right to complete/reopen (with Undo) or swipe left for **Bearbeiten** and **Löschen**. Tasks the agent created are marked **Vom Agenten** (also on Heute). Below your tasks, the **Agent** section shows what the agent keeps track of for you (see [Agent list](#agent-list-and-tasks-from-the-agent)): strike an entry (with Undo) or turn it into your own task. |
 | **Feeds** | Unified reader: filter by type, unread and `Gemerkt` (automatically showing read bookmarks too); entries pointing to the same normalized article URL across multiple feeds are deduplicated automatically; bookmark or ask the agent directly and mark read/unread or create a task from the **⋯** menu, mark everything read with the check button next to refresh, review expired bookmarks (**Verlängern**, **Dauerhaft**, **Loslassen** with Undo), turn any entry into a task via the prefilled **Neue Aufgabe** sheet, or swipe right on touch devices to mark read/unread (with Undo) and swipe left for **Merken** and **Aufgabe**. Items open the original `http(s)` link (no embedded player), on Android optionally in the app chosen under **Mehr → Links öffnen**. Excerpts are plain text. **Karten** shows each entry's picture from the feed above the text (YouTube thumbnails, podcast episode or cover images; small pictures as a thumbnail beside the title); **Liste** is the text-only list. The choice is stored per filter on this device. Pictures are fetched and cached by Life Hub, never loaded by the browser from the original site. **Neue Quelle** subscribes to a feed or YouTube channel. |
-| **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom. **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **Vom Agenten** and **Neu** until opened, and the Chat button in the dock shows how many are waiting. |
+| **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom. The paperclip attaches photos, PDFs and text files (see [Attachments](#attachments-photos-pdfs-text-files)). **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **Vom Agenten** and **Neu** until opened, and the Chat button in the dock shows how many are waiting. |
 | **Mehr** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Links öffnen**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); pick **Darstellung** (System, Hell or Dunkel; per device); connect other self-hosted apps under **Verbundene Apps** (currently Scio: on/off, address, **Verbindung prüfen**); shows the version and agent status. The old `/quellen` address redirects here. |
 
 The agent reads Life Hub through a separate, token-protected **MCP endpoint** (stateless Streamable HTTP, read-only tools `list_tasks`, `get_task`, `list_feed_items`, `get_feed_item`, `search`, and `list_chats`, `get_chat`, `search_chats` so it can pick up earlier conversations). It also reads its own follow-up list (`list_agent_items`). The writing tools `post_to_chat`, `add_agent_item`, `update_agent_item`, `close_agent_item` and `create_task` are available only with their own token (see [Agent posts](#agent-posts-post_to_chat) and [Agent list](#agent-list-and-tasks-from-the-agent)).
@@ -34,7 +34,7 @@ Every release publishes its image to `ghcr.io/sg303/life-hub` (tags `X.Y.Z` and 
 
 - Web app and `/api/v1`: `http://<host>:3000` (no login: keep it on the private network).
 - MCP endpoint for the agent: `http://<host>:3001/mcp` with `Authorization: Bearer <MCP_AUTH_TOKEN>`.
-- Data, including daily backups in `/data/backups` and the feed picture cache in `/data/feed-images`, lives in the `life-hub-data` volume.
+- Data, including daily backups in `/data/backups`, chat attachments in `/data/chat-files` and the feed picture cache in `/data/feed-images`, lives in the `life-hub-data` volume.
 
 ### HTTPS and PWA installation (Android)
 
@@ -64,6 +64,23 @@ Privacy: tasks and feed items the agent reads may be sent to the LLM provider th
 The agent can read chats stored in Life Hub to pick up earlier conversations. It sees chats in all states (Angeheftet, Aktiv, Schlummernd, Erledigt) with your messages and its replies, never error messages or the stored tool trace. A chat whose reply is still running (usually the current one) is left out. Reads are bounded: up to 50 chats or messages per page, messages cut at 4000 characters, search results with at most 3 short snippets per chat. Reading never clears **Neu**. With `MCP_EXPOSE_TASK_NOTES=false`, task notes in «Agent fragen» snapshots are left out too and cannot be found by search. Each read shows up in the tool trace (for example «Chats gelesen (12)»).
 
 Chat content already went to the agent's LLM provider when you chatted; if you switch to another provider, these tools can send earlier chats there as well. Set `MCP_EXPOSE_CHATS=false` to turn them off.
+
+#### Attachments (photos, PDFs, text files)
+
+The paperclip in the chat composer attaches files to a message. On Android it offers the camera, the gallery and files; on a computer you can also paste a screenshot (Ctrl+V) or drop files on the composer. Attached files show as tiles you can remove before sending; after sending they appear with your message and open in a new tab.
+
+- Types and limits: pictures (JPEG, PNG, WebP; other pictures the browser can read are converted), PDF and text files (`txt`, `md`, `csv`, `json`). At most 4 files and 20 MB together per message; pictures up to 5 MB, PDFs up to 20 MB, text files up to 200 KB. Word, Excel, ZIP and other types are refused.
+- Pictures are scaled down in the browser to at most 2048 px and saved again as JPEG before upload. This drops all metadata, including the GPS position.
+- The agent receives them in the OpenAI Chat Completions format: pictures as `image_url`, PDFs as `file` parts (both base64), text files as text. The `file` part is an OpenAI extension; the agent (and the model behind it) must understand and pass them on. If it refuses, the chat says so instead of answering without the files.
+- Follow-up questions work: attachments go along again as long as their message is within the history sent to the agent, at most 20 MB per request, newest first. Older ones are replaced by a short note («[Anhang «rechnung.pdf» nicht mehr mitgeschickt]»). Every resend counts as input for the LLM provider again.
+- The files are stored in `/data/chat-files` and deleted with their chat; files that were attached but never sent are removed after a day. They are not part of the database backups.
+- The MCP chat tools (`get_chat`, `list_chats`, `search_chats`) see only the file name and type («[Anhang: rechnung.pdf (PDF)]»), never the content; search finds attachments by name only.
+
+To check once whether your agent understands pictures and PDFs, run the check inside the container. It sends a test picture and a test PDF and reports whether the reply names their content:
+
+```sh
+docker compose exec life-hub node dist/server/tools/check-attachments.js
+```
 
 #### Agent posts (`post_to_chat`)
 
@@ -108,7 +125,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `ALLOW_PRIVATE_FEED_URLS` | `false` | Allow feeds on loopback/LAN/Tailscale addresses (blocked by default against SSRF). |
 | `FEED_RETENTION_DAYS` | `30` | Read, non-bookmarked items older than this (since fetch) are pruned daily. |
 | `BACKUP_KEEP` | `7` | Number of daily and pre-migration backups to keep. |
-| `DATA_DIR` | `data` (`/data` in Docker) | SQLite database, backups and the feed picture cache (`feed-images`). |
+| `DATA_DIR` | `data` (`/data` in Docker) | SQLite database, backups, chat attachments (`chat-files`) and the feed picture cache (`feed-images`). |
 
 ### Connected apps (Scio)
 
@@ -121,7 +138,7 @@ Under **Mehr → Verbundene Apps** you can connect a [Scio](https://github.com/S
 
 ### Backup and restore
 
-Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before every schema migration to `/data/backups`. The feed picture cache in `/data/feed-images` is not backed up: pictures are fetched again when needed. To restore:
+Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before every schema migration to `/data/backups`. The feed picture cache in `/data/feed-images` is not backed up: pictures are fetched again when needed. Chat attachments in `/data/chat-files` are not in these backups either; copy that folder yourself if you want to keep them. To restore:
 
 1. `docker compose stop life-hub`
 2. In the data volume, delete `life-hub.db`, `life-hub.db-wal` and `life-hub.db-shm`.
@@ -171,6 +188,7 @@ src/
   core/                          SQLite, migrations, backups, HTTP router, security headers
   modules/{tasks,feeds,chat,cockpit,integrations}/  domains; others import only their index.ts
   mcp/                           MCP endpoint, read-only tools and the token-gated writing tools
+  tools/                         one-off checks run in the container (attachment check)
 web/                             Svelte 5 PWA (talks only to /api/v1)
 test/                            Vitest tests, fixtures and the local harness
 e2e/                             Playwright tests

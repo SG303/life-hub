@@ -109,12 +109,23 @@ export interface ToolTraceStep {
   source: 'mcp' | 'agent';
 }
 
+/** A file sent with a chat message, served same-origin at `url`. */
+export interface ChatAttachment {
+  id: number;
+  name: string;
+  kind: 'image' | 'pdf' | 'text';
+  mime: string;
+  size: number;
+  url: string;
+}
+
 export interface ChatMessage {
   id: number;
   threadId: number;
   role: 'user' | 'assistant' | 'error';
   content: string;
   toolTrace: ToolTraceStep[];
+  attachments: ChatAttachment[];
   createdAt: string;
 }
 
@@ -172,10 +183,14 @@ export class ApiError extends Error {
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
+    const raw = body instanceof Blob;
     response = await fetch(`/api/v1${path}`, {
       method,
-      headers: body === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers:
+        body === undefined
+          ? { Accept: 'application/json' }
+          : { 'Content-Type': raw ? body.type || 'application/octet-stream' : 'application/json', Accept: 'application/json' },
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
       credentials: 'same-origin',
     });
   } catch {
@@ -242,8 +257,17 @@ export const api = {
   deleteThread: (id: number) => request<void>('DELETE', `/chat/threads/${id}`),
   send: (id: number, content: string, context?: ChatContext) =>
     request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/messages`, { content, context }),
-  startSend: (id: number, content: string, context?: ChatContext) =>
-    request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/messages`, { content, context, async: true }),
+  startSend: (id: number, content: string, context?: ChatContext, attachmentIds: number[] = []) =>
+    request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/messages`, {
+      content,
+      context,
+      attachmentIds,
+      async: true,
+    }),
+  /** Uploads one file (sent as is, not as JSON); it is attached when a message names its id. */
+  uploadAttachment: (file: Blob, name: string) =>
+    request<ChatAttachment>('POST', `/chat/attachments${query({ name })}`, file),
+  discardAttachment: (id: number) => request<void>('DELETE', `/chat/attachments/${id}`),
   retry: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/retry`, {}),
   startRetry: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/retry`, { async: true }),
   streamThread: (

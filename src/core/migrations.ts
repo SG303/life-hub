@@ -268,4 +268,23 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    // Chat attachments (photos, PDFs, text files). The bytes live in DATA_DIR/chat-files/<id>;
+    // an upload stays unattached (message_id NULL) until it is sent and is pruned after a day.
+    version: 10,
+    sql: `
+      CREATE TABLE chat_attachments (
+        id INTEGER PRIMARY KEY,
+        message_id INTEGER REFERENCES chat_messages (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('image', 'pdf', 'text')),
+        mime TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        -- Order within the message, as the user arranged the files.
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX chat_attachments_message ON chat_attachments (message_id);
+    `,
+  },
 ];

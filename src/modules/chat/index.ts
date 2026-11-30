@@ -3,6 +3,7 @@ import type { AgentConfig } from '../../config.js';
 import type { Db } from '../../core/db.js';
 import type { Router } from '../../core/http.js';
 import { AgentClient, type FetchLike } from './agent.js';
+import { AttachmentStore } from './attachments.js';
 import { chatRoutes } from './routes.js';
 import { ChatService, type ChatContextProvider } from './service.js';
 
@@ -21,7 +22,8 @@ export type {
   TurnEvent,
 } from './service.js';
 export { AGENT_POST_LIMITS, AGENT_READ_LIMITS, AgentPostError, AUTO_SETTLE_DAYS, CHAT_LIMITS, ChatService, THREAD_STATES } from './service.js';
-export { AgentClient, type AgentStreamCallbacks } from './agent.js';
+export { AgentClient, type AgentContentPart, type AgentStreamCallbacks } from './agent.js';
+export { ATTACHMENT_LIMITS, AttachmentStore, type ChatAttachment } from './attachments.js';
 
 export interface ChatModule {
   service: ChatService;
@@ -34,9 +36,10 @@ export function createChatModule(
   config: AgentConfig,
   context: ChatContextProvider,
   timeZone: string,
+  dataDir: string,
   fetchImpl?: FetchLike,
 ): ChatModule {
   const agent = new AgentClient(config, fetchImpl);
-  const service = new ChatService(db, agent, config, context, timeZone);
+  const service = new ChatService(db, agent, config, context, timeZone, new AttachmentStore(db, dataDir));
   return { service, agent, routes: chatRoutes(service, agent) };
 }

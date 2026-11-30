@@ -5,7 +5,18 @@
   import SwipeRow from '../components/SwipeRow.svelte';
   import ThreadMenu from '../components/ThreadMenu.svelte';
   import UndoToast from '../components/UndoToast.svelte';
-  import { api, type ChatContext, type ChatMessage, type ChatThread, type ToolTraceStep } from '../lib/api';
+  import { api, type ChatAttachment, type ChatContext, type ChatMessage, type ChatThread, type ToolTraceStep } from '../lib/api';
+  import {
+    ACCEPT,
+    MAX_ATTACHMENTS,
+    UNSUPPORTED,
+    attachmentKind,
+    formatSize,
+    jpegName,
+    prepareImage,
+    sizeError,
+    type AttachmentKind,
+  } from '../lib/attachments';
   import { ago } from '../lib/format';
   import { renderMarkdown } from '../lib/markdown';
   import { streamMarkdown } from '../lib/streamWords';
@@ -22,6 +33,17 @@
   let status = $state<{ configured: boolean; model: string | null; reachable: boolean | null } | undefined>();
   let context = $state<(ChatContext & { title: string; text: string }) | undefined>();
   let draft = $state('');
+  /** Files in the composer: uploading, or uploaded and waiting to be sent with the next message. */
+  interface DraftFile {
+    key: number;
+    name: string;
+    kind: AttachmentKind;
+    file?: ChatAttachment;
+  }
+  let draftFiles = $state<DraftFile[]>([]);
+  let draftFileSeq = 0;
+  let filePicker = $state<HTMLInputElement>();
+  let dragging = $state(false);
   /** Threads with a turn in flight from this view, and whether a new thread is being created. */
   let sendingIds = $state<number[]>([]);
   let creating = $state(false);
@@ -68,6 +90,8 @@
   const pending = $derived(sending || Boolean(thread?.pending));
   const streamingId = $derived(thread?.pending ? thread.id : undefined);
   const turnFailed = $derived(!pending && messages.at(-1)?.role === 'error');
+  const uploading = $derived(draftFiles.some((entry) => !entry.file));
+  const canSend = $derived(!pending && !uploading && (Boolean(draft.trim()) || draftFiles.length > 0));
 
   async function loadThreads() {
     try {
@@ -235,10 +259,81 @@
     atEnd = isAtEnd();
   });
 
+  async function addFiles(files: Iterable<File>) {
+    error = '';
+    for (const picked of files) {
+      if (draftFiles.length >= MAX_ATTACHMENTS) {
+        error = `Höchstens ${MAX_ATTACHMENTS} Anhänge pro Nachricht.`;
+        return;
+      }
+      const kind = attachmentKind(picked);
+      if (!kind) {
+        error = UNSUPPORTED;
+        continue;
+      }
+      const key = ++draftFileSeq;
+      const name = kind === 'image' ? jpegName(picked.name) : picked.name;
+      draftFiles = [...draftFiles, { key, name, kind }];
+      void uploadDraftFile(key, picked, kind, name);
+    }
+  }
+
+  async function uploadDraftFile(key: number, picked: File, kind: AttachmentKind, name: string) {
+    try {
+      const blob = kind === 'image' ? await prepareImage(picked) : picked;
+      const tooLarge = sizeError(kind, blob.size);
+      if (tooLarge) throw new Error(tooLarge);
+      const file = await api.uploadAttachment(blob, name);
+      // Removed while it was uploading: drop it on the server too.
+      if (!draftFiles.some((entry) => entry.key === key)) {
+        void api.discardAttachment(file.id).catch(() => {});
+        return;
+      }
+      draftFiles = draftFiles.map((entry) => (entry.key === key ? { ...entry, file } : entry));
+    } catch (e) {
+      draftFiles = draftFiles.filter((entry) => entry.key !== key);
+      error = `«${name}»: ${(e as Error).message}`;
+    }
+  }
+
+  function removeDraftFile(entry: DraftFile) {
+    draftFiles = draftFiles.filter((other) => other.key !== entry.key);
+    if (entry.file) void api.discardAttachment(entry.file.id).catch(() => {});
+    composer?.focus();
+  }
+
+  function pickFiles(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    void addFiles(Array.from(input.files ?? []));
+    input.value = '';
+  }
+
+  function paste(event: ClipboardEvent) {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (!files.length) return;
+    event.preventDefault();
+    void addFiles(files);
+  }
+
+  function dragOver(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    dragging = true;
+  }
+
+  function drop(event: DragEvent) {
+    dragging = false;
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    void addFiles(Array.from(event.dataTransfer.files));
+  }
+
   async function send(event?: SubmitEvent) {
     event?.preventDefault();
     const content = draft.trim();
-    if (!content || pending) return;
+    if (!canSend) return;
+    const sentFiles = draftFiles;
+    const attachments = sentFiles.map((entry) => entry.file!);
     creating = true;
     resetFollow();
     error = '';
@@ -260,11 +355,17 @@
       const preview = context ? `${content}\n\n---\n${context.text}` : content;
       messages = [
         ...messages,
-        { id: -1, threadId: target.id, role: 'user', content: preview, toolTrace: [], createdAt: new Date().toISOString() },
+        { id: -1, threadId: target.id, role: 'user', content: preview, toolTrace: [], attachments, createdAt: new Date().toISOString() },
       ];
       draft = '';
+      draftFiles = [];
       context = undefined;
-      const state = await api.startSend(target.id, content, ctx);
+      const state = await api.startSend(
+        target.id,
+        content,
+        ctx,
+        attachments.map((file) => file.id),
+      );
       if (threadId === target.id) {
         thread = state.thread;
         messages = state.messages;
@@ -278,6 +379,8 @@
     }
     if (failure && (targetId === undefined || targetId === threadId)) {
       error = failure.message;
+      // The message was not taken: give the files back so they can be sent again.
+      if (!draftFiles.length) draftFiles = sentFiles;
       if (targetId !== undefined) await loadThread(targetId);
     }
   }
@@ -454,6 +557,27 @@
   </SwipeRow>
 {/snippet}
 
+<!-- A sent file opens in a new tab: pictures as a preview, PDFs and text files as a tile with name and size. -->
+{#snippet attachmentLink(file: ChatAttachment)}
+  <a class="file-link {file.kind}" href={file.url} target="_blank" rel="noopener" title={file.name}>
+    {#if file.kind === 'image'}
+      <img src={file.url} alt={file.name} loading="lazy" />
+    {:else}
+      {@render fileTile(file.kind, file.name, formatSize(file.size))}
+    {/if}
+  </a>
+{/snippet}
+
+{#snippet fileTile(kind: AttachmentKind, name: string, meta: string)}
+  <span class="file-tile">
+    <span class="file-type" aria-hidden="true">{kind === 'pdf' ? 'PDF' : (name.split('.').at(-1) ?? 'TXT').toUpperCase().slice(0, 4)}</span>
+    <span class="file-text">
+      <span class="file-name">{name}</span>
+      <span class="file-meta">{meta}</span>
+    </span>
+  </span>
+{/snippet}
+
 <!-- In the conversation header (`live`), the dot also shows the current turn. -->
 {#snippet agentBadge(live: boolean)}
   {#if status}
@@ -543,7 +667,16 @@
       <div class="log" bind:this={log} onscroll={onLogScroll} data-testid="chat-log">
         {#each messages as message (message.id)}
           {#if message.role === 'user'}
-            <div class="message user" data-testid="message-user"><p>{message.content}</p></div>
+            {#if message.attachments.length}
+              <ul class="sent-files" class:single={message.attachments.length === 1} aria-label="Anhänge" data-testid="message-attachments">
+                {#each message.attachments as file (file.id)}
+                  <li>{@render attachmentLink(file)}</li>
+                {/each}
+              </ul>
+            {/if}
+            {#if message.content}
+              <div class="message user" data-testid="message-user"><p>{message.content}</p></div>
+            {/if}
           {:else if message.role === 'assistant'}
             <div class="message assistant" data-testid="message-assistant">
               {#if message.toolTrace.length}
@@ -603,7 +736,14 @@
 
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
-    <form class="composer" onsubmit={send}>
+    <form
+      class="composer"
+      class:dragging
+      onsubmit={send}
+      ondragover={dragOver}
+      ondragleave={() => (dragging = false)}
+      ondrop={drop}
+    >
       {#if context}
         <div class="context" data-testid="chat-context">
           <div class="context-head">
@@ -620,7 +760,44 @@
           <pre>{context.text}</pre>
         </div>
       {/if}
+      {#if draftFiles.length}
+        <ul class="draft-files" aria-label="Ausgewählte Anhänge" data-testid="draft-attachments">
+          {#each draftFiles as entry (entry.key)}
+            <li class="draft-file {entry.kind}" class:loading={!entry.file} data-testid="draft-attachment">
+              {#if entry.kind === 'image' && entry.file}
+                <img src={entry.file.url} alt={entry.name} />
+              {:else}
+                {@render fileTile(entry.kind, entry.name, entry.file ? formatSize(entry.file.size) : 'Lädt …')}
+              {/if}
+              {#if entry.kind === 'image' && !entry.file}<span class="image-loading" role="status">Lädt …</span>{/if}
+              <button class="remove" type="button" aria-label="Anhang «{entry.name}» entfernen" onclick={() => removeDraftFile(entry)}>
+                <Icon name="close" size={14} />
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
       <div class="input-row">
+        <input
+          class="visually-hidden"
+          type="file"
+          multiple
+          accept={ACCEPT}
+          bind:this={filePicker}
+          onchange={pickFiles}
+          tabindex="-1"
+          aria-hidden="true"
+          data-testid="file-input"
+        />
+        <button
+          class="button quiet attach"
+          type="button"
+          aria-label="Foto oder Datei anhängen"
+          disabled={draftFiles.length >= MAX_ATTACHMENTS}
+          onclick={() => filePicker?.click()}
+        >
+          <Icon name="attach" size={21} />
+        </button>
         <label class="visually-hidden" for="chat-input">Nachricht</label>
         <textarea
           id="chat-input"
@@ -628,11 +805,12 @@
           bind:this={composer}
           bind:value={draft}
           onkeydown={keydown}
+          onpaste={paste}
           maxlength="8000"
           rows="1"
           placeholder={context ? 'Was möchtest du dazu wissen?' : 'Nachricht an den Agenten'}
         ></textarea>
-        <button class="button primary send" type="submit" disabled={pending || !draft.trim()} aria-label="Senden">
+        <button class="button primary send" type="submit" disabled={!canSend} aria-label="Senden">
           <Icon name="send" size={20} />
         </button>
       </div>
@@ -1191,6 +1369,181 @@
     justify-content: center;
     width: 2.75rem;
     padding: 0;
+  }
+
+  .attach {
+    flex: none;
+    justify-content: center;
+    width: 2.75rem;
+    padding: 0;
+    color: var(--soft);
+  }
+
+  .composer.dragging {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+  }
+
+  /* Files sent with a message sit above its bubble, right-aligned like the bubble itself. */
+  .sent-files {
+    justify-self: end;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    width: fit-content;
+    max-width: min(24rem, 88%);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Files and the text of the same message read as one group. */
+  .sent-files:has(+ .message.user) {
+    margin-bottom: -0.55rem;
+  }
+
+  .file-link {
+    display: block;
+    color: var(--ink);
+    text-decoration: none;
+  }
+
+  .file-link img {
+    display: block;
+    width: 7.5rem;
+    height: 7.5rem;
+    border-radius: var(--radius-m);
+    background: var(--surface-2);
+    object-fit: cover;
+  }
+
+  .sent-files.single .file-link img {
+    width: 14rem;
+    height: auto;
+    max-height: 18rem;
+  }
+
+  .file-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-m);
+  }
+
+  .file-tile {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    max-width: 15rem;
+    padding: 0.5rem 0.75rem 0.5rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    background: var(--surface);
+  }
+
+  .file-type {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: var(--radius-s);
+    background: var(--accent-wash);
+    color: var(--accent-ink);
+    font-size: 0.7rem;
+    font-weight: 750;
+  }
+
+  .file-text {
+    display: grid;
+    min-width: 0;
+    line-height: 1.25;
+  }
+
+  .file-name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .file-meta {
+    color: var(--soft);
+    font-size: var(--step--1);
+  }
+
+  .draft-files {
+    display: flex;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0.4rem 0.4rem 0.1rem;
+    overflow-x: auto;
+    list-style: none;
+  }
+
+  .draft-file {
+    position: relative;
+    flex: none;
+  }
+
+  .draft-file img,
+  .draft-file.image.loading {
+    display: block;
+    width: 4.5rem;
+    height: 4.5rem;
+    border-radius: var(--radius-s);
+    background: var(--surface-2);
+    object-fit: cover;
+  }
+
+  .draft-file .file-tile {
+    height: 4.5rem;
+    max-width: 13rem;
+    border-radius: var(--radius-s);
+    background: var(--surface-2);
+  }
+
+  .draft-file.loading {
+    animation: step-pulse 1.4s ease-in-out infinite;
+  }
+
+  .image-loading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--soft);
+    font-size: 0.75rem;
+  }
+
+  .remove {
+    position: absolute;
+    top: -0.4rem;
+    right: -0.4rem;
+    display: grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    padding: 0;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--surface);
+    cursor: pointer;
+  }
+
+  /* A larger invisible hit area for fingers. */
+  .remove::before {
+    content: '';
+    position: absolute;
+    inset: -0.5rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .draft-file.loading {
+      animation: none;
+      opacity: 0.6;
+    }
   }
 
   .context {

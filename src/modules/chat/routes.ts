@@ -1,5 +1,6 @@
 import { HttpError, Router, input, reply, streamReply } from '../../core/http.js';
 import type { AgentClient } from './agent.js';
+import { ATTACHMENT_LIMITS } from './attachments.js';
 import { CHAT_LIMITS, type ChatService, type ContextType, type ThreadPatch } from './service.js';
 
 function threadPatch(body: unknown): ThreadPatch {
@@ -21,6 +22,14 @@ function context(value: unknown): { type: ContextType; id: number } | undefined 
   const data = input.object(value);
   if (data.type !== 'task' && data.type !== 'feed_item') throw new HttpError(400, 'invalid_field', 'Ungültiger Kontext.');
   return { type: data.type, id: input.id(String(data.id)) };
+}
+
+function attachmentIds(value: unknown): number[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > ATTACHMENT_LIMITS.perMessage) {
+    throw new HttpError(400, 'invalid_field', `Höchstens ${ATTACHMENT_LIMITS.perMessage} Anhänge pro Nachricht.`);
+  }
+  return value.map((id) => input.id(String(id)));
 }
 
 export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
@@ -76,12 +85,38 @@ export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
         });
       });
     })
+    // The file itself is the body; the name comes as `?name=`. Content decides the type, not the header.
+    .upload('/attachments', ATTACHMENT_LIMITS.pdfBytes, ({ body, query }) =>
+      reply(201, chat.attachments.upload(body as Buffer, query.get('name'))),
+    )
+    .get('/attachments/:id', ({ params }) => {
+      const id = input.id(params.id);
+      const file = chat.attachments.get(id);
+      const bytes = file ? chat.attachments.read(id) : undefined;
+      if (!file || !bytes) throw new HttpError(404, 'attachment_not_found', 'Anhang nicht gefunden.');
+      return streamReply((_req, res) => {
+        res.writeHead(200, {
+          'Content-Type': file.mime,
+          'Content-Length': bytes.length,
+          'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+          'Cache-Control': 'private, max-age=86400',
+        });
+        res.end(bytes);
+      });
+    })
+    .delete('/attachments/:id', ({ params }) => {
+      chat.attachments.discard(input.id(params.id));
+      return reply(204);
+    })
     .post('/threads/:id/messages', async ({ params, body }) => {
       const id = input.id(params.id);
       const data = input.object(body);
+      const attachments = attachmentIds(data.attachmentIds);
       const payload = {
-        content: input.string(data.content, 'Nachricht', CHAT_LIMITS.message, true)!,
+        // Text may be left out when files are attached; the service checks that one of both is there.
+        content: input.string(data.content, 'Nachricht', CHAT_LIMITS.message, !attachments?.length) ?? '',
         context: context(data.context),
+        attachmentIds: attachments,
       };
       if (input.boolean(data.async, 'Asynchron')) {
         return reply(202, chat.startSend(id, payload));
