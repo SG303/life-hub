@@ -1,6 +1,6 @@
 {
   "name": "life-hub",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "private": true,
   "description": "Personal self-hosted daily cockpit for tasks, feeds and a swappable AI agent",
   "license": "MIT",

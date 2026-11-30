@@ -43,9 +43,24 @@ test('shows German UI chrome without ß in every view', async ({ page, request }
 });
 
 test('home-screen shortcuts open a new chat, a new task and the feeds', async ({ page, request }) => {
-  const manifest = (await (await request.get('/manifest.webmanifest')).json()) as { shortcuts: { name: string; url: string }[] };
+  const manifest = (await (await request.get('/manifest.webmanifest')).json()) as {
+    shortcuts: { name: string; url: string; icons: { src: string; sizes: string; type: string; purpose: string }[] }[];
+  };
   const url = (name: string) => manifest.shortcuts.find((entry) => entry.name === name)!.url;
   expect(manifest.shortcuts.map((entry) => entry.name)).toEqual(['Neuer Chat', 'Neue Aufgabe', 'Feeds']);
+
+  for (const shortcut of manifest.shortcuts) {
+    for (const purpose of ['any', 'maskable']) {
+      const icon = shortcut.icons.find((entry) => entry.sizes === '192x192' && entry.type === 'image/png' && entry.purpose === purpose);
+      expect(icon, `${shortcut.name} (${purpose})`).toBeDefined();
+      const iconResponse = await request.get(icon!.src);
+      expect(iconResponse.status(), icon!.src).toBe(200);
+      expect(iconResponse.headers()['content-type'], icon!.src).toBe('image/png');
+      const png = await iconResponse.body();
+      expect(png.readUInt32BE(16), `${icon!.src} width`).toBe(192);
+      expect(png.readUInt32BE(20), `${icon!.src} height`).toBe(192);
+    }
+  }
 
   await page.goto(url('Neuer Chat'));
   await expect(page.locator('#chat-input')).toBeFocused();

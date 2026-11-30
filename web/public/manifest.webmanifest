@@ -15,8 +15,29 @@
     { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Neuer Chat", "url": "/chat?neu" },
-    { "name": "Neue Aufgabe", "url": "/aufgaben?neu" },
-    { "name": "Feeds", "url": "/feeds" }
+    {
+      "name": "Neuer Chat",
+      "url": "/chat?neu",
+      "icons": [
+        { "src": "/icons/shortcut-chat-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/icons/shortcut-chat-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" }
+      ]
+    },
+    {
+      "name": "Neue Aufgabe",
+      "url": "/aufgaben?neu",
+      "icons": [
+        { "src": "/icons/shortcut-task-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/icons/shortcut-task-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" }
+      ]
+    },
+    {
+      "name": "Feeds",
+      "url": "/feeds",
+      "icons": [
+        { "src": "/icons/shortcut-feeds-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/icons/shortcut-feeds-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" }
+      ]
+    }
   ]
 }
