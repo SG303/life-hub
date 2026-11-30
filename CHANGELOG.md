@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Heute** shows only what is open: the tasks card appears only with overdue or due-today tasks, the feeds area only with unread entries, and «Lernen» (Scio) only when cards are due or the connection fails. When nothing is open, the page just says «Alles erledigt». On a wide screen the remaining column uses the full width.
 - Ticking off a task on **Heute** shows «Aufgabe erledigt» with «Rückgängig».
 
+## [0.20.1] - 2026-11-30
+
+### Fixed
+
+- Home-screen app shortcuts (**Neuer Chat**, **Neue Aufgabe**, **Feeds**) now include matching dark/olive 192×192 PNG icons (`any` and `maskable`) so Android shows icons instead of empty circles in the long-press menu.
+
 ## [0.20.0] - 2026-11-30
 
 ### Added
@@ -200,7 +206,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OPML import skips feed URLs that contain a user name or password.
 
 [Unreleased]: https://github.com/SG303/life-hub/compare/v0.21.0...HEAD
-[0.21.0]: https://github.com/SG303/life-hub/compare/v0.20.0...v0.21.0
+[0.21.0]: https://github.com/SG303/life-hub/compare/v0.20.1...v0.21.0
+[0.20.1]: https://github.com/SG303/life-hub/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/SG303/life-hub/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/SG303/life-hub/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/SG303/life-hub/compare/v0.17.0...v0.18.0
