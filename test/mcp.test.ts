@@ -6,7 +6,7 @@ import { openMemoryDatabase } from '../src/core/db.ts';
 import { createMcpHandler, postTokenUsable, tokenMatches, type McpToolEvent } from '../src/mcp/server.ts';
 import { AgentClient, ChatService } from '../src/modules/chat/index.ts';
 import { FeedService } from '../src/modules/feeds/index.ts';
-import { TaskService } from '../src/modules/tasks/index.ts';
+import { AgentItemService, TaskService } from '../src/modules/tasks/index.ts';
 import { newsRss } from './fixtures/feeds.ts';
 import { fakeFetcher, testConfig } from './helpers.ts';
 
@@ -25,10 +25,11 @@ async function startMcp(
   feeds: FeedService,
   exposeTaskNotes = true,
   onToolCall?: (event: McpToolEvent) => void,
-  extra: { chat?: ChatService; postToken?: string; exposeChats?: boolean } = {},
+  extra: { chat?: ChatService; postToken?: string; exposeChats?: boolean; agentItems?: AgentItemService } = {},
 ) {
   const handler = createMcpHandler({
     tasks,
+    agentItems: extra.agentItems ?? new AgentItemService(openMemoryDatabase(), 'Europe/Zurich', tasks),
     feeds,
     chat: extra.chat ?? chatService(),
     token,
@@ -125,6 +126,7 @@ describe('MCP endpoint', () => {
       'get_chat',
       'get_feed_item',
       'get_task',
+      'list_agent_items',
       'list_chats',
       'list_feed_items',
       'list_tasks',
@@ -270,15 +272,20 @@ describe('MCP post_to_chat', () => {
     const { server, url } = await startMcp(TOKEN, tasks, feeds, true, undefined, { chat, postToken: POST_TOKEN });
     expect(await toolNames(url, TOKEN)).not.toContain('post_to_chat');
     expect((await toolNames(url, POST_TOKEN)).sort()).toEqual([
+      'add_agent_item',
+      'close_agent_item',
+      'create_task',
       'get_chat',
       'get_feed_item',
       'get_task',
+      'list_agent_items',
       'list_chats',
       'list_feed_items',
       'list_tasks',
       'post_to_chat',
       'search',
       'search_chats',
+      'update_agent_item',
     ]);
 
     const reader = await connect(url, TOKEN);
@@ -512,5 +519,122 @@ describe('MCP chat tools', () => {
     expect(names.filter((name) => name.includes('chat'))).toEqual([]);
     await client.close();
     server.close();
+  });
+});
+
+describe('MCP agent list and create_task', () => {
+  const config = testConfig({ AGENT_BASE_URL: 'http://agent.example:8642/v1/', AGENT_MODEL: 'hermes-test' });
+  const db = openMemoryDatabase();
+  const tasks = new TaskService(db, 'Europe/Zurich');
+  const agentItems = new AgentItemService(db, 'Europe/Zurich', tasks);
+  let hold: Promise<void> = Promise.resolve();
+  const agent = new AgentClient(config.agent, (async () => {
+    await hold;
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] });
+  }) as typeof fetch);
+  const chat = new ChatService(db, agent, config.agent, { task: (id) => tasks.get(id), feedItem: () => undefined }, 'Europe/Zurich');
+  const feeds = new FeedService(openMemoryDatabase(), config.feeds, fakeFetcher({}));
+  const WRITE_TOOLS = ['add_agent_item', 'update_agent_item', 'close_agent_item', 'create_task'];
+  const events: McpToolEvent[] = [];
+  let url = '';
+  let server: http.Server;
+
+  beforeAll(async () => {
+    ({ server, url } = await startMcp(TOKEN, tasks, feeds, true, (event) => events.push(event), { chat, postToken: POST_TOKEN, agentItems }));
+  });
+  afterAll(() => server.close());
+
+  const call = async (name: string, args: Record<string, unknown>, token = POST_TOKEN) => {
+    const client = await connect(url, token);
+    const result = await client.callTool({ name, arguments: args });
+    await client.close();
+    return result as { isError?: boolean; content: { text: string }[] };
+  };
+  const names = async (target: string, token: string) => {
+    const client = await connect(target, token);
+    const list = (await client.listTools()).tools.map((tool) => tool.name);
+    await client.close();
+    return list;
+  };
+
+  it('offers the writing tools only to the posting token; the read token only lists', async () => {
+    const read = await names(url, TOKEN);
+    expect(read).toContain('list_agent_items');
+    for (const tool of WRITE_TOOLS) expect(read).not.toContain(tool);
+    const write = await names(url, POST_TOKEN);
+    for (const tool of [...WRITE_TOOLS, 'list_agent_items', 'post_to_chat']) expect(write).toContain(tool);
+    const denied = await call('add_agent_item', { title: 'x' }, TOKEN).catch((error: Error) => error);
+    expect(denied instanceof Error || (denied as { isError?: boolean }).isError).toBeTruthy();
+
+    const { server: off, url: offUrl } = await startMcp(TOKEN, tasks, feeds, true, undefined, { chat, agentItems });
+    const offTools = await names(offUrl, TOKEN);
+    expect(offTools).toContain('list_agent_items');
+    for (const tool of WRITE_TOOLS) expect(offTools).not.toContain(tool);
+    off.close();
+  });
+
+  it('adds, updates and closes entries, links the single running chat and traces in German', async () => {
+    const added = parse(await call('add_agent_item', { title: 'Velomech nachfragen', note: 'Offerte Bremsen', followUpDate: '2026-12-04' }));
+    expect(added).toMatchObject({ item: { title: 'Velomech nachfragen', status: 'open', chatId: null }, remainingToday: 19 });
+    expect(added.item).not.toHaveProperty('chatTitle');
+    expect(events.at(-1)).toMatchObject({ tool: 'add_agent_item', label: 'Merkt sich «Velomech nachfragen»', status: 'done' });
+    const id = (added.item as { id: number }).id;
+
+    // One running turn: the entry links to that chat. Two running turns: no link.
+    let release = () => {};
+    hold = new Promise((resolve) => (release = resolve));
+    const first = chat.createThread({ title: 'Steuern' });
+    const turnA = chat.send(first.id, { content: 'Erinnere mich am Freitag an die Steuern' });
+    const linked = parse(await call('add_agent_item', { title: 'Steuern einreichen' }));
+    expect(linked.item).toMatchObject({ chatId: first.id });
+    const second = chat.createThread({ title: 'Zweiter' });
+    const turnB = chat.send(second.id, { content: 'Noch etwas' });
+    expect(parse(await call('add_agent_item', { title: 'Unklar woher' })).item).toMatchObject({ chatId: null });
+    release();
+    await Promise.all([turnA, turnB]);
+    expect(agentItems.get((linked.item as { id: number }).id)).toMatchObject({ chatTitle: 'Steuern' });
+
+    const updated = parse(await call('update_agent_item', { id, followUpDate: null, note: '' }));
+    expect(updated.item).toMatchObject({ followUpDate: null, note: null });
+    expect(events.at(-1)).toMatchObject({ label: 'Eintrag «Velomech nachfragen» geändert', status: 'done' });
+
+    const closed = parse(await call('close_agent_item', { id, status: 'done', reason: 'Offerte kam per Mail' }));
+    expect(closed.item).toMatchObject({ status: 'done', closeReason: 'Offerte kam per Mail' });
+    expect(events.at(-1)).toMatchObject({ label: 'Eintrag «Velomech nachfragen» erledigt' });
+
+    const again = await call('update_agent_item', { id, title: 'Neu' });
+    expect(again.isError).toBe(true);
+    expect(again.content[0]!.text).toMatch(/already closed/);
+    expect(events.at(-1)).toMatchObject({ label: `Eintrag #${id} nicht geändert (bereits abgeschlossen)`, status: 'error' });
+  });
+
+  it('shows the agent what the user did: taken over with task id, struck entries gone', async () => {
+    const convert = agentItems.add({ title: 'Zahnarzt anrufen' });
+    const strike = agentItems.add({ title: 'Wird gestrichen' });
+    const { task } = agentItems.convert(convert.id, { title: 'Zahnarzt anrufen' });
+    agentItems.remove(strike.id);
+    const listed = parse(await call('list_agent_items', {}, TOKEN)) as { items: { id: number; status: string; taskId: number | null }[] };
+    expect(listed.items.find((item) => item.id === convert.id)).toMatchObject({ status: 'taken_over', taskId: task.id });
+    expect(listed.items.some((item) => item.id === strike.id)).toBe(false);
+    const open = parse(await call('list_agent_items', { status: 'open' }, TOKEN)) as { items: { status: string }[] };
+    expect(open.items.every((item) => item.status === 'open')).toBe(true);
+    expect(events.at(-1)).toMatchObject({ label: `Offene Agent-Einträge gelesen (${open.items.length})` });
+  });
+
+  it('creates user tasks marked «Vom Agenten» and refuses over-long input and limits with clear errors', async () => {
+    const created = parse(await call('create_task', { title: 'Steuern einreichen', dueDate: '2026-12-04', category: 'Admin' }));
+    expect(created).toMatchObject({ task: { title: 'Steuern einreichen', createdByAgent: true, category: 'Admin' }, remainingToday: 9 });
+    expect(events.at(-1)).toMatchObject({ label: 'Aufgabe «Steuern einreichen» angelegt', status: 'done' });
+    expect(tasks.get((created.task as { id: number }).id)?.createdByAgent).toBe(true);
+
+    for (const args of [{ title: 't'.repeat(201) }, { title: 'x', note: 'n'.repeat(2001) }, { title: 'x', dueDate: '4.12.2026' }]) {
+      const result = await call('create_task', args).catch((error: Error) => ({ isError: true, content: [{ text: error.message }] }));
+      expect(result.isError).toBe(true);
+    }
+    expect((await call('create_task', { title: 'x', dueDate: '2026-02-30' })).content[0]!.text).toMatch(/real calendar dates/);
+    for (let i = 0; i < 9; i++) await call('create_task', { title: `Aufgabe ${i}` });
+    const over = await call('create_task', { title: 'Elfte' });
+    expect(over.content[0]!.text).toMatch(/at most 10 new tasks per calendar day/);
+    expect(events.at(-1)).toMatchObject({ label: 'Aufgabe «Elfte» nicht angelegt (Tageslimit erreicht)', status: 'error' });
   });
 });

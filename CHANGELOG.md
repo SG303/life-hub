@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-30
+
+### Added
+
+- **Aufgaben → Agent**: the agent keeps its own visible follow-up list in Life Hub (for example «Nachfragen, ob das Angebot vom Velomech kam»), with **Nachfassen** date and a link to the chat it came from. Strike an entry (with Undo) or turn it into your own task; closed entries stay under **Abgeschlossen** for 30 days.
+- The agent can create tasks for you when you ask it to. They are marked **Vom Agenten**, show on Heute when due, and the agent cannot change or delete them afterwards.
+- MCP tools `list_agent_items`, `add_agent_item`, `update_agent_item`, `close_agent_item` and `create_task`; the writing tools need `MCP_POST_TOKEN` and have fixed limits (30 open entries, 20 new entries and 10 new tasks per day).
+
 ## [0.17.0] - 2026-11-29
 
 ### Changed
@@ -170,7 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/SG303/life-hub/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/SG303/life-hub/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/SG303/life-hub/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/SG303/life-hub/compare/v0.14.0...v0.15.0

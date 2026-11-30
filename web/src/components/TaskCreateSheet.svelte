@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, type Task } from '../lib/api';
+  import { api, type Task, type TaskPatch } from '../lib/api';
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
 
@@ -16,12 +16,15 @@
     categories = [],
     initial,
     keepCategory = false,
+    create = api.createTask,
     oncreated,
   }: {
     open?: boolean;
     categories?: string[];
     initial?: TaskDraft;
     keepCategory?: boolean;
+    /** Saves the task; defaults to a plain create (converting an agent entry passes its own). */
+    create?: (task: TaskPatch) => Promise<Task>;
     oncreated: (task: Task) => void | Promise<void>;
   } = $props();
 
@@ -43,12 +46,12 @@
     };
   });
 
-  async function create(event: SubmitEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
     saving = true;
     createError = '';
     try {
-      const created = await api.createTask({
+      const created = await create({
         title: draft.title,
         dueDate: draft.dueDate || null,
         category: draft.category || null,
@@ -66,7 +69,7 @@
 </script>
 
 <Sheet bind:open title="Neue Aufgabe">
-  <form class="form" onsubmit={create} aria-label="Neue Aufgabe">
+  <form class="form" onsubmit={submit} aria-label="Neue Aufgabe">
     <label class="field">
       Titel
       <!-- svelte-ignore a11y_autofocus -->

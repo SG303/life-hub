@@ -20,9 +20,27 @@ export interface Task {
   dueDate: string | null;
   category: string | null;
   done: boolean;
+  /** Created by the external agent («Vom Agenten»). */
+  createdByAgent: boolean;
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** An entry on the agent's own follow-up list («Agent»). Text is agent-written: render as plain text only. */
+export interface AgentItem {
+  id: number;
+  title: string;
+  note: string | null;
+  followUpDate: string | null;
+  status: 'open' | 'done' | 'dropped' | 'taken_over';
+  closeReason: string | null;
+  taskId: number | null;
+  chatId: number | null;
+  chatTitle: string | null;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
 }
 
 export interface FeedSource {
@@ -189,6 +207,10 @@ export const api = {
   createTask: (task: TaskPatch) => request<Task>('POST', '/tasks', task),
   updateTask: (id: number, patch: TaskPatch) => request<Task>('PATCH', `/tasks/${id}`, patch),
   deleteTask: (id: number) => request<void>('DELETE', `/tasks/${id}`),
+
+  agentItems: () => request<{ items: AgentItem[]; total: number; today: string }>('GET', '/agent-items'),
+  deleteAgentItem: (id: number) => request<void>('DELETE', `/agent-items/${id}`),
+  convertAgentItem: (id: number, task: TaskPatch) => request<{ task: Task; item: AgentItem }>('POST', `/agent-items/${id}/convert`, task),
 
   feedSettings: () => request<FeedSettings>('GET', '/feeds/settings'),
   updateFeedSettings: (settings: FeedSettings) => request<FeedSettings>('PATCH', '/feeds/settings', settings),

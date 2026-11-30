@@ -9,6 +9,8 @@ export interface Task {
   dueDate: string | null;
   category: string | null;
   done: boolean;
+  /** Created by the external agent over MCP (`create_task`); shown as «Vom Agenten». */
+  createdByAgent: boolean;
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -47,6 +49,7 @@ interface TaskRow {
   due_date: string | null;
   category: string | null;
   done: number;
+  created_by_agent: number;
   completed_at: string | null;
   created_at: string;
   updated_at: string;
@@ -60,6 +63,7 @@ function toTask(row: TaskRow): Task {
     dueDate: row.due_date,
     category: row.category,
     done: row.done === 1,
+    createdByAgent: row.created_by_agent === 1,
     completedAt: row.completed_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -128,17 +132,27 @@ export class TaskService {
     return rows.map((row) => row.category);
   }
 
-  create(input: TaskInput): Task {
+  create(input: TaskInput, options: { byAgent?: boolean; now?: Date } = {}): Task {
     if (!input.title) throw new HttpError(400, 'invalid_field', 'Titel fehlt.');
     validate(input);
-    const now = nowIso();
+    const now = nowIso(options.now);
     const done = input.done === true;
     const result = this.db
       .prepare(
-        `INSERT INTO tasks (title, note, due_date, category, done, completed_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (title, note, due_date, category, done, completed_at, created_at, updated_at, created_by_agent)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(input.title, input.note ?? null, input.dueDate ?? null, input.category ?? null, done ? 1 : 0, done ? now : null, now, now);
+      .run(
+        input.title,
+        input.note ?? null,
+        input.dueDate ?? null,
+        input.category ?? null,
+        done ? 1 : 0,
+        done ? now : null,
+        now,
+        now,
+        options.byAgent ? 1 : 0,
+      );
     return this.require(Number(result.lastInsertRowid));
   }
 
