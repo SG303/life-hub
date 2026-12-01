@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-01
+
+### Added
+
+- **Feeds** now shows a full-width **Alle … als gelesen markieren** button at the bottom of the unread list (below **Weitere laden** when more than 50 items are unread) with the active filter and exact unread count, scrolling back to the top after clearing so you no longer have to scroll up to use the header button.
+
 ## [0.23.0] - 2026-12-01
 
 ### Changed
@@ -218,7 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/SG303/life-hub/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/SG303/life-hub/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/SG303/life-hub/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/SG303/life-hub/compare/v0.20.1...v0.21.0

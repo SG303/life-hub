@@ -43,3 +43,17 @@ export function ago(iso: string | null, now: number = Date.now()): string {
 
 export const TYPE_LABEL = { news: 'News', video: 'Videos', podcast: 'Podcasts' } as const;
 export const TYPE_SINGULAR = { news: 'News', video: 'Video', podcast: 'Podcast' } as const;
+
+const SINGULAR_READ_LABEL: Record<keyof typeof TYPE_LABEL, string> = {
+  news: 'News-Eintrag',
+  video: 'Video',
+  podcast: 'Podcast',
+};
+
+/** Button label for marking all unread items of the active feed filter as read. */
+export function markAllReadLabel(type: keyof typeof TYPE_LABEL | '', count: number): string {
+  if (count === 1) {
+    return `1 ${type ? SINGULAR_READ_LABEL[type] : 'Eintrag'} als gelesen markieren`;
+  }
+  return type ? `Alle ${count} ${TYPE_LABEL[type]} als gelesen markieren` : `Alle ${count} als gelesen markieren`;
+}

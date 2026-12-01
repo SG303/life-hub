@@ -8,6 +8,7 @@
   import UndoToast from '../components/UndoToast.svelte';
   import { api, type BookmarkExpiryDays, type FeedItem, type FeedSource, type FeedType } from '../lib/api';
   import { feedLayouts, setFeedLayout } from '../lib/feedLayout.svelte';
+  import { markAllReadLabel } from '../lib/format';
   import { router } from '../lib/router.svelte';
   import { taskDraftFromFeedItem } from '../lib/swipe';
 
@@ -32,6 +33,7 @@
   let loaded = $state(false);
   let loading = $state(false);
   let refreshing = $state(false);
+  let markingAllRead = $state(false);
   let message = $state('');
   let error = $state('');
   let hasSources = $state(true);
@@ -48,6 +50,7 @@
   // button toggle can be undone in place, but they are no longer part of the server's result set.
   const matches = (item: FeedItem) => (!unread || !item.read) && (!bookmarked || item.bookmarked);
   const matching = $derived(items.filter(matches).length);
+  const showBottomMarkAllRead = $derived(unread && !bookmarked && !loading && total > 0);
   const layoutKey = $derived(type || 'all');
   const layout = $derived(feedLayouts[layoutKey]);
 
@@ -127,14 +130,22 @@
     }
   }
 
-  async function markAllRead() {
+  async function markAllRead(scrollToTop = false) {
+    if (markingAllRead) return;
+    markingAllRead = true;
     try {
       const result = await api.markAllRead(type || undefined);
       message = `${result.updated} als gelesen markiert.`;
       undo = undefined;
       await load();
+      if (scrollToTop) {
+        const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+      }
     } catch (e) {
       error = (e as Error).message;
+    } finally {
+      markingAllRead = false;
     }
   }
 
@@ -271,7 +282,7 @@
     <button class="button small icon" type="button" onclick={refresh} disabled={refreshing} aria-label="Aktualisieren" title="Aktualisieren">
       <span class="glyph" class:spin={refreshing}><Icon name="refresh" size={18} /></span>
     </button>
-    <button class="button small icon" type="button" onclick={markAllRead} aria-label="Alle als gelesen markieren" title="Alle als gelesen markieren">
+    <button class="button small icon" type="button" onclick={() => markAllRead()} disabled={markingAllRead} aria-label="Alle als gelesen markieren" title="Alle als gelesen markieren">
       <Icon name="check" size={18} />
     </button>
     <button class="button primary small" type="button" onclick={() => (addingSource = true)}>
@@ -334,8 +345,23 @@
       />
     {/each}
   </ul>
-  {#if matching < total}
-    <button class="button more" type="button" onclick={() => load(true)}>Weitere laden ({total - matching})</button>
+  {#if matching < total || showBottomMarkAllRead}
+    <div class="list-footer">
+      {#if matching < total}
+        <button class="button" type="button" onclick={() => load(true)}>Weitere laden ({total - matching})</button>
+      {/if}
+      {#if showBottomMarkAllRead}
+        <button
+          class="button primary"
+          type="button"
+          disabled={markingAllRead}
+          data-testid="feeds-bottom-mark-read"
+          onclick={() => markAllRead(true)}
+        >
+          <Icon name="check" size={18} />{markAllReadLabel(type, total)}
+        </button>
+      {/if}
+    </div>
   {/if}
 {:else if loaded && !loading}
   {#if !hasSources}
@@ -374,8 +400,16 @@
     font-size: var(--step--1);
   }
 
-  .more {
+  .list-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
     margin-top: 1rem;
+  }
+
+  .list-footer .button {
+    justify-content: center;
+    width: 100%;
   }
 
   .icon {

@@ -318,6 +318,113 @@ test('expiring bookmarks: setting in Mehr, calm active bookmark without countdow
   await expect(page.locator('[data-expired="true"]')).toHaveCount(3);
 });
 
+test('bottom mark-all-read button in Feeds: labels, filter visibility, scroll-to-top, pagination and header button', async ({
+  page,
+  request,
+}) => {
+  const fixtures = await fixturesForApp();
+  const client = api(request);
+  await client.post('/feeds/sources', { url: `${fixtures}/feeds/news.xml` });
+  await client.post('/feeds/sources', { url: `${fixtures}/@lifehub-test` });
+  await client.post('/feeds/sources', { url: `${fixtures}/feeds/podcast.xml` });
+
+  // 10 unread news + 3 unread videos + 4 unread podcasts = 17 unread total.
+  await page.goto('/feeds');
+  const bottomBtn = page.getByTestId('feeds-bottom-mark-read');
+  const typeGroup = page.getByRole('group', { name: 'Typ' });
+
+  await expect(bottomBtn).toHaveText('Alle 17 als gelesen markieren');
+
+  // Filter-specific labels across News, Videos, Podcasts.
+  await typeGroup.getByRole('button', { name: 'News' }).click();
+  await expect(bottomBtn).toHaveText('Alle 10 News als gelesen markieren');
+
+  await typeGroup.getByRole('button', { name: 'Videos' }).click();
+  await expect(bottomBtn).toHaveText('Alle 3 Videos als gelesen markieren');
+
+  await typeGroup.getByRole('button', { name: 'Podcasts' }).click();
+  await expect(bottomBtn).toHaveText('Alle 4 Podcasts als gelesen markieren');
+
+  // Hidden when «Ungelesen» is off or «Gemerkt» is active; returns when back to active unread.
+  await page.getByRole('button', { name: 'Ungelesen', exact: true }).click();
+  await expect(bottomBtn).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ungelesen', exact: true }).click();
+  await expect(bottomBtn).toHaveText('Alle 4 Podcasts als gelesen markieren');
+
+  await page.getByRole('button', { name: 'Gemerkt', exact: true }).click();
+  await expect(bottomBtn).toHaveCount(0);
+  await page.getByRole('button', { name: 'Gemerkt', exact: true }).click();
+  await expect(bottomBtn).toHaveText('Alle 4 Podcasts als gelesen markieren');
+
+  // Singular label when 1 unread remains, and hidden when the last unread item is marked read in place.
+  const podcasts = (await client.get<{ items: { id: number }[] }>('/feeds/items?type=podcast&unread=1')).items;
+  for (const item of podcasts.slice(0, 3)) await client.patch(`/feeds/items/${item.id}`, { read: true });
+  await page.reload();
+  await typeGroup.getByRole('button', { name: 'Podcasts' }).click();
+  await expect(bottomBtn).toHaveText('1 Podcast als gelesen markieren');
+  await (await openActions(page, page.getByTestId('feed-item').first())).getByRole('button', { name: 'Als gelesen markieren' }).click();
+  await expect(bottomBtn).toHaveCount(0);
+
+  // Scroll to bottom of News, verify clear of the floating dock, click to clear News and scroll back to top.
+  await typeGroup.getByRole('button', { name: 'News' }).click();
+  await expect(bottomBtn).toHaveText('Alle 10 News als gelesen markieren');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+  const btnBox = (await bottomBtn.boundingBox())!;
+  const dockBox = (await page.locator('nav.dock').boundingBox())!;
+  expect(btnBox.y + btnBox.height).toBeLessThanOrEqual(dockBox.y);
+
+  await bottomBtn.click();
+  await expect(page.getByRole('status')).toHaveText('10 als gelesen markiert.');
+  await expect(page.getByText('Alles gelesen.')).toBeVisible();
+  await expect(bottomBtn).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+
+  // Videos stayed unread; the existing header checkmark button still clears them.
+  await typeGroup.getByRole('button', { name: 'Videos' }).click();
+  await expect(bottomBtn).toHaveText('Alle 3 Videos als gelesen markieren');
+  await page.getByRole('button', { name: 'Alle als gelesen markieren', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('3 als gelesen markiert.');
+  await expect(bottomBtn).toHaveCount(0);
+});
+
+test('bottom mark-all-read button works with pagination (> 50 unread items)', async ({ page, request }) => {
+  const fixtures = await fixturesForApp();
+  const client = api(request);
+  await client.post('/feeds/sources', { url: `${fixtures}/feeds/news.xml?count=55` });
+
+  // First subscribe leaves 10 unread and 45 read; mark all 45 remaining items unread so > 50 are unread.
+  const { items } = await client.get<{ items: { id: number; read: boolean }[] }>('/feeds/items?type=news&limit=100');
+  expect(items).toHaveLength(55);
+  await Promise.all(items.filter((item) => item.read).map((item) => client.patch(`/feeds/items/${item.id}`, { read: false })));
+
+  await page.goto('/feeds');
+  await page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'News' }).click();
+
+  const moreBtn = page.getByRole('button', { name: 'Weitere laden (5)' });
+  const bottomBtn = page.getByTestId('feeds-bottom-mark-read');
+  await expect(moreBtn).toBeVisible();
+  await expect(bottomBtn).toHaveText('Alle 55 News als gelesen markieren');
+
+  // «Weitere laden» sits directly above the bottom mark-all-read button.
+  const moreBox = (await moreBtn.boundingBox())!;
+  const bottomBox = (await bottomBtn.boundingBox())!;
+  expect(moreBox.y + moreBox.height).toBeLessThanOrEqual(bottomBox.y);
+
+  // Clicking the bottom button clears all 55 unread items (not only the loaded 50).
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await bottomBtn.click();
+  await expect(page.getByRole('status')).toHaveText('55 als gelesen markiert.');
+  await expect(page.getByText('Alles gelesen.')).toBeVisible();
+  await expect(bottomBtn).toHaveCount(0);
+  await expect(moreBtn).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+
+  const remaining = await client.get<{ total: number }>('/feeds/items?type=news&unread=1');
+  expect(remaining.total).toBe(0);
+});
+
 test.describe('on Android', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36' });
 
