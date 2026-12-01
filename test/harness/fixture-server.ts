@@ -44,9 +44,14 @@ export function createFixtureHandler(origin: () => string) {
     };
     const xml = 'application/xml; charset=utf-8';
     switch (url.pathname) {
-      case '/feeds/news.xml':
-        send(200, 'application/rss+xml; charset=utf-8', newsRss(15, origin()), { ETag: '"news-v1"' });
+      case '/feeds/news.xml': {
+        const requested = Number(url.searchParams.get('count'));
+        const count = Number.isInteger(requested) && requested > 0 && requested <= 200 ? requested : 15;
+        send(200, 'application/rss+xml; charset=utf-8', newsRss(count, origin()), {
+          ETag: count === 15 ? '"news-v1"' : `"news-v1-${count}"`,
+        });
         return true;
+      }
       case '/feeds/podcast.xml':
         send(200, xml, podcastRss(4, origin()));
         return true;
