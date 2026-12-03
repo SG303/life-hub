@@ -340,7 +340,7 @@ test('a long reply keeps its start in view, the header dot shows the turn and «
   await expect.poll(async () => (await position()).below).toBeLessThan(48);
 });
 
-test('falls back for non-streaming agents and discards partial drafts on mid-stream failure with working retry', async ({ page }, info) => {
+test('falls back for non-streaming agents and keeps partial drafts as incomplete on mid-stream failure with working retry', async ({ page }, info) => {
   const tag = `${info.project.name}-${Date.now()}`;
 
   // Non-streaming JSON agent fallback.
@@ -349,18 +349,56 @@ test('falls back for non-streaming agents and discards partial drafts on mid-str
   await send(page, `JSON-Fallback ${tag}`);
   await expect(page.getByTestId('message-assistant').last()).toContainText(`JSON-Fallback ${tag}`);
 
-  // Mid-stream disconnect: partial draft is discarded, German error shown, retry succeeds.
+  // Mid-stream disconnect: the partial draft stays marked incomplete, German error shown, retry succeeds.
   await control('/agent/mode', { mode: 'fail-mid-stream', hold: false });
   await send(page, `Abbruch-Test ${tag}`);
   const err = page.getByTestId('message-error');
   await expect(err).toContainText('Der Agent ist nicht erreichbar.');
   await expect(page.getByTestId('message-assistant-streaming')).toHaveCount(0);
-  await expect(page.getByTestId('message-assistant')).toHaveCount(1);
+  await expect(page.getByTestId('message-assistant')).toHaveCount(2);
+  await expect(page.getByTestId('message-assistant').last()).toContainText('Antwort vom Test-Agenten.');
+  await expect(page.getByTestId('message-incomplete')).toHaveText('(unvollständig)');
 
   await control('/agent/mode', { mode: 'sse', hold: false });
   await err.getByRole('button', { name: 'Erneut versuchen' }).click();
   await expect(page.getByTestId('message-error')).toHaveCount(0);
   await expect(page.getByTestId('message-assistant').last()).toContainText(`Abbruch-Test ${tag}`);
+});
+
+test('a long Hermes turn shows its tool steps live and the stop button cancels it, keeping the partial reply', async ({ page }, info) => {
+  const tag = `${info.project.name}-${Date.now()}`;
+  await control('/agent/mode', { mode: 'hermes', hold: true });
+  await page.goto('/chat?neu');
+  await send(page, `Hermes-Test ${tag}`);
+
+  // Hermes' own tool step shows up live; keepalives keep the turn running.
+  await expect(page.getByTestId('live-tool-trace')).toContainText('terminal: ls -la');
+  await expect(page.getByTestId('message-assistant-streaming')).toContainText('Antwort vom Test-Agenten.');
+  const stop = page.getByRole('button', { name: 'Antwort abbrechen' });
+  await expect(page.getByRole('button', { name: 'Senden' })).toHaveCount(0);
+  await stop.click();
+
+  const err = page.getByTestId('message-error');
+  await expect(err).toHaveText(/Abgebrochen\./);
+  await expect(page.getByTestId('message-assistant-streaming')).toHaveCount(0);
+  const partial = page.getByTestId('message-assistant').last();
+  await expect(partial).toContainText('Antwort vom Test-Agenten.');
+  await expect(partial.getByTestId('message-incomplete')).toHaveText('(unvollständig)');
+  await expect(page.getByRole('button', { name: 'Senden' })).toBeVisible();
+
+  // Retrying lets the turn finish; the reply keeps Hermes' step in its trace.
+  await control('/agent/mode', { mode: 'hermes', hold: false });
+  await err.getByRole('button', { name: 'Erneut versuchen' }).click();
+  await expect(page.getByTestId('message-error')).toHaveCount(0);
+  const reply = page.getByTestId('message-assistant').last();
+  await expect(reply).toContainText(`Hermes-Test ${tag}`);
+  await expect(reply.getByTestId('message-incomplete')).toHaveCount(0);
+  await reply.getByTestId('tool-trace').locator('summary').click();
+  await expect(reply.getByTestId('tool-trace')).toContainText('terminal: ls -la');
+
+  // The persisted state survives a reload.
+  await page.reload();
+  await expect(page.getByTestId('message-incomplete')).toHaveCount(1);
 });
 
 test('an external agent starts a chat over MCP: marked «Vom Agenten» and «Neu», counted on the Chat button, answered normally', async ({

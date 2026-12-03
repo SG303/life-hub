@@ -287,4 +287,9 @@ export const migrations: Migration[] = [
       CREATE INDEX chat_attachments_message ON chat_attachments (message_id);
     `,
   },
+  {
+    // Replies cut short by a cancel, timeout or failure: shown to the user, left out of the agent history.
+    version: 11,
+    sql: `ALTER TABLE chat_messages ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0;`,
+  },
 ];

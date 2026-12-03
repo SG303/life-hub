@@ -65,9 +65,12 @@ async function readMcp(options: MockAgentOptions): Promise<RecordedTurn['mcp']> 
 }
 
 export interface MockAgentMode {
-  /** `sse` streams OpenAI deltas, `json` ignores `stream: true` (fallback test), `fail-mid-stream` drops after chunk 1. */
-  mode: 'sse' | 'json' | 'fail-mid-stream';
-  /** When true in `sse` mode, pauses after the first streamed chunk until `release()` is called. */
+  /**
+   * `sse` streams OpenAI deltas, `json` ignores `stream: true` (fallback test), `fail-mid-stream` drops after chunk 1,
+   * `hermes` streams like Hermes Agent: a `hermes.tool.progress` event per tool and `: keepalive` comments while held.
+   */
+  mode: 'sse' | 'json' | 'fail-mid-stream' | 'hermes';
+  /** When true in `sse` or `hermes` mode, pauses after the first streamed chunk until `release()` is called. */
   hold: boolean;
 }
 
@@ -150,7 +153,24 @@ export function createMockAgent(options: MockAgentOptions) {
         );
       };
 
+      const toolProgress = (data: Record<string, unknown>) => res.write(`event: hermes.tool.progress\ndata: ${JSON.stringify(data)}\n\n`);
+
       sendChunk({ role: 'assistant', content: parts[0] });
+      if (config.mode === 'hermes') {
+        toolProgress({ tool: 'terminal', emoji: '💻', label: 'ls -la', toolCallId: `${id}-tool`, status: 'running' });
+        // Like Hermes: a keepalive comment while the agent works without output.
+        const keepalive = setInterval(() => res.write(': keepalive\n\n'), 1000);
+        res.on('close', () => clearInterval(keepalive));
+        await waitIfHeld();
+        clearInterval(keepalive);
+        if (res.destroyed) return;
+        toolProgress({ tool: 'terminal', toolCallId: `${id}-tool`, status: 'completed' });
+        sendChunk({ content: parts[1] });
+        sendChunk({ content: parts[2] }, 'stop');
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
       if (config.mode === 'fail-mid-stream') {
         await new Promise((resolve) => setTimeout(resolve, 20));
         res.destroy();

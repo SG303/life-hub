@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createFixtureHandler } from './fixture-server.ts';
 import { createHttpsProxy } from './https-proxy.ts';
-import { createMockAgent } from './mock-agent.ts';
+import { createMockAgent, type MockAgentMode } from './mock-agent.ts';
 
 /**
  * Self-contained test environment: fixture feeds + fake YouTube, a mock
@@ -182,7 +182,7 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
         if (req.method === 'POST' && url.pathname === '/__control/agent/mode') {
           let raw = '';
           for await (const chunk of req) raw += chunk;
-          agent.setMode(raw.trim() ? (JSON.parse(raw) as { mode?: 'sse' | 'json' | 'fail-mid-stream'; hold?: boolean }) : { mode: 'sse', hold: false });
+          agent.setMode(raw.trim() ? (JSON.parse(raw) as Partial<MockAgentMode>) : { mode: 'sse', hold: false });
           return ok();
         }
         if (req.method === 'POST' && url.pathname === '/__control/agent/release') {

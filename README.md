@@ -52,7 +52,7 @@ With Docker port publishing every client, not only the proxy, reaches the contai
 
 | Direction | Setting |
 | --- | --- |
-| Life Hub → agent chat | `AGENT_BASE_URL` (OpenAI-compatible base URL including `/v1`), `AGENT_API_KEY`, `AGENT_MODEL`, `AGENT_TIMEOUT_MS` (default 120000) |
+| Life Hub → agent chat | `AGENT_BASE_URL` (OpenAI-compatible base URL including `/v1`), `AGENT_API_KEY`, `AGENT_MODEL`, `AGENT_TIMEOUT_MS` (default 120000), `AGENT_MAX_TURN_MS` (default 1800000) |
 | Agent → Life Hub data | MCP server URL `http://<life-hub-host>:3001/mcp`, header `Authorization: Bearer <MCP_AUTH_TOKEN>` |
 
 Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Proxmox firewall or `DOCKER-USER`; published Docker ports bypass `ufw`). The MCP tools are read-only (except the writing tools behind their own token), but the UI API on `3000` has no login.
@@ -119,7 +119,8 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `MCP_EXPOSE_TASK_NOTES` | `true` | Include task notes in MCP results. |
 | `MCP_EXPOSE_CHATS` | `true` | Offer the read-only chat tools `list_chats`, `get_chat` and `search_chats`. |
 | `AGENT_BASE_URL`, `AGENT_API_KEY`, `AGENT_MODEL` | – | OpenAI-compatible chat endpoint. Never stored in the database or sent to the browser. |
-| `AGENT_TIMEOUT_MS` | `120000` | Timeout per chat turn. |
+| `AGENT_TIMEOUT_MS` | `120000` | Idle timeout per chat turn: the turn fails only when the agent sends nothing at all (no text, tool event or SSE keepalive) for this long. |
+| `AGENT_MAX_TURN_MS` | `1800000` | Maximum duration of one chat turn, even while the agent keeps sending (30 minutes). |
 | `AGENT_MAX_HISTORY_MESSAGES` / `AGENT_MAX_HISTORY_CHARS` | `20` / `24000` | History sent per request. |
 | `FEED_REFRESH_INTERVAL_MS` | `1800000` | Automatic feed refresh (overdue feeds are caught up at startup). |
 | `ALLOW_PRIVATE_FEED_URLS` | `false` | Allow feeds on loopback/LAN/Tailscale addresses (blocked by default against SSRF). |

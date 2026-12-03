@@ -125,6 +125,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'error';
   content: string;
   toolTrace: ToolTraceStep[];
+  /** Reply cut short by a cancel, timeout or failure. */
+  incomplete: boolean;
   attachments: ChatAttachment[];
   createdAt: string;
 }
@@ -269,6 +271,7 @@ export const api = {
     request<ChatAttachment>('POST', `/chat/attachments${query({ name })}`, file),
   discardAttachment: (id: number) => request<void>('DELETE', `/chat/attachments/${id}`),
   retry: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/retry`, {}),
+  cancelTurn: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/cancel`, {}),
   startRetry: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/retry`, { async: true }),
   streamThread: (
     id: number,

@@ -26,7 +26,10 @@ export interface AgentConfig {
   baseUrl: string | undefined;
   apiKey: string | undefined;
   model: string | undefined;
+  /** Idle timeout: a turn fails after this long without any data from the agent. */
   timeoutMs: number;
+  /** Hard cap for one turn, even while the agent keeps sending. */
+  maxTurnMs: number;
   maxHistoryMessages: number;
   maxHistoryChars: number;
 }
@@ -97,6 +100,7 @@ export function loadConfig(env: Env = process.env): Config {
       apiKey: optional(env.AGENT_API_KEY),
       model: optional(env.AGENT_MODEL),
       timeoutMs: int(env, 'AGENT_TIMEOUT_MS', 120_000, 1),
+      maxTurnMs: int(env, 'AGENT_MAX_TURN_MS', 30 * 60_000, 1),
       maxHistoryMessages: int(env, 'AGENT_MAX_HISTORY_MESSAGES', 20, 1),
       maxHistoryChars: int(env, 'AGENT_MAX_HISTORY_CHARS', 24_000, 1000),
     },
