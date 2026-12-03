@@ -3,7 +3,7 @@ import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
 import { civilToday, nowIso } from '../../core/time.js';
-import { AgentError, type AgentClient, type AgentContentPart, type AgentMessage } from './agent.js';
+import { AgentError, type AgentClient, type AgentContentPart, type AgentMessage, type AgentToolEvent } from './agent.js';
 import { ATTACHMENT_LIMITS, KIND_LABEL, type AttachmentStore, type ChatAttachment } from './attachments.js';
 
 export type ContextType = 'task' | 'feed_item';
@@ -59,6 +59,8 @@ export interface ChatMessage {
   role: MessageRole;
   content: string;
   toolTrace: ToolTraceStep[];
+  /** A reply cut short by a cancel, timeout or failure; kept for the user, never sent back to the agent. */
+  incomplete: boolean;
   /** Files sent with a user message. */
   attachments: ChatAttachment[];
   createdAt: string;
@@ -167,11 +169,14 @@ interface MessageRow {
   content: string;
   tool_trace: string | null;
   posted_by_agent: number;
+  incomplete: number;
   created_at: string;
 }
 
 interface ActiveTurn {
   promise: Promise<void>;
+  /** Aborts the upstream request when the user cancels. */
+  controller: AbortController;
   text: string;
   steps: ToolTraceStep[];
   listeners: Set<(event: TurnEvent) => void>;
@@ -199,7 +204,7 @@ function cut(text: string, max: number): string {
   return text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…';
 }
 
-function normalizeAgentTool(raw: string): { tool: string; label: string } {
+function normalizeAgentTool(raw: string): { tool: string; label: string; known: boolean } {
   const cleaned = raw.replace(/\s+/g, ' ').trim();
   const known = Object.keys(KNOWN_TOOL_LABELS).find(
     (name) =>
@@ -209,8 +214,13 @@ function normalizeAgentTool(raw: string): { tool: string; label: string } {
       cleaned.endsWith(`.${name}`) ||
       new RegExp(`life[-_]hub[-_]${name}$`, 'i').test(cleaned),
   );
-  if (known) return { tool: known, label: KNOWN_TOOL_LABELS[known]! };
-  return { tool: cut(cleaned, 60), label: `Werkzeug: ${cut(cleaned, 60)}` };
+  if (known) return { tool: known, label: KNOWN_TOOL_LABELS[known]!, known: true };
+  return { tool: cut(cleaned, 60), label: `Werkzeug: ${cut(cleaned, 60)}`, known: false };
+}
+
+/** Steps still running when the turn ends count as done. */
+function finishedSteps(steps: ToolTraceStep[]): ToolTraceStep[] {
+  return steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' as const } : step));
 }
 
 function parseToolTrace(raw: string | null): ToolTraceStep[] {
@@ -403,6 +413,7 @@ export class ChatService {
       role: row.role,
       content: row.content,
       toolTrace: parseToolTrace(row.tool_trace),
+      incomplete: row.incomplete === 1,
       attachments: files.get(row.id) ?? [],
       createdAt: row.created_at,
     }));
@@ -580,14 +591,16 @@ export class ChatService {
     threadId: number,
     role: MessageRole,
     content: string,
-    options: { toolTrace?: ToolTraceStep[]; postedByAgent?: boolean; keepSnooze?: boolean; now?: Date } = {},
+    options: { toolTrace?: ToolTraceStep[]; postedByAgent?: boolean; incomplete?: boolean; keepSnooze?: boolean; now?: Date } = {},
   ): number {
     const now = nowIso(options.now);
     const toolTrace = options.toolTrace ?? [];
     const serializedTrace = toolTrace.length > 0 ? JSON.stringify(toolTrace) : null;
     const result = this.db
-      .prepare('INSERT INTO chat_messages (thread_id, role, content, tool_trace, posted_by_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(threadId, role, content, serializedTrace, options.postedByAgent ? 1 : 0, now);
+      .prepare(
+        'INSERT INTO chat_messages (thread_id, role, content, tool_trace, posted_by_agent, incomplete, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(threadId, role, content, serializedTrace, options.postedByAgent ? 1 : 0, options.incomplete ? 1 : 0, now);
     const id = Number(result.lastInsertRowid);
     if (options.keepSnooze) {
       this.db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(now, threadId);
@@ -698,11 +711,23 @@ export class ChatService {
     const messages = this.messages(threadId);
     const trailingErrors = [];
     for (let i = messages.length - 1; i >= 0 && messages[i]!.role === 'error'; i--) trailingErrors.push(messages[i]!.id);
-    const lastReal = messages.filter((message) => message.role !== 'error').at(-1);
+    const lastReal = messages.filter((message) => message.role !== 'error' && !message.incomplete).at(-1);
     if (!lastReal || lastReal.role !== 'user') throw new HttpError(409, 'nothing_to_retry', 'Keine Nachricht zum Wiederholen.');
     for (const id of trailingErrors) this.db.prepare('DELETE FROM chat_messages WHERE id = ?').run(id);
     this.runTurn(threadId);
     return { thread: this.requireThread(threadId), messages: this.messages(threadId) };
+  }
+
+  /**
+   * Stops the running turn: the upstream request is aborted, text streamed so far is kept as an
+   * incomplete reply and «Abgebrochen.» is stored. Resolves once the turn has settled.
+   */
+  async cancel(threadId: number): Promise<void> {
+    this.requireThread(threadId);
+    const active = this.inFlight.get(threadId);
+    if (!active) throw new HttpError(409, 'no_turn_in_progress', 'Der Agent antwortet gerade nicht.');
+    active.controller.abort();
+    await active.promise;
   }
 
   /** Removes a trailing error and asks the agent again for the last user message. */
@@ -789,7 +814,7 @@ export class ChatService {
   history(threadId: number): AgentMessage[] {
     const all = (
       this.db
-        .prepare("SELECT id, role, content, posted_by_agent FROM chat_messages WHERE thread_id = ? AND role != 'error' ORDER BY id ASC")
+        .prepare("SELECT id, role, content, posted_by_agent FROM chat_messages WHERE thread_id = ? AND role != 'error' AND incomplete = 0 ORDER BY id ASC")
         .all(threadId) as unknown as { id: number; role: 'user' | 'assistant'; content: string; posted_by_agent: number }[]
     ).map((row) => ({ id: row.id, role: row.role, content: row.content, posted: row.posted_by_agent === 1 }));
     const picked: { id: number; role: 'user' | 'assistant'; content: string; posted: boolean }[] = [];
@@ -835,47 +860,47 @@ export class ChatService {
   private runTurn(threadId: number): Promise<void> {
     const active: ActiveTurn = {
       promise: Promise.resolve(),
+      controller: new AbortController(),
       text: '',
       steps: [],
       listeners: new Set(),
     };
+    // Hermes tool call id -> step id, to mark the step done on completion.
+    const upstreamSteps = new Map<string, string>();
     const turn = (async () => {
       let withFiles = false;
       try {
         const history = this.history(threadId);
         withFiles = history.some((message) => Array.isArray(message.content));
-        const reply = await this.agent.stream(history, {
-          onDelta: (chunk) => {
-            const room = CHAT_LIMITS.reply - active.text.length;
-            if (room <= 0) return;
-            const accepted = chunk.length <= room ? chunk : chunk.slice(0, room);
-            active.text += accepted;
-            this.emit(active, { type: 'delta', text: accepted });
+        const reply = await this.agent.stream(
+          history,
+          {
+            onDelta: (chunk) => {
+              const room = CHAT_LIMITS.reply - active.text.length;
+              if (room <= 0) return;
+              const accepted = chunk.length <= room ? chunk : chunk.slice(0, room);
+              active.text += accepted;
+              this.emit(active, { type: 'delta', text: accepted });
+            },
+            onTool: (event) => this.agentTool(active, upstreamSteps, event),
           },
-          onTool: (rawName) => {
-            const { tool, label } = normalizeAgentTool(rawName);
-            if (active.steps.some((existing) => existing.source === 'mcp' && existing.tool === tool)) return;
-            if (active.steps.length >= MAX_TOOL_STEPS) return;
-            const step: ToolTraceStep = {
-              id: `agent-${Date.now()}-${++this.agentToolSeq}`,
-              tool,
-              label,
-              status: 'running',
-              source: 'agent',
-            };
-            active.steps.push(step);
-            this.emit(active, { type: 'tool', step });
-          },
-        });
-        const finalSteps = active.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' as const } : step));
-        if (this.threadExists(threadId)) this.insertMessage(threadId, 'assistant', cut(reply, CHAT_LIMITS.reply), { toolTrace: finalSteps });
+          { signal: active.controller.signal },
+        );
+        if (this.threadExists(threadId)) this.insertMessage(threadId, 'assistant', cut(reply, CHAT_LIMITS.reply), { toolTrace: finishedSteps(active.steps) });
       } catch (error) {
         const agentError = error instanceof AgentError ? error : new AgentError('invalid');
-        if (agentError.reason === 'timeout' || agentError.reason === 'unreachable') this.agent.markUnreachable();
-        log.warn('agent turn failed', { threadId, reason: agentError.reason, status: agentError.status });
+        if (agentError.reason === 'unreachable') this.agent.markUnreachable();
+        if (agentError.reason === 'cancelled') log.info('agent turn cancelled', { threadId });
+        else log.warn('agent turn failed', { threadId, reason: agentError.reason, status: agentError.status });
         const rejected = withFiles && agentError.reason === 'http' && ATTACHMENT_REJECT_STATUSES.has(agentError.status ?? 0);
         const message = rejected ? `${ATTACHMENTS_REJECTED_MESSAGE} (HTTP ${agentError.status})` : agentError.userMessage;
-        if (this.threadExists(threadId)) this.insertMessage(threadId, 'error', message);
+        if (this.threadExists(threadId)) {
+          // Keep what the agent wrote so far; it is marked incomplete and left out of the history.
+          if (active.text.trim()) {
+            this.insertMessage(threadId, 'assistant', active.text, { toolTrace: finishedSteps(active.steps), incomplete: true });
+          }
+          this.insertMessage(threadId, 'error', message);
+        }
       } finally {
         this.inFlight.delete(threadId);
         if (this.threadExists(threadId)) {
@@ -887,6 +912,33 @@ export class ChatService {
     active.promise = turn;
     this.inFlight.set(threadId, active);
     return turn;
+  }
+
+  /** A tool the agent reports itself (OpenAI tool calls or Hermes progress events). */
+  private agentTool(active: ActiveTurn, upstreamSteps: Map<string, string>, event: AgentToolEvent): void {
+    if (event.status === 'done') {
+      const stepId = event.id ? upstreamSteps.get(event.id) : undefined;
+      // A step taken over by Life Hub's own MCP trace keeps the status from there.
+      const idx = active.steps.findIndex((existing) => existing.id === stepId && existing.source === 'agent');
+      if (idx < 0) return;
+      const step = { ...active.steps[idx]!, status: 'done' as const };
+      active.steps[idx] = step;
+      this.emit(active, { type: 'tool', step });
+      return;
+    }
+    const { tool, label, known } = normalizeAgentTool(event.name);
+    if (active.steps.some((existing) => existing.source === 'mcp' && existing.tool === tool)) return;
+    if (active.steps.length >= MAX_TOOL_STEPS) return;
+    const step: ToolTraceStep = {
+      id: `agent-${Date.now()}-${++this.agentToolSeq}`,
+      tool,
+      label: !known && event.detail && event.detail !== event.name ? cut(`${tool}: ${event.detail}`, 140) : label,
+      status: 'running',
+      source: 'agent',
+    };
+    if (event.id) upstreamSteps.set(event.id, step.id);
+    active.steps.push(step);
+    this.emit(active, { type: 'tool', step });
   }
 
   private threadExists(id: number): boolean {

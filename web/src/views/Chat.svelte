@@ -355,7 +355,16 @@
       const preview = context ? `${content}\n\n---\n${context.text}` : content;
       messages = [
         ...messages,
-        { id: -1, threadId: target.id, role: 'user', content: preview, toolTrace: [], attachments, createdAt: new Date().toISOString() },
+        {
+          id: -1,
+          threadId: target.id,
+          role: 'user',
+          content: preview,
+          toolTrace: [],
+          incomplete: false,
+          attachments,
+          createdAt: new Date().toISOString(),
+        },
       ];
       draft = '';
       draftFiles = [];
@@ -408,6 +417,26 @@
       error = failure.message;
       await loadThread(id);
     }
+  }
+
+  // Stops the running turn; the server keeps the partial reply and stores «Abgebrochen.».
+  async function cancel() {
+    if (!thread?.pending) return;
+    const id = thread.id;
+    try {
+      const state = await api.cancelTurn(id);
+      if (threadId === id) {
+        thread = state.thread;
+        messages = state.messages;
+      }
+    } catch (e) {
+      // The turn may have finished on its own in the meantime; reload either way.
+      if (threadId === id) {
+        error = (e as Error).message;
+        await loadThread(id);
+      }
+    }
+    void loadThreads();
   }
 
   function traceSummary(steps: ToolTraceStep[]): string {
@@ -698,6 +727,7 @@
               <!-- Assistant replies go only through the sanitizing renderer (no raw HTML, no images, http(s) links only). -->
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
               {@html renderMarkdown(message.content)}
+              {#if message.incomplete}<p class="incomplete" data-testid="message-incomplete">(unvollständig)</p>{/if}
             </div>
           {:else}
             <div class="notice error message-error" role="alert" data-testid="message-error">
@@ -810,9 +840,15 @@
           rows="1"
           placeholder={context ? 'Was möchtest du dazu wissen?' : 'Nachricht an den Agenten'}
         ></textarea>
-        <button class="button primary send" type="submit" disabled={!canSend} aria-label="Senden">
-          <Icon name="send" size={20} />
-        </button>
+        {#if pending}
+          <button class="button primary send" type="button" onclick={cancel} disabled={!thread?.pending} aria-label="Antwort abbrechen">
+            <Icon name="stop" size={20} />
+          </button>
+        {:else}
+          <button class="button primary send" type="submit" disabled={!canSend} aria-label="Senden">
+            <Icon name="send" size={20} />
+          </button>
+        {/if}
       </div>
     </form>
   </section>
@@ -1160,6 +1196,12 @@
     justify-self: start;
     padding: 0.1rem 0 0.1rem 0.9rem;
     border-left: 3px solid var(--line);
+  }
+
+  .message.assistant .incomplete {
+    margin: 0.4rem 0 0;
+    color: var(--soft);
+    font-size: 0.85rem;
   }
 
   .message.assistant.streaming {

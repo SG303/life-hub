@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-03
+
+### Added
+
+- **Chat**: while the agent answers, the send button turns into a stop button that cancels the reply right away (the agent stops too).
+- **Chat** shows the tool steps Hermes Agent reports (`hermes.tool.progress`) live, e.g. «terminal: ls -la», and keeps them with the reply.
+- New setting `AGENT_MAX_TURN_MS` (default 30 minutes) caps how long one agent reply may take.
+
+### Changed
+
+- **Chat** no longer gives up on agents that work longer than 2 minutes: `AGENT_TIMEOUT_MS` now only counts time without any sign of life from the agent (text, tool events or keepalives). The error says how long the agent stayed silent or that the maximum duration was reached, and a slow agent is no longer shown as unreachable.
+- **Chat** keeps the text the agent had written when a reply is cancelled, times out or breaks off, marked «(unvollständig)»; it is not sent back to the agent.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added
@@ -224,7 +237,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/SG303/life-hub/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/SG303/life-hub/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/SG303/life-hub/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/SG303/life-hub/compare/v0.21.0...v0.22.0

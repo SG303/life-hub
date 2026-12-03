@@ -124,6 +124,12 @@ export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
       await chat.send(id, payload);
       return threadState(id);
     })
+    // Stops the running agent turn; answers once the partial reply and «Abgebrochen.» are stored.
+    .post('/threads/:id/cancel', async ({ params }) => {
+      const id = input.id(params.id);
+      await chat.cancel(id);
+      return threadState(id);
+    })
     .post('/threads/:id/retry', async ({ params, body }) => {
       const id = input.id(params.id);
       const data = body ? input.object(body) : {};

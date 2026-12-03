@@ -12,14 +12,26 @@ export interface AgentMessage {
   content: string | AgentContentPart[];
 }
 
-export class AgentError extends Error {
-  readonly reason: 'not_configured' | 'timeout' | 'unreachable' | 'http' | 'invalid';
-  readonly status?: number;
+/** German duration for error messages, e.g. «2 Minuten», «90 Sekunden», «1 Stunde». */
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  if (seconds % 3600 === 0) return seconds === 3600 ? '1 Stunde' : `${seconds / 3600} Stunden`;
+  if (seconds % 60 === 0) return seconds === 60 ? '1 Minute' : `${seconds / 60} Minuten`;
+  return seconds === 1 ? '1 Sekunde' : `${seconds} Sekunden`;
+}
 
-  constructor(reason: AgentError['reason'], status?: number) {
+export class AgentError extends Error {
+  /** `timeout`: nothing received for the idle timeout; `max_duration`: the turn hit its hard cap; `cancelled`: stopped by the user. */
+  readonly reason: 'not_configured' | 'timeout' | 'max_duration' | 'cancelled' | 'unreachable' | 'http' | 'invalid';
+  readonly status?: number;
+  /** The limit that was hit, for `timeout` and `max_duration`. */
+  readonly limitMs?: number;
+
+  constructor(reason: AgentError['reason'], status?: number, limitMs?: number) {
     super(reason);
     this.reason = reason;
     this.status = status;
+    this.limitMs = limitMs;
   }
 
   /** German message shown in the chat. Never includes upstream bodies or secrets. */
@@ -28,7 +40,11 @@ export class AgentError extends Error {
       case 'not_configured':
         return 'Kein Agent konfiguriert. Bitte AGENT_BASE_URL und AGENT_MODEL setzen.';
       case 'timeout':
-        return 'Der Agent hat nicht rechtzeitig geantwortet.';
+        return this.limitMs ? `Der Agent hat seit ${formatDuration(this.limitMs)} nichts mehr gesendet.` : 'Der Agent hat nicht rechtzeitig geantwortet.';
+      case 'max_duration':
+        return `Der Agent hat die maximale Dauer von ${formatDuration(this.limitMs ?? 0)} überschritten.`;
+      case 'cancelled':
+        return 'Abgebrochen.';
       case 'unreachable':
         return 'Der Agent ist nicht erreichbar.';
       case 'http':
@@ -41,9 +57,31 @@ export class AgentError extends Error {
 
 export type FetchLike = typeof fetch;
 
+/** A tool the agent runs: from OpenAI `delta.tool_calls` (name only) or Hermes' `hermes.tool.progress` event. */
+export interface AgentToolEvent {
+  name: string;
+  /** Upstream tool call id, used to match the completion. */
+  id?: string;
+  /** Short description of the call, e.g. the command (Hermes). */
+  detail?: string;
+  status: 'running' | 'done';
+}
+
 export interface AgentStreamCallbacks {
   onDelta: (text: string) => void;
-  onTool?: (name: string) => void;
+  onTool?: (tool: AgentToolEvent) => void;
+}
+
+export interface AgentStreamOptions {
+  /** Aborting it cancels the turn (`reason: 'cancelled'`) and closes the upstream request. */
+  signal?: AbortSignal;
+}
+
+interface HermesToolProgress {
+  tool?: unknown;
+  label?: unknown;
+  toolCallId?: unknown;
+  status?: unknown;
 }
 
 interface SseChunk {
@@ -59,10 +97,64 @@ interface SseChunk {
 
 const STREAM_FALLBACK_STATUSES = new Set([400, 422, 501]);
 
-function isAbortLike(error: unknown, signal: AbortSignal): boolean {
-  if (signal.aborted) return true;
-  const name = (error as Error | undefined)?.name;
-  return name === 'TimeoutError' || name === 'AbortError';
+/**
+ * Deadlines of one turn: an idle timer reset on every byte from the agent (SSE keepalives
+ * included) and a hard cap. `signal` aborts the upstream request; `error()` says why.
+ */
+class TurnClock {
+  private readonly controller = new AbortController();
+  private readonly idleMs: number;
+  private idleTimer: NodeJS.Timeout | undefined;
+  private readonly maxTimer: NodeJS.Timeout;
+  private why: AgentError | undefined;
+  private readonly onCancel = () => this.stop(new AgentError('cancelled'));
+  private readonly external: AbortSignal | undefined;
+
+  constructor(idleMs: number, maxMs: number, external?: AbortSignal) {
+    this.idleMs = idleMs;
+    this.external = external;
+    this.maxTimer = setTimeout(() => this.stop(new AgentError('max_duration', undefined, maxMs)), maxMs);
+    this.activity();
+    if (external?.aborted) this.onCancel();
+    else external?.addEventListener('abort', this.onCancel, { once: true });
+  }
+
+  get signal(): AbortSignal {
+    return this.controller.signal;
+  }
+
+  /** Something arrived from the agent: restart the idle timer. */
+  activity(): void {
+    if (this.why) return;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.stop(new AgentError('timeout', undefined, this.idleMs)), this.idleMs);
+  }
+
+  private stop(reason: AgentError): void {
+    if (this.why) return;
+    this.why = reason;
+    this.dispose();
+    this.controller.abort(reason);
+  }
+
+  /** The abort reason, or `fallback` when the request failed on its own. */
+  error(fallback: AgentError['reason']): AgentError {
+    return this.why ?? new AgentError(fallback);
+  }
+
+  get aborted(): boolean {
+    return this.why !== undefined;
+  }
+
+  dispose(): void {
+    clearTimeout(this.idleTimer);
+    clearTimeout(this.maxTimer);
+    this.external?.removeEventListener('abort', this.onCancel);
+  }
+}
+
+function text(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
 }
 
 /**
@@ -93,27 +185,28 @@ export class AgentClient {
     return headers;
   }
 
-  private async postCompletion(messages: AgentMessage[], stream: boolean, signal: AbortSignal): Promise<Response> {
+  private async postCompletion(messages: AgentMessage[], stream: boolean, clock: TurnClock): Promise<Response> {
     try {
-      return await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
+      const response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: this.headers(stream ? 'text/event-stream, application/json' : 'application/json'),
         body: JSON.stringify({ model: this.config.model, messages, stream }),
-        signal,
+        signal: clock.signal,
         redirect: 'error',
       });
-    } catch (error) {
-      throw new AgentError(isAbortLike(error, signal) ? 'timeout' : 'unreachable');
+      clock.activity();
+      return response;
+    } catch {
+      throw clock.error('unreachable');
     }
   }
 
-  private async parseJsonCompletion(response: Response, signal: AbortSignal, callbacks: AgentStreamCallbacks): Promise<string> {
+  private async parseJsonCompletion(response: Response, clock: TurnClock, callbacks: AgentStreamCallbacks): Promise<string> {
     let data: unknown;
     try {
       data = await response.json();
-    } catch (error) {
-      if (isAbortLike(error, signal)) throw new AgentError('timeout');
-      throw new AgentError('invalid');
+    } catch {
+      throw clock.error('invalid');
     }
     const content = (data as SseChunk)?.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || content.trim() === '') throw new AgentError('invalid');
@@ -122,7 +215,7 @@ export class AgentClient {
     return content;
   }
 
-  private async readSseCompletion(response: Response, signal: AbortSignal, callbacks: AgentStreamCallbacks): Promise<string> {
+  private async readSseCompletion(response: Response, clock: TurnClock, callbacks: AgentStreamCallbacks): Promise<string> {
     const body = response.body;
     if (!body) throw new AgentError('invalid');
     const reader = body.getReader();
@@ -131,10 +224,34 @@ export class AgentClient {
     let buffer = '';
     let content = '';
     let done = false;
+    // Name of the current SSE event; unnamed events are OpenAI chunks.
+    let event = '';
+
+    const handleToolProgress = (payload: string) => {
+      let progress: HermesToolProgress;
+      try {
+        progress = JSON.parse(payload) as HermesToolProgress;
+      } catch {
+        return;
+      }
+      const name = text(progress.tool, 200);
+      const id = text(progress.toolCallId, 200);
+      if (!name || !id) return;
+      if (progress.status === 'running') {
+        if (seenTools.has(id)) return;
+        seenTools.add(id);
+        callbacks.onTool?.({ name, id, detail: text(progress.label, 200) || undefined, status: 'running' });
+      } else if (progress.status === 'completed' && seenTools.has(id)) {
+        callbacks.onTool?.({ name, id, status: 'done' });
+      }
+    };
 
     const handlePayload = (raw: string) => {
       const payload = raw.trim();
       if (!payload) return;
+      if (event === 'hermes.tool.progress') return handleToolProgress(payload);
+      // Other named events (Hermes extensions and the like) are not part of the reply.
+      if (event) return;
       if (payload === '[DONE]') {
         done = true;
         return;
@@ -155,7 +272,7 @@ export class AgentClient {
           const key = call.id ?? (call.index !== undefined ? `idx:${call.index}:${name}` : name);
           if (!seenTools.has(key)) {
             seenTools.add(key);
-            callbacks.onTool?.(name);
+            callbacks.onTool?.({ name, status: 'running' });
           }
         }
       }
@@ -171,22 +288,24 @@ export class AgentClient {
       buffer = flush ? '' : (lines.pop() ?? '');
       for (const line of lines) {
         if (done) return;
-        if (!line.startsWith('data:')) continue;
-        handlePayload(line.slice(5));
+        if (line === '') event = '';
+        else if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) handlePayload(line.slice(5));
       }
     };
 
     const onAbort = () => {
       void reader.cancel().catch(() => {});
     };
-    signal.addEventListener('abort', onAbort, { once: true });
+    clock.signal.addEventListener('abort', onAbort, { once: true });
 
     try {
-      if (signal.aborted) throw new AgentError('timeout');
+      if (clock.aborted) throw clock.error('unreachable');
       while (!done) {
         const { value, done: eof } = await reader.read();
-        if (signal.aborted) throw new AgentError('timeout');
+        if (clock.aborted) throw clock.error('unreachable');
         if (eof) break;
+        clock.activity();
         buffer += decoder.decode(value, { stream: true });
         drainLines(false);
       }
@@ -197,9 +316,9 @@ export class AgentClient {
     } catch (error) {
       await reader.cancel().catch(() => {});
       if (error instanceof AgentError) throw error;
-      throw new AgentError(isAbortLike(error, signal) ? 'timeout' : 'unreachable');
+      throw clock.error('unreachable');
     } finally {
-      signal.removeEventListener('abort', onAbort);
+      clock.signal.removeEventListener('abort', onAbort);
     }
 
     if (done) await reader.cancel().catch(() => {});
@@ -210,30 +329,36 @@ export class AgentClient {
 
   /**
    * Streams a completion over SSE, falling back automatically when the
-   * configured agent ignores or rejects `stream: true`.
+   * configured agent ignores or rejects `stream: true`. The turn fails after
+   * `timeoutMs` without any data from the agent, after `maxTurnMs` in total,
+   * or when `options.signal` aborts.
    */
-  async stream(messages: AgentMessage[], callbacks: AgentStreamCallbacks): Promise<string> {
+  async stream(messages: AgentMessage[], callbacks: AgentStreamCallbacks, options: AgentStreamOptions = {}): Promise<string> {
     if (!this.configured) throw new AgentError('not_configured');
-    const signal = AbortSignal.timeout(this.config.timeoutMs);
-    let response = await this.postCompletion(messages, true, signal);
-    if (!response.ok) {
-      const status = response.status;
-      await response.body?.cancel();
-      if (STREAM_FALLBACK_STATUSES.has(status)) {
-        response = await this.postCompletion(messages, false, signal);
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new AgentError('http', response.status);
+    const clock = new TurnClock(this.config.timeoutMs, this.config.maxTurnMs, options.signal);
+    try {
+      let response = await this.postCompletion(messages, true, clock);
+      if (!response.ok) {
+        const status = response.status;
+        await response.body?.cancel();
+        if (STREAM_FALLBACK_STATUSES.has(status)) {
+          response = await this.postCompletion(messages, false, clock);
+          if (!response.ok) {
+            await response.body?.cancel();
+            throw new AgentError('http', response.status);
+          }
+        } else {
+          throw new AgentError('http', status);
         }
-      } else {
-        throw new AgentError('http', status);
       }
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      if (contentType.includes('text/event-stream')) {
+        return await this.readSseCompletion(response, clock, callbacks);
+      }
+      return await this.parseJsonCompletion(response, clock, callbacks);
+    } finally {
+      clock.dispose();
     }
-    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-    if (contentType.includes('text/event-stream')) {
-      return this.readSseCompletion(response, signal, callbacks);
-    }
-    return this.parseJsonCompletion(response, signal, callbacks);
   }
 
   async complete(messages: AgentMessage[]): Promise<string> {

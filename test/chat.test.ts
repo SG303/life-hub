@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { backupDatabase, DB_FILE, openDatabase, openMemoryDatabase, restoreDatabase } from '../src/core/db.ts';
 import { migrations } from '../src/core/migrations.ts';
-import { AGENT_POST_LIMITS, AgentClient, AgentPostError, AttachmentStore, ChatService, type TurnEvent } from '../src/modules/chat/index.ts';
+import { AGENT_POST_LIMITS, AgentClient, AgentError, AgentPostError, AttachmentStore, ChatService, type TurnEvent } from '../src/modules/chat/index.ts';
 import { TaskService } from '../src/modules/tasks/index.ts';
 import { tempDir, testConfig } from './helpers.ts';
 
@@ -13,6 +13,7 @@ interface Call {
   url: string;
   headers: Record<string, string>;
   body: { model: string; messages: { role: string; content: string }[]; stream?: boolean };
+  signal?: AbortSignal;
 }
 
 function agentFetch(handler: (call: Call) => Response | Promise<Response>) {
@@ -22,6 +23,7 @@ function agentFetch(handler: (call: Call) => Response | Promise<Response>) {
       url: String(input),
       headers: (init?.headers ?? {}) as Record<string, string>,
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      signal: init?.signal ?? undefined,
     };
     calls.push(call);
     return handler(call);
@@ -68,7 +70,7 @@ function setup(handler: (call: Call) => Response | Promise<Response>, env: Recor
     'Europe/Zurich',
     new AttachmentStore(db, tempDir()),
   );
-  return { chat, tasks, feedItems, calls: fetch.calls, db };
+  return { chat, agent, tasks, feedItems, calls: fetch.calls, db };
 }
 
 describe('ChatService', () => {
@@ -179,7 +181,7 @@ describe('ChatService', () => {
     expect(ctx.chat.messages(thread.id).at(-1)!.content).toMatch(/HTTP 500/);
     mode = 'slow';
     await ctx.chat.retry(thread.id);
-    expect(ctx.chat.messages(thread.id).at(-1)!.content).toMatch(/nicht rechtzeitig/);
+    expect(ctx.chat.messages(thread.id).at(-1)!.content).toMatch(/nichts mehr gesendet/);
 
     mode = 'ok';
     await ctx.chat.retry(thread.id);
@@ -486,7 +488,7 @@ describe('SSE streaming and live tool trace', () => {
     expect(after[0]!.type).toBe('done');
   });
 
-  it('discards partial text on mid-stream disconnect or timeout and recovers cleanly via retry', async () => {
+  it('keeps partial text as an incomplete reply on disconnect or timeout and recovers via retry', async () => {
     const encoder = new TextEncoder();
     let attempt = 0;
     const ctx = setup(
@@ -516,20 +518,28 @@ describe('SSE streaming and live tool trace', () => {
 
     const thread = ctx.chat.createThread();
     await ctx.chat.send(thread.id, { content: 'Test' });
-    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content])).toEqual([
-      ['user', 'Test'],
-      ['error', 'Der Agent ist nicht erreichbar.'],
+    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content, m.incomplete])).toEqual([
+      ['user', 'Test', false],
+      ['assistant', 'Unvollständig ...', true],
+      ['error', 'Der Agent ist nicht erreichbar.', false],
     ]);
 
     await ctx.chat.retry(thread.id);
-    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content])).toEqual([
-      ['user', 'Test'],
-      ['error', 'Der Agent hat nicht rechtzeitig geantwortet.'],
+    expect(ctx.calls.at(-1)!.body.messages).toEqual([{ role: 'user', content: 'Test' }]);
+    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content, m.incomplete])).toEqual([
+      ['user', 'Test', false],
+      ['assistant', 'Unvollständig ...', true],
+      ['assistant', 'Hängt ...', true],
+      ['error', 'Der Agent hat seit 1 Sekunde nichts mehr gesendet.', false],
     ]);
 
+    // Incomplete replies stay visible but never go back to the agent.
     await ctx.chat.retry(thread.id);
+    expect(ctx.calls.at(-1)!.body.messages).toEqual([{ role: 'user', content: 'Test' }]);
     expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content])).toEqual([
       ['user', 'Test'],
+      ['assistant', 'Unvollständig ...'],
+      ['assistant', 'Hängt ...'],
       ['assistant', 'Komplett!'],
     ]);
   });
@@ -602,6 +612,197 @@ describe('SSE streaming and live tool trace', () => {
     } finally {
       await app.stop();
     }
+  });
+});
+
+describe('long agent turns', () => {
+  const encoder = new TextEncoder();
+
+  /** SSE stream driven by the test: `push` frames, `close` it; it errors when the client aborts. */
+  function liveStream(signal: AbortSignal | undefined) {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    signal?.addEventListener('abort', () => controller.error(signal.reason));
+    return {
+      response: new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }),
+      push: (frame: string) => controller.enqueue(encoder.encode(frame)),
+      close: () => controller.close(),
+    };
+  }
+
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('keeps running while the agent sends keepalives beyond the idle timeout', async () => {
+    const ctx = setup(
+      (call) => {
+        const live = liveStream(call.signal);
+        void (async () => {
+          for (let i = 0; i < 10; i++) {
+            await sleep(20);
+            live.push(': keepalive\n\n');
+          }
+          live.push(sseData({ choices: [{ delta: { content: 'Endlich fertig' } }] }));
+          live.push(sseData('[DONE]'));
+          live.close();
+        })();
+        return live.response;
+      },
+      { AGENT_TIMEOUT_MS: '80' },
+    );
+    const thread = ctx.chat.createThread();
+    await ctx.chat.send(thread.id, { content: 'Lange Aufgabe' });
+    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content])).toEqual([
+      ['user', 'Lange Aufgabe'],
+      ['assistant', 'Endlich fertig'],
+    ]);
+  });
+
+  it('fails after the idle timeout without marking the agent unreachable', async () => {
+    const ctx = setup((call) => liveStream(call.signal).response, { AGENT_TIMEOUT_MS: '40' });
+    const markUnreachable = vi.spyOn(ctx.agent, 'markUnreachable');
+    const thread = ctx.chat.createThread();
+    await ctx.chat.send(thread.id, { content: 'Hallo' });
+    expect(ctx.chat.messages(thread.id).at(-1)).toMatchObject({ role: 'error', content: 'Der Agent hat seit 1 Sekunde nichts mehr gesendet.' });
+    expect(ctx.calls[0]!.signal?.aborted).toBe(true);
+    expect(markUnreachable).not.toHaveBeenCalled();
+  });
+
+  it('formats the configured limits in German', () => {
+    expect(new AgentError('timeout', undefined, 120_000).userMessage).toBe('Der Agent hat seit 2 Minuten nichts mehr gesendet.');
+    expect(new AgentError('max_duration', undefined, 30 * 60_000).userMessage).toBe(
+      'Der Agent hat die maximale Dauer von 30 Minuten überschritten.',
+    );
+    expect(new AgentError('timeout', undefined, 90_000).userMessage).toBe('Der Agent hat seit 90 Sekunden nichts mehr gesendet.');
+    expect(new AgentError('max_duration', undefined, 3_600_000).userMessage).toMatch(/1 Stunde/);
+  });
+
+  it('stops at the maximum duration even while keepalives arrive, keeping the partial reply', async () => {
+    const ctx = setup(
+      (call) => {
+        const live = liveStream(call.signal);
+        live.push(sseData({ choices: [{ delta: { content: 'Zwischenstand' } }] }));
+        const timer = setInterval(() => live.push(': keepalive\n\n'), 10);
+        call.signal?.addEventListener('abort', () => clearInterval(timer));
+        return live.response;
+      },
+      { AGENT_TIMEOUT_MS: '50', AGENT_MAX_TURN_MS: '150' },
+    );
+    const thread = ctx.chat.createThread();
+    const started = Date.now();
+    await ctx.chat.send(thread.id, { content: 'Endlosaufgabe' });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(140);
+    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content, m.incomplete])).toEqual([
+      ['user', 'Endlosaufgabe', false],
+      ['assistant', 'Zwischenstand', true],
+      ['error', 'Der Agent hat die maximale Dauer von 1 Sekunde überschritten.', false],
+    ]);
+  });
+
+  it('cancels a running turn: aborts upstream, keeps the partial reply and stores «Abgebrochen.»', async () => {
+    const ctx = setup((call) => {
+      const live = liveStream(call.signal);
+      live.push(sseData({ choices: [{ delta: { content: 'Ich suche noch' } }] }));
+      return live.response;
+    });
+    const thread = ctx.chat.createThread();
+    const events: TurnEvent[] = [];
+    ctx.chat.startSend(thread.id, { content: 'Recherchiere' });
+    ctx.chat.subscribe(thread.id, (event) => events.push(event));
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'delta')).toBe(true));
+
+    await ctx.chat.cancel(thread.id);
+    expect(ctx.calls[0]!.signal?.aborted).toBe(true);
+    expect(ctx.chat.requireThread(thread.id).pending).toBe(false);
+    expect(events.at(-1)!.type).toBe('done');
+    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content, m.incomplete])).toEqual([
+      ['user', 'Recherchiere', false],
+      ['assistant', 'Ich suche noch', true],
+      ['error', 'Abgebrochen.', false],
+    ]);
+    await expect(ctx.chat.cancel(thread.id)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('cancels before any text arrived without an empty reply', async () => {
+    const ctx = setup((call) => liveStream(call.signal).response);
+    const thread = ctx.chat.createThread();
+    ctx.chat.startSend(thread.id, { content: 'Hallo' });
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+    await ctx.chat.cancel(thread.id);
+    expect(ctx.chat.messages(thread.id).map((m) => [m.role, m.content])).toEqual([
+      ['user', 'Hallo'],
+      ['error', 'Abgebrochen.'],
+    ]);
+  });
+
+  it('shows Hermes tool progress events as live steps and ignores other named events', async () => {
+    const progress = (data: Record<string, unknown>) => `event: hermes.tool.progress\ndata: ${JSON.stringify(data)}\n\n`;
+    const ctx = setup(() =>
+      sseResponse([
+        sseData({ choices: [{ delta: { role: 'assistant' } }] }),
+        progress({ tool: 'terminal', emoji: '💻', label: 'ls   -la', toolCallId: 'call_a', status: 'running' }),
+        ': keepalive\n\n',
+        progress({ tool: 'terminal', toolCallId: 'call_a', status: 'completed' }),
+        progress({ tool: 'mcp_life_hub_list_tasks', emoji: '🔧', label: 'mcp_life_hub_list_tasks', toolCallId: 'call_b', status: 'running' }),
+        progress({ tool: 'web_search', emoji: '🔍', label: 'web_search', toolCallId: 'call_c', status: 'running' }),
+        'event: hermes.other\ndata: {"choices":[{"delta":{"content":"NICHT ANZEIGEN"}}]}\n\n',
+        sseData({ choices: [{ delta: { content: 'Erledigt.' } }] }),
+        progress({ tool: 'web_search', toolCallId: 'call_c', status: 'completed' }),
+        sseData('[DONE]'),
+      ]),
+    );
+    const thread = ctx.chat.createThread();
+    const events: TurnEvent[] = [];
+    ctx.chat.startSend(thread.id, { content: 'Was liegt an?' });
+    ctx.chat.subscribe(thread.id, (event) => events.push(event));
+    await ctx.chat.idle();
+
+    const toolEvents = events.flatMap((event) => (event.type === 'tool' ? [[event.step.label, event.step.status]] : []));
+    expect(toolEvents).toEqual([
+      ['terminal: ls -la', 'running'],
+      ['terminal: ls -la', 'done'],
+      ['Aufgaben abfragen', 'running'],
+      ['Werkzeug: web_search', 'running'],
+      ['Werkzeug: web_search', 'done'],
+    ]);
+    const saved = ctx.chat.messages(thread.id).at(-1)!;
+    expect(saved.content).toBe('Erledigt.');
+    expect(saved.toolTrace.map((step) => [step.tool, step.label, step.status, step.source])).toEqual([
+      ['terminal', 'terminal: ls -la', 'done', 'agent'],
+      ['list_tasks', 'Aufgaben abfragen', 'done', 'agent'],
+      ['web_search', 'Werkzeug: web_search', 'done', 'agent'],
+    ]);
+  });
+
+  it('shows a Life Hub tool only once when Hermes and the MCP trace both report it', async () => {
+    const progress = (data: Record<string, unknown>) => `event: hermes.tool.progress\ndata: ${JSON.stringify(data)}\n\n`;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const ctx = setup((call) => {
+      const live = liveStream(call.signal);
+      live.push(progress({ tool: 'mcp_life_hub_list_tasks', label: 'mcp_life_hub_list_tasks', toolCallId: 'call_1', status: 'running' }));
+      void gate.then(() => {
+        live.push(progress({ tool: 'mcp_life_hub_list_tasks', toolCallId: 'call_1', status: 'completed' }));
+        live.push(sseData({ choices: [{ delta: { content: 'Drei Aufgaben.' } }] }));
+        live.push(sseData('[DONE]'));
+        live.close();
+      });
+      return live.response;
+    });
+    const thread = ctx.chat.createThread();
+    const events: TurnEvent[] = [];
+    ctx.chat.startSend(thread.id, { content: 'Aufgaben?' });
+    ctx.chat.subscribe(thread.id, (event) => events.push(event));
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'tool')).toBe(true));
+    ctx.chat.recordMcpTool({ id: 'mcp-1', tool: 'list_tasks', label: 'Offene Aufgaben gelesen (3)', status: 'done' });
+    release();
+    await ctx.chat.idle();
+    expect(ctx.chat.messages(thread.id).at(-1)!.toolTrace.map((step) => [step.label, step.source])).toEqual([
+      ['Offene Aufgaben gelesen (3)', 'mcp'],
+    ]);
   });
 });
 
