@@ -18,6 +18,7 @@
     type AttachmentKind,
   } from '../lib/attachments';
   import { ago } from '../lib/format';
+  import { charts } from '../lib/charts';
   import { renderMarkdown } from '../lib/markdown';
   import { streamMarkdown } from '../lib/streamWords';
   import { router } from '../lib/router.svelte';
@@ -707,7 +708,7 @@
               <div class="message user" data-testid="message-user"><p>{message.content}</p></div>
             {/if}
           {:else if message.role === 'assistant'}
-            <div class="message assistant" data-testid="message-assistant">
+            <div class="message assistant" data-testid="message-assistant" use:charts={message.content}>
               {#if message.toolTrace.length}
                 <details class="tool-trace" data-testid="tool-trace">
                   <summary>
@@ -1353,6 +1354,56 @@
     padding: 0.6rem;
     border-radius: var(--radius-s);
     background: var(--surface);
+  }
+
+  /* Charts and tables need the full message width (a shrink-to-fit bubble would squeeze them). */
+  .message.assistant:has(:global(.chart-block, .table-wrap)) {
+    width: min(46rem, 92%);
+  }
+
+  .message.assistant :global(.table-wrap) {
+    overflow-x: auto;
+    margin: 0.6rem 0;
+    padding: 0.35rem 0.6rem;
+    border-radius: var(--radius-s);
+    background: var(--surface);
+  }
+
+  .message.assistant :global(.chart-card .table-wrap) {
+    padding: 0;
+    background: none;
+  }
+
+  .message.assistant :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .message.assistant :global(:is(th, td)) {
+    padding: 0.35rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .message.assistant :global(th) {
+    color: var(--soft);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .message.assistant :global(tr:last-child td) {
+    border-bottom: 0;
+  }
+
+  .message.assistant :global(:is(th, td):is(.n, .align-right)) {
+    text-align: right;
+  }
+
+  .message.assistant :global(:is(th, td).align-center) {
+    text-align: center;
   }
 
   .message-error p {

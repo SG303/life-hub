@@ -5,7 +5,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { backupDatabase, DB_FILE, openDatabase, openMemoryDatabase, restoreDatabase } from '../src/core/db.ts';
 import { migrations } from '../src/core/migrations.ts';
-import { AGENT_POST_LIMITS, AgentClient, AgentError, AgentPostError, AttachmentStore, ChatService, type TurnEvent } from '../src/modules/chat/index.ts';
+import {
+  AGENT_POST_LIMITS,
+  AgentClient,
+  AgentError,
+  AgentPostError,
+  AttachmentStore,
+  CHART_INSTRUCTIONS,
+  ChatService,
+  type TurnEvent,
+} from '../src/modules/chat/index.ts';
+import { CHART_LIMITS } from '../web/src/lib/charts/spec.ts';
 import { TaskService } from '../src/modules/tasks/index.ts';
 import { tempDir, testConfig } from './helpers.ts';
 
@@ -13,6 +23,8 @@ interface Call {
   url: string;
   headers: Record<string, string>;
   body: { model: string; messages: { role: string; content: string }[]; stream?: boolean };
+  /** The leading system message, split off `body.messages` so tests see the conversation only. */
+  system?: string;
   signal?: AbortSignal;
 }
 
@@ -25,6 +37,7 @@ function agentFetch(handler: (call: Call) => Response | Promise<Response>) {
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
       signal: init?.signal ?? undefined,
     };
+    if (call.body?.messages[0]?.role === 'system') call.system = call.body.messages.shift()!.content;
     calls.push(call);
     return handler(call);
   }) as typeof fetch;
@@ -113,6 +126,24 @@ describe('ChatService', () => {
     expect(ctx.chat.requireThread(thread.id).pending).toBe(false);
   });
 
+  it('sends the fixed chart instruction as the only system message, first in every turn', async () => {
+    const ctx = setup(() => reply('ok'));
+    const thread = ctx.chat.createThread({});
+    await ctx.chat.send(thread.id, { content: 'Eins' });
+    await ctx.chat.send(thread.id, { content: 'Zwei' });
+    for (const call of ctx.calls) {
+      expect(call.system).toBe(CHART_INSTRUCTIONS);
+      expect(call.body.messages.every((m) => m.role !== 'system')).toBe(true);
+    }
+  });
+
+  it('states the same limits in the chart instruction that the web client enforces', () => {
+    const { series, points, segments, stats, perMessage } = CHART_LIMITS;
+    expect(CHART_INSTRUCTIONS).toContain(
+      `at most ${series} series per chart, ${points} values per series, ${segments} doughnut segments, ${stats} stats items and ${perMessage} chart blocks per reply`,
+    );
+  });
+
   it('embeds a bounded task snapshot in the user message, never as system message', async () => {
     const ctx = setup(() => reply('ok'));
     const task = ctx.tasks.create({ title: 'Steuern', note: 'n'.repeat(5000), dueDate: '2026-12-01', category: 'Haushalt' });
@@ -120,6 +151,7 @@ describe('ChatService', () => {
     expect(thread).toMatchObject({ title: 'Steuern', contextType: 'task', contextRefId: task.id });
     await ctx.chat.send(thread.id, { content: 'Was fehlt noch?', context: { type: 'task', id: task.id } });
     const sent = ctx.calls[0]!.body.messages;
+    expect(ctx.calls[0]!.system).toBe(CHART_INSTRUCTIONS);
     expect(sent.every((m) => m.role !== 'system')).toBe(true);
     expect(sent[0]!.content).toMatch(/^Was fehlt noch\?\n\n---\n\[Kontext: Aufgabe #\d+\]\nTitel: Steuern/);
     expect(sent[0]!.content.length).toBeLessThan(2100);

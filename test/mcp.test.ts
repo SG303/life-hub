@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openMemoryDatabase } from '../src/core/db.ts';
 import { createMcpHandler, postTokenUsable, tokenMatches, type McpToolEvent } from '../src/mcp/server.ts';
-import { AgentClient, AttachmentStore, ChatService } from '../src/modules/chat/index.ts';
+import { AgentClient, AttachmentStore, CHART_INSTRUCTIONS, ChatService } from '../src/modules/chat/index.ts';
 import { FeedService } from '../src/modules/feeds/index.ts';
 import { AgentItemService, TaskService } from '../src/modules/tasks/index.ts';
 import { newsRss } from './fixtures/feeds.ts';
@@ -291,6 +291,12 @@ describe('MCP post_to_chat', () => {
       'search_chats',
       'update_agent_item',
     ]);
+
+    // Posted messages may contain charts too: the tool teaches the same format as the chat system instruction.
+    const poster = await connect(url, POST_TOKEN);
+    const post = (await poster.listTools()).tools.find((tool) => tool.name === 'post_to_chat')!;
+    expect(post.description).toContain(CHART_INSTRUCTIONS);
+    await poster.close();
 
     const reader = await connect(url, TOKEN);
     const denied = await reader.callTool({ name: 'post_to_chat', arguments: { title: 'x', text: 'y' } }).catch((error: Error) => error);

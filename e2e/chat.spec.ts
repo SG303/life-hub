@@ -60,7 +60,9 @@ test('Agent fragen on a task and a feed item; the agent reads live data over MCP
   const turn = (await turns()).at(-1)!;
   expect(turn.authorization).toBe('Bearer e2e-agent-key');
   expect(turn.model).toBe('mock-hermes');
-  expect(turn.messages.every((message) => message.role !== 'system')).toBe(true);
+  // The fixed chart instruction is the only system message; context travels in the user message.
+  expect(turn.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('`chart`') });
+  expect(turn.messages.slice(1).every((message) => message.role !== 'system')).toBe(true);
   const userMessage = turn.messages.at(-1)!;
   expect(userMessage.role).toBe('user');
   expect(userMessage.content).toMatch(/^Was soll ich zuerst erledigen\?\n\n---\n\[Kontext: Aufgabe #\d+\]/);
@@ -441,8 +443,8 @@ test('an external agent starts a chat over MCP: marked «Vom Agenten» and «Neu
 
   // The agent saw its own message in the history.
   const turn = (await turns()).at(-1)!;
-  expect(turn.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
-  expect(turn.messages[1]!.content).toContain('3 Aufgaben');
+  expect(turn.messages.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'user']);
+  expect(turn.messages[2]!.content).toContain('3 Aufgaben');
 
   await toChatList(page);
   await expect(dockBadge).toBeHidden();
@@ -516,4 +518,94 @@ test('attaches a photo and a PDF: downscaled without metadata, previewed, sent t
   // Still there after a reload.
   await page.reload();
   await expect(page.getByTestId('message-attachments').last().getByRole('img', { name: 'IMG_0001.jpg' })).toBeVisible();
+});
+
+test('the agent draws charts: placeholder while streaming, tooltip, legend, values, missing source, invalid blocks, theme and lazy loading', async ({
+  page,
+}, info) => {
+  const tag = `${info.project.name}-${Date.now()}`;
+  const cspErrors: string[] = [];
+  page.on('console', (message) => {
+    if (/Content Security Policy|Refused to/i.test(message.text())) cspErrors.push(message.text());
+  });
+  const chartChunks: string[] = [];
+  page.on('request', (request) => {
+    if (/\/assets\/render-[^/]+\.js$/.test(request.url())) chartChunks.push(request.url());
+  });
+
+  // A reply without charts does not load Chart.js.
+  await page.goto('/chat?neu');
+  await send(page, `Ohne Grafik ${tag}`);
+  await expect(page.getByTestId('message-assistant').last()).toContainText('Antwort vom Test-Agenten');
+  expect(chartChunks).toEqual([]);
+
+  // While the chart block streams, only the placeholder shows, never the raw JSON.
+  await control('/agent/mode', { mode: 'sse', hold: true });
+  await send(page, `Grafik zeigen ${tag}`);
+  const streaming = page.getByTestId('message-assistant-streaming');
+  await expect(streaming.locator('.chart-block[data-chart-state="streaming"]')).toHaveText('Grafik wird erstellt …');
+  await expect(streaming).not.toContainText('Strompreis');
+  await control('/agent/release');
+
+  const reply = page.getByTestId('message-assistant').filter({ hasText: 'Ende der Grafiken.' });
+  await expect(reply.locator('.chart-block[data-chart-state="ready"]')).toHaveCount(4);
+  await expect(reply.locator('canvas')).toHaveCount(3);
+  await expect(reply.locator('.chart-src').first()).toBeHidden();
+  expect(chartChunks.length).toBeGreaterThan(0);
+
+  // Key figures.
+  await expect(reply.locator('.chart-tile')).toHaveCount(2);
+  await expect(reply.locator('.chart-tile').first()).toContainText('27.7 Rp./kWh');
+
+  // Line chart: tooltip with Swiss numbers and unit, linked source, value table.
+  const line = reply.locator('figure.chart-line');
+  await expect(line.locator('.chart-title')).toContainText('Strompreis Beispiel');
+  const canvas = line.locator('canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  // Inside the plot area, near the last point (the axis labels pad the edges).
+  await page.mouse.move(box.x + box.width - 30, box.y + box.height / 2);
+  await expect(line.locator('.chart-tip')).toBeVisible();
+  // One of the last two years, depending on the width: year, then the value with its unit.
+  await expect(line.locator('.chart-tip')).toHaveText(/^(2025|2026)(29|27\.7) Rp\.\/kWh$/);
+  await expect(line.locator('.chart-source a')).toHaveAttribute('href', 'https://example.com/strompreise');
+  await line.getByRole('button', { name: 'Werte anzeigen' }).click();
+  await expect(line.locator('.chart-table tbody tr')).toHaveCount(10);
+  await expect(line.locator('.chart-table')).toContainText('32.1');
+
+  // Stacked bars: legend toggles a series; no source gives a visible note.
+  const bar = reply.locator('figure.chart-bar');
+  await expect(bar.locator('.chart-source')).toHaveText('Keine Quelle angegeben');
+  const netz = bar.getByRole('button', { name: 'Netz' });
+  await expect(netz).toHaveAttribute('aria-pressed', 'true');
+  await netz.click();
+  await expect(netz).toHaveAttribute('aria-pressed', 'false');
+
+  // Doughnut: one legend entry per segment, source as plain text.
+  const ring = reply.locator('figure.chart-doughnut');
+  await expect(ring.locator('.chart-legend-item')).toHaveCount(4);
+  await expect(ring.locator('.chart-source')).toHaveText('Quelle: Beispielquelle');
+
+  // Markdown table: wrapped for scrolling, aligned without inline styles.
+  await expect(reply.locator('.table-wrap > table th.align-right')).toHaveText('Preis');
+
+  // «Darstellung» pins data-theme on <html> (lib/theme.svelte.ts); live charts recolour without reload.
+  const pixels = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+  const before = await pixels();
+  const dark = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme === 'dark');
+  await page.evaluate((toDark) => (document.documentElement.dataset.theme = toDark ? 'dark' : 'light'), !dark);
+  await expect.poll(pixels).not.toBe(before);
+
+  // Invalid blocks show their text with a note instead of a chart.
+  await control('/agent/mode', { mode: 'sse', hold: false });
+  await send(page, `Kaputte Grafik ${tag}`);
+  const broken = page.getByTestId('message-assistant').filter({ hasText: 'Kaputte Grafik.' });
+  await expect(broken.locator('.chart-error')).toHaveCount(2);
+  await expect(broken.locator('.chart-error').first()).toHaveText('Grafik konnte nicht angezeigt werden.');
+  await expect(broken.locator('.chart-src').first()).toBeVisible();
+
+  // Charts are part of the stored message and come back after a reload.
+  await page.reload();
+  await expect(page.getByTestId('message-assistant').filter({ hasText: 'Ende der Grafiken.' }).locator('.chart-block[data-chart-state="ready"]')).toHaveCount(4);
+  expect(cspErrors).toEqual([]);
 });

@@ -14,13 +14,18 @@ interface Body {
   messages: { role: string; content: string | AgentContentPart[] }[];
 }
 
+/** Drops the fixed chart instruction (tested in chat.test.ts) so indexes address the conversation. */
+function withoutSystem(body: Body): Body {
+  return { ...body, messages: body.messages.filter((message) => message.role !== 'system') };
+}
+
 function setup(respond: () => Response = () => Response.json({ choices: [{ message: { role: 'assistant', content: 'Gesehen' } }] })) {
   const config = testConfig({ AGENT_BASE_URL: 'http://agent.example/v1', AGENT_MODEL: 'vision-test' });
   const db = openMemoryDatabase();
   const dir = tempDir();
   const bodies: Body[] = [];
   const agent = new AgentClient(config.agent, (async (_url: string, init?: RequestInit) => {
-    bodies.push(JSON.parse(String(init!.body)) as Body);
+    bodies.push(withoutSystem(JSON.parse(String(init!.body)) as Body));
     return respond();
   }) as typeof fetch);
   const store = new AttachmentStore(db, dir);
@@ -173,7 +178,7 @@ describe('attachment API', () => {
     const app = createApp(config, {
       db: openMemoryDatabase(),
       agentFetch: (async (_url: string, init?: RequestInit) => {
-        bodies.push(JSON.parse(String(init!.body)) as Body);
+        bodies.push(withoutSystem(JSON.parse(String(init!.body)) as Body));
         return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] });
       }) as typeof fetch,
     });
