@@ -55,8 +55,19 @@
       longPressed = true;
       navigator.vibrate?.(15);
       router.go('/chat?neu');
+      // Suppress any late contextmenu fired on the composer now sitting under the still-held finger.
+      const release = new AbortController();
+      window.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: true, signal: release.signal });
       // Phones open the keyboard only for focus during a user gesture, i.e. when the finger lifts.
-      window.addEventListener('pointerup', () => document.getElementById('chat-input')?.focus(), { once: true });
+      window.addEventListener(
+        'pointerup',
+        () => {
+          release.abort();
+          document.getElementById('chat-input')?.focus();
+        },
+        { signal: release.signal },
+      );
+      window.addEventListener('pointercancel', () => release.abort(), { signal: release.signal });
     }, LONG_PRESS_MS);
   }
 
@@ -93,11 +104,13 @@
       href={entry.path}
       class:agent={entry.path === '/chat'}
       aria-current={entry.path === current.path ? 'page' : undefined}
+      draggable={entry.path === '/chat' ? false : undefined}
       onclick={(e) => navigate(e, entry.path)}
       onpointerdown={entry.path === '/chat' ? pressDown : undefined}
       onpointermove={entry.path === '/chat' ? pressMove : undefined}
       onpointerup={entry.path === '/chat' ? pressEnd : undefined}
       onpointercancel={entry.path === '/chat' ? pressEnd : undefined}
+      ondragstart={entry.path === '/chat' ? (e) => e.preventDefault() : undefined}
       oncontextmenu={entry.path === '/chat' ? (e) => e.preventDefault() : undefined}
       aria-describedby={entry.path === '/chat' && unreadChats.count > 0 ? 'chat-unread-label' : undefined}
     >
@@ -180,10 +193,12 @@
   }
 
   .dock a.agent {
-    /* No system link menu or text selection on long press. */
+    /* No system link drag, link menu or text selection on long press (especially Android WebView). */
     -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+    -webkit-user-select: none;
     user-select: none;
-    touch-action: manipulation;
+    touch-action: none;
     position: relative;
     width: 3.6rem;
     height: 3.6rem;

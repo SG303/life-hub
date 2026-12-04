@@ -221,6 +221,11 @@ test('a long press on the agent button starts a new chat; a short tap opens the 
   await expect(page.getByRole('heading', { name: 'Chat', level: 1 })).toBeVisible();
 
   await page.goto('/');
+  // Prevent Android WebView / Chromium from turning a long press on the link into a system link drag.
+  await expect(agent).toHaveAttribute('draggable', 'false');
+  const dragCancelled = await agent.evaluate((el) => !el.dispatchEvent(new Event('dragstart', { cancelable: true })));
+  expect(dragCancelled).toBe(true);
+
   const box = (await agent.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
