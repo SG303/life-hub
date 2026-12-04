@@ -26,3 +26,34 @@ describe('assistant reply rendering', () => {
     expect(html).toContain('<code>code</code>');
   });
 });
+
+describe('chart blocks and tables', () => {
+  const block = '```chart\n{"type":"line","title":"<b>x</b>"}\n```';
+
+  it('turns a chart fence into a pending block with the escaped source under a placeholder', () => {
+    const html = renderMarkdown(`Text\n\n${block}\n\nmehr`);
+    expect(html).toContain('<div class="chart-block" data-chart-state="pending"><p class="chart-wait">Grafik wird erstellt …</p>');
+    expect(html).toContain('<pre class="chart-src"><code>{&quot;type&quot;:&quot;line&quot;,&quot;title&quot;:&quot;&lt;b&gt;x&lt;/b&gt;&quot;}\n</code></pre>');
+    expect(html).not.toContain('<b>');
+  });
+
+  it('shows only the placeholder while a streamed chart fence is still open', () => {
+    const open = renderMarkdown('Text\n\n```chart\n{"type":"line","title":"Hal', { streaming: true });
+    expect(open).toContain('<div class="chart-block" data-chart-state="streaming">');
+    expect(open).not.toContain('Hal');
+    expect(renderMarkdown(`Text\n\n${block}`, { streaming: true })).toContain('data-chart-state="pending"');
+    // A finished reply never waits: an unclosed fence is checked (and rejected) like any other.
+    expect(renderMarkdown('```chart\n{"type"')).toContain('data-chart-state="pending"');
+  });
+
+  it('leaves other code fences alone', () => {
+    expect(renderMarkdown('```json\n{"a":1}\n```')).toContain('<pre><code class="language-json">');
+  });
+
+  it('wraps tables for sideways scrolling and aligns columns with classes, not inline styles', () => {
+    const html = renderMarkdown('| Jahr | Preis |\n|---|--:|\n| 2026 | 27.7 |');
+    expect(html).toContain('<div class="table-wrap"><table>');
+    expect(html).toContain('<th class="align-right">Preis</th>');
+    expect(html).not.toContain('style=');
+  });
+});

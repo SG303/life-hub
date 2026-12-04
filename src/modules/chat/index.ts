@@ -24,6 +24,7 @@ export type {
 export { AGENT_POST_LIMITS, AGENT_READ_LIMITS, AgentPostError, AUTO_SETTLE_DAYS, CHAT_LIMITS, ChatService, THREAD_STATES } from './service.js';
 export { AgentClient, AgentError, type AgentContentPart, type AgentStreamCallbacks } from './agent.js';
 export { ATTACHMENT_LIMITS, AttachmentStore, type ChatAttachment } from './attachments.js';
+export { CHART_INSTRUCTIONS } from './charts.js';
 
 export interface ChatModule {
   service: ChatService;

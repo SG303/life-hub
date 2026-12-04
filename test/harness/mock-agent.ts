@@ -29,6 +29,54 @@ export interface RecordedTurn {
   mcp: { tools: string[]; openTasks: string[]; feedItems: string[]; chats: string[] } | { error: string };
 }
 
+/** Chart replies (sample numbers): «Grafik zeigen» draws all types, «Kaputte Grafik» sends invalid blocks. */
+const CHART_LINE = JSON.stringify({
+  type: 'line',
+  title: 'Strompreis Beispiel',
+  unit: 'Rp./kWh',
+  x: [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026],
+  series: [{ name: 'Median', values: [20.2, 20.4, 20.6, 21.1, 20.9, 21.2, 27.2, 32.1, 29, 27.7] }],
+  area: true,
+  source: { label: 'Beispielquelle', url: 'https://example.com/strompreise' },
+});
+const CHART_REST = [
+  JSON.stringify({
+    type: 'stats',
+    items: [
+      { label: 'Median 2026', value: 27.7, unit: 'Rp./kWh' },
+      { label: 'seit 2017', value: '+37 %' },
+    ],
+    source: { label: 'Beispielquelle', url: 'https://example.com/strompreise' },
+  }),
+  JSON.stringify({
+    type: 'bar',
+    title: 'Kantone Beispiel',
+    unit: 'Rp./kWh',
+    horizontal: true,
+    x: ['Basel-Stadt', 'Bern', 'Zürich'],
+    series: [
+      { name: 'Energie', values: [15, 13, 12] },
+      { name: 'Netz', values: [19, 18.4, 13.1] },
+    ],
+    stacked: true,
+  }),
+  JSON.stringify({
+    type: 'doughnut',
+    title: 'Zusammensetzung Beispiel',
+    unit: 'Rp./kWh',
+    x: ['Energie', 'Netznutzung', 'Netzzuschlag', 'Abgaben'],
+    series: [{ name: '2026', values: [13, 10.9, 2.3, 1.5] }],
+    source: 'Beispielquelle',
+  }),
+];
+const fence = (json: string) => `\n\n\`\`\`chart\n${json}\n\`\`\`\n\n`;
+const CHART_PARTS = [
+  `**Grafiken vom Test-Agenten.**\n\n\`\`\`chart\n${CHART_LINE.slice(0, 40)}`,
+  `${CHART_LINE.slice(40)}\n\`\`\`\n\nDazu Kennzahlen:${CHART_REST.map(fence).join('Und weiter:')}`,
+  '| Jahr | Preis |\n|---|--:|\n| 2025 | 29.0 |\n| 2026 | 27.7 |\n\nEnde der Grafiken.',
+];
+const BROKEN_CHART_PARTS = ['**Kaputte Grafik.**', fence('{"type":"line","title":"Abgebrochen"'), fence(JSON.stringify({ type: 'pie', title: 'Unbekannt' }))];
+
 /** Payloads the UI must render inertly. */
 export const AGENT_PAYLOADS = [
   '<script>window.__xss = 4</script>',
@@ -124,11 +172,11 @@ export function createMockAgent(options: MockAgentOptions) {
       const filler = last.includes('Lange Antwort')
         ? Array.from({ length: 40 }, (_, i) => `\n\nAbsatz ${i + 1} der langen Antwort.`).join('')
         : '';
-      const parts = [
-        `**Antwort vom Test-Agenten.** ${summary}\n\n`,
-        `Deine Nachricht beginnt mit: «${last.slice(0, 60)}»\n\n`,
-        AGENT_PAYLOADS + filler,
-      ];
+      const parts = last.includes('Grafik zeigen')
+        ? CHART_PARTS
+        : last.includes('Kaputte Grafik')
+          ? BROKEN_CHART_PARTS
+          : [`**Antwort vom Test-Agenten.** ${summary}\n\n`, `Deine Nachricht beginnt mit: «${last.slice(0, 60)}»\n\n`, AGENT_PAYLOADS + filler];
       const content = parts.join('');
       const id = `chatcmpl-${turns.length}`;
 

@@ -26,6 +26,50 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpen(tokens, idx, options, env, self);
 };
 
-export function renderMarkdown(text: string): string {
-  return md.render(text);
+/** `lines`: source lines of a reply that is still streaming; an unclosed `chart` fence then shows a placeholder. */
+type RenderEnv = { lines?: string[] } & Record<string, unknown>;
+
+const CHART_WAIT = '<p class="chart-wait">Grafik wird erstellt …</p>';
+
+/** A fence is closed when its last source line is the closing marker (markdown-it keeps unclosed fences open to the end). */
+function fenceClosed(map: [number, number] | null, markup: string, lines: string[]): boolean {
+  if (!map || map[1] - map[0] < 2) return false;
+  const last = (lines[map[1] - 1] ?? '').trim();
+  return last.endsWith(markup[0]!.repeat(3)) && /^[>\s]*(`{3,}|~{3,})$/.test(last);
+}
+
+/*
+ * ```chart blocks become a `.chart-block`: the escaped JSON stays hidden under a placeholder
+ * until lib/charts mounts it (or reveals it when it cannot be drawn).
+ */
+const defaultFence = md.renderer.rules.fence!;
+md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+  const token = tokens[idx]!;
+  if (token.info.trim() !== 'chart') return defaultFence(tokens, idx, options, env, self);
+  const lines = (env as RenderEnv | undefined)?.lines;
+  if (lines && !fenceClosed(token.map, token.markup, lines)) {
+    return `<div class="chart-block" data-chart-state="streaming">${CHART_WAIT}</div>\n`;
+  }
+  return `<div class="chart-block" data-chart-state="pending">${CHART_WAIT}<pre class="chart-src"><code>${md.utils.escapeHtml(token.content)}</code></pre></div>\n`;
+};
+
+// Wide tables scroll sideways inside the reply instead of widening the page.
+md.renderer.rules.table_open = () => '<div class="table-wrap"><table>\n';
+md.renderer.rules.table_close = () => '</table></div>\n';
+
+// Column alignment as a class: the CSP blocks inline style attributes.
+for (const rule of ['th_open', 'td_open'] as const) {
+  md.renderer.rules[rule] = (tokens, idx, options, _env, self) => {
+    const token = tokens[idx]!;
+    const align = /text-align:(left|center|right)/.exec(String(token.attrGet('style') ?? ''))?.[1];
+    token.attrs = (token.attrs ?? []).filter(([name]) => name !== 'style');
+    if (align) token.attrJoin('class', `align-${align}`);
+    return self.renderToken(tokens, idx, options);
+  };
+}
+
+/** Renders a reply; `streaming` marks text that is still arriving. */
+export function renderMarkdown(text: string, options: { streaming?: boolean } = {}): string {
+  const env: RenderEnv = options.streaming ? { lines: text.split('\n') } : {};
+  return md.render(text, env);
 }

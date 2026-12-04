@@ -1,6 +1,6 @@
 {
   "name": "life-hub",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "private": true,
   "description": "Personal self-hosted daily cockpit for tasks, feeds and a swappable AI agent",
   "license": "MIT",
@@ -33,6 +33,7 @@
     "@sveltejs/vite-plugin-svelte": "7.3.2",
     "@types/markdown-it": "14.2.0",
     "@types/node": "26.6.7",
+    "chart.js": "4.6.1",
     "eslint": "10.15.0",
     "eslint-plugin-svelte": "3.24.1",
     "globals": "17.14.0",

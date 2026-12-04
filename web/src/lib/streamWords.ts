@@ -1,3 +1,4 @@
+import { hydrateCharts } from './charts';
 import { renderMarkdown } from './markdown';
 
 /**
@@ -8,6 +9,7 @@ import { renderMarkdown } from './markdown';
  * fade it in. The markup always comes from `renderMarkdown` (sanitized); the only nodes this
  * module adds on top are those spans and one plain `<span>` per text node that holds words
  * (whitespace-only text stays a text node, so `:last-child` still finds the last block).
+ * Chart blocks are copied whole and mounted (with animation) as soon as their fence closes.
  *
  * Usage: `<div use:streamMarkdown={text}></div>`
  */
@@ -16,9 +18,10 @@ export function streamMarkdown(node: HTMLElement, text: string) {
   const update = (next: string) => {
     // A <template> parses into an inert fragment: nothing in it loads or runs.
     const template = document.createElement('template');
-    template.innerHTML = renderMarkdown(next);
+    template.innerHTML = renderMarkdown(next, { streaming: true });
     sync(node, previous, template.content);
     previous = template.content;
+    hydrateCharts(node, true);
   };
   update(text);
   return { update };
@@ -41,6 +44,11 @@ function sync(live: Node, prev: Node, next: Node): void {
       live.appendChild(build(n, true));
       return;
     }
+    // A chart block is one unit: once mounted it is left alone until its source changes.
+    if (isChartBlock(n)) {
+      if (!(isChartBlock(p) && isChartBlock(l) && (p as Element).outerHTML === (n as Element).outerHTML)) live.replaceChild(n.cloneNode(true), l);
+      return;
+    }
     if (n.nodeType === TEXT && p.nodeType === TEXT) {
       const now = n.textContent ?? '';
       const before = p.textContent ?? '';
@@ -60,7 +68,12 @@ function sync(live: Node, prev: Node, next: Node): void {
   while (live.childNodes.length > nextKids.length) live.lastChild!.remove();
 }
 
+function isChartBlock(node: Node): boolean {
+  return node.nodeType === ELEMENT && (node as Element).classList.contains('chart-block');
+}
+
 function build(node: Node, fresh: boolean): Node {
+  if (isChartBlock(node)) return node.cloneNode(true);
   if (node.nodeType === TEXT) {
     const text = node.textContent ?? '';
     return buildText(text, fresh ? 0 : text.length);

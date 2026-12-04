@@ -7,7 +7,8 @@ export type AgentContentPart =
   | { type: 'file'; file: { filename: string; file_data: string } };
 
 export interface AgentMessage {
-  role: 'user' | 'assistant';
+  /** `system` only for the fixed CHART_INSTRUCTIONS; context snapshots always travel in user messages. */
+  role: 'system' | 'user' | 'assistant';
   /** Plain text, or content parts for a user message with attachments. */
   content: string | AgentContentPart[];
 }

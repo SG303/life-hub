@@ -24,6 +24,15 @@
   --warn-wash: light-dark(rgb(154 84 24 / 0.1), rgb(217 154 94 / 0.14));
   --dock: light-dark(rgb(251 251 248 / 0.94), rgb(40 42 38 / 0.94));
   --shadow: 0 10px 28px light-dark(rgb(40 42 36 / 0.18), rgb(0 0 0 / 0.5));
+  /* Chart series in fixed order (validated for colour-vision deficiencies against --surface). */
+  --chart-1: light-dark(#5e7420, #8c9d42);
+  --chart-2: light-dark(#2f78b8, #5a9ad6);
+  --chart-3: light-dark(#b97a1e, #c58830);
+  --chart-4: light-dark(#b0508f, #d07ab0);
+  --chart-5: light-dark(#9c8f12, #ad9f2c);
+  --chart-6: light-dark(#0e8f7f, #33a595);
+  --chart-7: light-dark(#c4533a, #d96a50);
+  --chart-8: light-dark(#7a62c9, #9784dc);
 
   --font: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
   --step--1: 0.875rem;

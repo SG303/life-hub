@@ -5,6 +5,7 @@ import { log } from '../../core/log.js';
 import { civilToday, nowIso } from '../../core/time.js';
 import { AgentError, type AgentClient, type AgentContentPart, type AgentMessage, type AgentToolEvent } from './agent.js';
 import { ATTACHMENT_LIMITS, KIND_LABEL, type AttachmentStore, type ChatAttachment } from './attachments.js';
+import { CHART_INSTRUCTIONS } from './charts.js';
 
 export type ContextType = 'task' | 'feed_item';
 export type MessageRole = 'user' | 'assistant' | 'error';
@@ -873,7 +874,7 @@ export class ChatService {
         const history = this.history(threadId);
         withFiles = history.some((message) => Array.isArray(message.content));
         const reply = await this.agent.stream(
-          history,
+          [{ role: 'system', content: CHART_INSTRUCTIONS }, ...history],
           {
             onDelta: (chunk) => {
               const room = CHAT_LIMITS.reply - active.text.length;
