@@ -64,9 +64,12 @@
   let liveSteps = $state<ToolTraceStep[]>([]);
   /** Hermes approval requests of the running turn, oldest first; the first one is shown. */
   let approvals = $state<ChatApproval[]>([]);
-  let approvalError = $state('');
+  /** Error of the shown approval, tied to its id so it never shows on the next card. */
+  let approvalError = $state<{ id: string; message: string } | undefined>();
   /** Bumped to subscribe again to a still pending turn (lost stream, app back in the foreground). */
   let streamEpoch = $state(0);
+  /** The thread the live text, steps and approvals belong to. */
+  let liveFor: number | undefined;
   let liveTurn = $state<HTMLElement | null>(null);
   /**
    * Scrolling while a reply streams. «anchor» follows the reply only until its start
@@ -172,11 +175,16 @@
   $effect(() => {
     const id = streamingId;
     void streamEpoch;
-    liveText = '';
-    liveSteps = [];
-    approvals = [];
-    approvalError = '';
+    // A fresh subscription to the same turn keeps what is shown until its snapshot replaces it.
+    if (id === undefined || id !== liveFor) {
+      liveText = '';
+      liveSteps = [];
+      approvals = [];
+      approvalError = undefined;
+    }
+    liveFor = id;
     if (!id) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const stop = api.streamThread(id, {
       onSnapshot(text, steps, open) {
         if (threadId !== id) return;
@@ -191,7 +199,6 @@
       },
       onApprovalClosed(approvalId) {
         if (threadId !== id) return;
-        if (approvals[0]?.id === approvalId) approvalError = '';
         approvals = approvals.filter((existing) => existing.id !== approvalId);
       },
       onDelta(chunk) {
@@ -219,7 +226,7 @@
         stop();
         if (threadId !== id) return;
         // A turn that is still running gets a fresh stream (snapshot brings back text, steps and approvals).
-        setTimeout(() => {
+        retry = setTimeout(() => {
           if (threadId !== id) return;
           void loadThread(id).then(() => {
             if (threadId === id && thread?.pending) streamEpoch++;
@@ -228,6 +235,7 @@
       },
     });
     return () => {
+      clearTimeout(retry);
       stop();
     };
   });
@@ -446,17 +454,24 @@
   async function answerApproval(approval: ChatApproval, choice: ApprovalChoice) {
     const id = thread?.id;
     if (!id || approval.answering) return;
-    approvalError = '';
+    approvalError = undefined;
     approvals = approvals.map((existing) => (existing.id === approval.id ? { ...existing, answering: true } : existing));
     try {
       await api.answerApproval(id, approval.id, choice);
+      if (threadId === id) approvals = approvals.filter((existing) => existing.id !== approval.id);
     } catch (e) {
       if (threadId !== id) return;
-      approvalError = (e as Error).message;
-      const gone = e instanceof ApiError && (e.status === 404 || e.status === 409);
-      approvals = gone
-        ? approvals.filter((existing) => existing.id !== approval.id)
-        : approvals.map((existing) => (existing.id === approval.id ? { ...existing, answering: false } : existing));
+      // Expired or already closed: the card goes away (the trace says why). Anything else keeps it for another try.
+      const gone = e instanceof ApiError && (e.code === 'approval_expired' || e.code === 'approval_not_found');
+      if (gone) {
+        approvals = approvals.filter((existing) => existing.id !== approval.id);
+        return;
+      }
+      approvalError = { id: approval.id, message: (e as Error).message };
+      // «approval_answering»: another device is answering; the server's events settle the card.
+      if (!(e instanceof ApiError && e.code === 'approval_answering')) {
+        approvals = approvals.map((existing) => (existing.id === approval.id ? { ...existing, answering: false } : existing));
+      }
     }
   }
 
@@ -815,8 +830,8 @@
 
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
-    {#if pending && approvals.length}
-      {@const approval = approvals[0]!}
+    <!-- Keyed by id: a new request never reuses the buttons of the previous one. -->
+    {#each pending ? approvals.slice(0, 1) : [] as approval (approval.id)}
       <section class="gate" aria-labelledby="gate-title" data-testid="approval">
         <div class="gate-head">
           <h2 id="gate-title">Der Agent möchte einen Befehl ausführen</h2>
@@ -847,9 +862,9 @@
           </div>
         {/if}
         {#if approval.answering}<p class="gate-status" role="status">Antwort wird gesendet …</p>{/if}
-        {#if approvalError}<p class="gate-status error" role="alert">{approvalError}</p>{/if}
+        {#if approvalError?.id === approval.id}<p class="gate-status error" role="alert">{approvalError.message}</p>{/if}
       </section>
-    {/if}
+    {/each}
 
     <form
       class="composer"

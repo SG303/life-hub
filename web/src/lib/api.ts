@@ -189,10 +189,13 @@ export interface ChatContext {
 
 export class ApiError extends Error {
   readonly status: number;
+  /** Machine-readable error code from the API, e.g. `approval_expired`. */
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -213,8 +216,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(0, 'Life Hub ist nicht erreichbar. Bitte Verbindung prüfen.');
   }
   if (response.status === 204) return undefined as T;
-  const data = (await response.json().catch(() => undefined)) as { error?: { message?: string } } | undefined;
-  if (!response.ok) throw new ApiError(response.status, data?.error?.message ?? `Fehler ${response.status}`);
+  const data = (await response.json().catch(() => undefined)) as { error?: { message?: string; code?: string } } | undefined;
+  if (!response.ok) throw new ApiError(response.status, data?.error?.message ?? `Fehler ${response.status}`, data?.error?.code);
   return data as T;
 }
 

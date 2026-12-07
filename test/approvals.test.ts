@@ -137,6 +137,8 @@ describe('approval request parsing', () => {
     ['missing generation', { execution_generation: undefined }],
     ['negative generation', { execution_generation: -1 }],
     ['odd run id', { run_id: '../../admin' }],
+    ['dot-segment run id', { run_id: '..' }],
+    ['dot-segment request id', { request_id: '.' }],
     ['no deny', { choices: ['once'] }],
     ['no command and no description', { command: '', description: '' }],
   ])('drops a request with %s', (_label, overrides) => {
@@ -153,6 +155,15 @@ describe('approval request parsing', () => {
     expect(parsed.complete).toBe(false);
     expect(parsed.choices).toEqual(['deny']);
     expect(parsed.command).toHaveLength(APPROVAL_LIMITS.command);
+  });
+
+  it('offers only «deny» without a command or with a cut description', () => {
+    expect(parseApprovalRequest(request({ command: '' }))!.choices).toEqual(['deny']);
+    expect(parseApprovalRequest(request({ description: 'x'.repeat(APPROVAL_LIMITS.description + 1) }))!.choices).toEqual(['deny']);
+  });
+
+  it('reveals tag characters and other invisible code points', () => {
+    expect(parseApprovalRequest(request({ command: 'ls\u{E0041}\u061C' }))!.command).toBe('ls⟨U+E0041⟩⟨U+061C⟩');
   });
 
   it('keeps a smart-denied request to once and deny', () => {
@@ -240,6 +251,17 @@ describe('answering approvals in the chat', () => {
     expect(hermes.chat.messages(hermes.thread.id).at(-1)!.toolTrace[0]!.label).toBe('Freigabe abgelaufen: delete in root path');
   });
 
+  it('keeps the approval open on an unknown success answer', async () => {
+    const hermes = fakeHermes();
+    await hermes.start();
+    await vi.waitFor(() => expect(hermes.openApprovals()).toHaveLength(1));
+    hermes.setControl(() => new Response('nicht json', { status: 200 }));
+    await expect(hermes.chat.answerApproval(hermes.thread.id, hermes.openApprovals()[0]!.id, 'once')).rejects.toMatchObject({ status: 502 });
+    expect(hermes.openApprovals()).toMatchObject([{ answering: false }]);
+    hermes.finish();
+    await hermes.chat.idle();
+  });
+
   it('keeps the approval open when Hermes fails', async () => {
     const hermes = fakeHermes();
     await hermes.start();
@@ -261,6 +283,84 @@ describe('answering approvals in the chat', () => {
     expect(hermes.chat.messages(hermes.thread.id).at(-1)!.toolTrace.map((step) => step.label)).toEqual([
       'Freigabe unbeantwortet: delete in root path',
     ]);
+  });
+
+  it('ignores a request before Hermes named the run and a replay of a settled one', async () => {
+    const hermes = fakeHermes({ frames: [] });
+    hermes.chat.startSend(hermes.thread.id, { content: 'x' });
+    hermes.chat.subscribe(hermes.thread.id, (event) => hermes.events.push(event));
+    await vi.waitFor(() => expect(hermes.events.some((event) => event.type === 'delta')).toBe(true));
+    hermes.push(approvalFrame());
+    await vi.waitFor(() => expect(hermes.openApprovals()).toHaveLength(1));
+    await hermes.chat.answerApproval(hermes.thread.id, hermes.openApprovals()[0]!.id, 'deny');
+    hermes.push(approvalFrame());
+    hermes.finish();
+    await hermes.chat.idle();
+    expect(hermes.events.filter((event) => event.type === 'approval')).toHaveLength(2); // open + answering
+    expect(hermes.chat.messages(hermes.thread.id).at(-1)!.toolTrace.map((step) => step.label)).toEqual(['Freigabe abgelehnt: delete in root path']);
+  });
+
+  it('drops a request that arrives before the first chunk', async () => {
+    const calls: string[] = [];
+    const config = testConfig({ AGENT_BASE_URL: 'http://agent.example/v1', AGENT_MODEL: 'm', AGENT_APPROVALS: 'true' });
+    const db = openMemoryDatabase();
+    const agent = new AgentClient(config.agent, (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return new Response(approvalFrame() + chunk({ choices: [{ delta: { content: 'Ok.' } }] }) + chunk('[DONE]'), { headers: { 'Content-Type': 'text/event-stream' } });
+    }) as typeof fetch);
+    const chat = new ChatService(db, agent, config.agent, { task: () => undefined, feedItem: () => undefined }, 'Europe/Zurich', new AttachmentStore(db, tempDir()));
+    const thread = chat.createThread();
+    await chat.send(thread.id, { content: 'x' });
+    expect(chat.messages(thread.id).at(-1)!.toolTrace).toEqual([]);
+  });
+
+  it('records the answer when the stream ends while the answer is on its way', async () => {
+    const hermes = fakeHermes();
+    await hermes.start();
+    await vi.waitFor(() => expect(hermes.openApprovals()).toHaveLength(1));
+    let release!: (response: Response) => void;
+    hermes.setControl(() => new Promise<Response>((resolve) => (release = resolve)) as unknown as Response);
+    const answer = hermes.chat.answerApproval(hermes.thread.id, hermes.openApprovals()[0]!.id, 'once');
+    hermes.finish();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release(Response.json({ status: 'resolved' }));
+    await expect(answer).resolves.toBe('once');
+    await hermes.chat.idle();
+    expect(hermes.chat.messages(hermes.thread.id).at(-1)!.toolTrace.map((step) => step.label)).toEqual(['Freigabe erteilt (einmal): delete in root path']);
+  });
+
+  it('keeps a request that arrived while Hermes was being asked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const hermes = fakeHermes();
+    await hermes.start();
+    await vi.waitFor(() => expect(hermes.openApprovals()).toHaveLength(1));
+    let release!: (response: Response) => void;
+    hermes.setControl(() => new Promise<Response>((resolve) => (release = resolve)) as unknown as Response);
+    await vi.advanceTimersByTimeAsync(APPROVAL_RECONCILE_MS);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    hermes.push(approvalFrame({ request_id: 'req-2', description: 'second' }));
+    await vi.waitFor(() => expect(hermes.openApprovals()).toHaveLength(2));
+    release(Response.json({ pending_controls: [] })); // Hermes' answer predates req-2
+    await vi.waitFor(() => expect(hermes.openApprovals().map((item) => item.description)).toEqual(['second']));
+    vi.useRealTimers();
+    hermes.finish();
+    await hermes.chat.idle();
+  });
+
+  it('stays cancelled when Hermes ends the stream cleanly after the stop', async () => {
+    const hermes = fakeHermes();
+    await hermes.start();
+    await vi.waitFor(() => expect(hermes.openApprovals()).toHaveLength(1));
+    const id = hermes.openApprovals()[0]!.id;
+    hermes.setControl((call) => {
+      if (call.url.endsWith('/stop')) hermes.finish('Gestoppt.');
+      return Response.json({ status: 'stopping' });
+    });
+    await hermes.chat.cancel(hermes.thread.id);
+    await expect(hermes.chat.answerApproval(hermes.thread.id, id, 'once')).rejects.toMatchObject({ status: 404 });
+    const messages = hermes.chat.messages(hermes.thread.id);
+    expect(messages.at(-1)!.content).toBe('Abgebrochen.');
+    expect(messages.at(-2)!.incomplete).toBe(true);
   });
 
   it('closes approvals Hermes no longer waits for', async () => {

@@ -86,7 +86,7 @@ export interface AgentApprovalRequest {
   generation: number;
   command: string;
   description: string;
-  /** False when the command was longer than `APPROVAL_LIMITS.command` and got cut. */
+  /** False when the command is missing or was cut, or the description was cut: then only `deny` is offered. */
   complete: boolean;
   choices: ApprovalChoice[];
 }
@@ -115,16 +115,18 @@ interface HermesToolProgress {
   status?: unknown;
 }
 
-const RUN_ID = /^[A-Za-z0-9._:-]{1,200}$/;
-const REQUEST_ID = /^[A-Za-z0-9._:-]{1,256}$/;
+// Start with a letter or digit, so `.` or `..` can never turn into a path segment.
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
-// C0/C1 controls (except tab and newline) and bidi/invisible formatting characters that could disguise a command.
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const HIDDEN_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g;
+// C0/C1 controls (except tab and newline), bidi controls and invisible or blank-looking characters that could disguise a command.
+const HIDDEN_CHARS =
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Cf}\u115F\u1160\u180E\u2028\u2029\u3164\uFFA0\u{E0000}-\u{E007F}]/gu;
 
 /** Makes hidden characters visible as `⟨U+202E⟩` so the user sees exactly what Hermes sent. */
 export function revealHidden(value: string): string {
-  return value.replace(HIDDEN_CHARS, (char) => `⟨U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`);
+  return value.replace(HIDDEN_CHARS, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`);
 }
 
 /** Validates an untrusted `approval.request` payload; `undefined` drops it (Hermes then denies on its own timeout). */
@@ -140,9 +142,11 @@ export function parseApprovalRequest(data: unknown): AgentApprovalRequest | unde
   const offered = APPROVAL_CHOICES.filter((choice) => choices.includes(choice));
   if (!offered.includes('deny')) return undefined;
   const command = revealHidden(typeof raw.command === 'string' ? raw.command.replace(/\r\n?/g, '\n') : '');
-  const description = revealHidden(text(raw.description, APPROVAL_LIMITS.description));
+  const rawDescription = typeof raw.description === 'string' ? raw.description.replace(/\s+/g, ' ').trim() : '';
+  const description = revealHidden(rawDescription.slice(0, APPROVAL_LIMITS.description));
   if (!command.trim() && !description) return undefined;
-  const complete = command.length <= APPROVAL_LIMITS.command;
+  // Only what the user can read in full may be granted: a command that fits and a description that was not cut.
+  const complete = Boolean(command.trim()) && command.length <= APPROVAL_LIMITS.command && rawDescription.length <= APPROVAL_LIMITS.description;
   return {
     runId,
     requestId,
@@ -150,7 +154,7 @@ export function parseApprovalRequest(data: unknown): AgentApprovalRequest | unde
     command: command.slice(0, APPROVAL_LIMITS.command),
     description,
     complete,
-    // Like Hermes' own cards: a command that cannot be shown in full can only be denied.
+    // Like Hermes' own cards: what cannot be shown in full can only be denied.
     choices: complete ? offered : ['deny'],
   };
 }
@@ -452,14 +456,14 @@ export class AgentClient {
     return this.stream(messages, { onDelta: () => {} });
   }
 
-  private async control(path: string, init: { method: 'GET' | 'POST'; body?: unknown }): Promise<Response> {
+  private async control(path: string, init: { method: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }): Promise<Response> {
     if (!this.configured) throw new AgentError('not_configured');
     try {
       return await this.fetchImpl(`${this.config.baseUrl}${path}`, {
         method: init.method,
         headers: this.headers(),
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(init.timeoutMs ?? 10_000),
         redirect: 'error',
       });
     } catch {
@@ -482,8 +486,11 @@ export class AgentClient {
     // 409: answered, expired or stale; 404: the run is gone because the turn ended.
     if (response.status === 409 || response.status === 404) return 'not_pending';
     if (!response.ok) throw new AgentError('http', response.status);
+    const status = (data as { status?: unknown } | undefined)?.status;
+    if (status === 'resolved') return 'resolved';
     // Hermes answers 200 `already_resolved` when the prompt settled in the meantime (timeout, race).
-    return (data as { status?: unknown } | undefined)?.status === 'resolved' ? 'resolved' : 'not_pending';
+    if (status === 'already_resolved') return 'not_pending';
+    throw new AgentError('invalid');
   }
 
   /** Request ids of the approvals Hermes still waits for in this run; `undefined` when unknown. */
@@ -499,7 +506,7 @@ export class AgentClient {
         return undefined;
       }
       const data = (await response.json()) as { pending_controls?: unknown };
-      if (!Array.isArray(data.pending_controls)) return new Set();
+      if (!Array.isArray(data.pending_controls)) return undefined;
       const ids = new Set<string>();
       for (const control of data.pending_controls as { kind?: unknown; prompt_id?: unknown }[]) {
         if (control?.kind === 'approval' && typeof control.prompt_id === 'string') ids.add(control.prompt_id);
@@ -513,7 +520,7 @@ export class AgentClient {
   /** Asks Hermes to stop a run (best effort); true when Hermes accepted the request. */
   async stopRun(runId: string): Promise<boolean> {
     try {
-      const response = await this.control(`/runs/${encodeURIComponent(runId)}/stop`, { method: 'POST', body: {} });
+      const response = await this.control(`/runs/${encodeURIComponent(runId)}/stop`, { method: 'POST', body: {}, timeoutMs: 3000 });
       await response.body?.cancel();
       return response.ok;
     } catch {
