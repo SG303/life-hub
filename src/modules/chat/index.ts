@@ -12,6 +12,8 @@ export type {
   AgentChatMessage,
   AgentChatSummary,
   AgentPostRefusal,
+  ApprovalOutcome,
+  ChatApproval,
   ChatContextProvider,
   ChatMessage,
   ChatThread,
@@ -21,8 +23,17 @@ export type {
   ToolTraceStep,
   TurnEvent,
 } from './service.js';
-export { AGENT_POST_LIMITS, AGENT_READ_LIMITS, AgentPostError, AUTO_SETTLE_DAYS, CHAT_LIMITS, ChatService, THREAD_STATES } from './service.js';
-export { AgentClient, AgentError, type AgentContentPart, type AgentStreamCallbacks } from './agent.js';
+export { AGENT_POST_LIMITS, APPROVAL_RECONCILE_MS, MAX_OPEN_APPROVALS, AGENT_READ_LIMITS, AgentPostError, AUTO_SETTLE_DAYS, CHAT_LIMITS, ChatService, THREAD_STATES } from './service.js';
+export {
+  AgentClient,
+  AgentError,
+  APPROVAL_CHOICES,
+  APPROVAL_LIMITS,
+  parseApprovalRequest,
+  type AgentContentPart,
+  type AgentStreamCallbacks,
+  type ApprovalChoice,
+} from './agent.js';
 export { ATTACHMENT_LIMITS, AttachmentStore, type ChatAttachment } from './attachments.js';
 export { CHART_INSTRUCTIONS } from './charts.js';
 

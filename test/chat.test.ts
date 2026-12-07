@@ -503,6 +503,7 @@ describe('SSE streaming and live tool trace', () => {
       type: 'snapshot',
       text: 'Teil 1 ',
       steps: [{ id: 'm-rec', tool: 'list_tasks', label: 'Offene Aufgaben gelesen (2)', status: 'done', source: 'mcp' }],
+      approvals: [],
     });
 
     push(sseData({ choices: [{ delta: { content: 'Teil 2' } }] }));

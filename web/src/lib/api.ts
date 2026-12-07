@@ -101,6 +101,20 @@ export interface ThreadPatch {
   read?: boolean;
 }
 
+/** A Hermes approval request of the running turn; command and description are untrusted plain text. */
+export interface ChatApproval {
+  id: string;
+  command: string;
+  description: string;
+  /** False: the command was too long to show in full, so it can only be denied. */
+  complete: boolean;
+  choices: ApprovalChoice[];
+  answering: boolean;
+  createdAt: string;
+}
+
+export type ApprovalChoice = 'once' | 'session' | 'deny';
+
 export interface ToolTraceStep {
   id: string;
   tool: string;
@@ -271,14 +285,18 @@ export const api = {
     request<ChatAttachment>('POST', `/chat/attachments${query({ name })}`, file),
   discardAttachment: (id: number) => request<void>('DELETE', `/chat/attachments/${id}`),
   retry: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/retry`, {}),
+  answerApproval: (id: number, approvalId: string, choice: ApprovalChoice) =>
+    request<{ id: string; outcome: string }>('POST', `/chat/threads/${id}/approvals/${encodeURIComponent(approvalId)}`, { choice }),
   cancelTurn: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/cancel`, {}),
   startRetry: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/retry`, { async: true }),
   streamThread: (
     id: number,
     handlers: {
-      onSnapshot: (text: string, steps: ToolTraceStep[]) => void;
+      onSnapshot: (text: string, steps: ToolTraceStep[], approvals: ChatApproval[]) => void;
       onDelta: (text: string) => void;
       onTool: (step: ToolTraceStep) => void;
+      onApproval: (approval: ChatApproval) => void;
+      onApprovalClosed: (id: string) => void;
       onDone: (state: { thread: ChatThread; messages: ChatMessage[] }) => void;
       onDisconnect?: () => void;
     },
@@ -301,8 +319,8 @@ export const api = {
       });
     };
     on('snapshot', (data) => {
-      const payload = data as { text: string; steps: ToolTraceStep[] };
-      handlers.onSnapshot(payload.text, payload.steps);
+      const payload = data as { text: string; steps: ToolTraceStep[]; approvals?: ChatApproval[] };
+      handlers.onSnapshot(payload.text, payload.steps, payload.approvals ?? []);
     });
     on('delta', (data) => {
       const payload = data as { text: string };
@@ -312,6 +330,8 @@ export const api = {
       const payload = data as { step: ToolTraceStep };
       handlers.onTool(payload.step);
     });
+    on('approval', (data) => handlers.onApproval((data as { approval: ChatApproval }).approval));
+    on('approval_closed', (data) => handlers.onApprovalClosed((data as { id: string }).id));
     on('done', (data) => {
       stop();
       handlers.onDone(data as { thread: ChatThread; messages: ChatMessage[] });

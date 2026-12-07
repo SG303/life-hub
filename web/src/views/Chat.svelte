@@ -5,7 +5,7 @@
   import SwipeRow from '../components/SwipeRow.svelte';
   import ThreadMenu from '../components/ThreadMenu.svelte';
   import UndoToast from '../components/UndoToast.svelte';
-  import { api, type ChatAttachment, type ChatContext, type ChatMessage, type ChatThread, type ToolTraceStep } from '../lib/api';
+  import { api, ApiError, type ApprovalChoice, type ChatApproval, type ChatAttachment, type ChatContext, type ChatMessage, type ChatThread, type ToolTraceStep } from '../lib/api';
   import {
     ACCEPT,
     MAX_ATTACHMENTS,
@@ -62,6 +62,11 @@
   let settledShown = $state(SETTLED_PAGE);
   let liveText = $state('');
   let liveSteps = $state<ToolTraceStep[]>([]);
+  /** Hermes approval requests of the running turn, oldest first; the first one is shown. */
+  let approvals = $state<ChatApproval[]>([]);
+  let approvalError = $state('');
+  /** Bumped to subscribe again to a still pending turn (lost stream, app back in the foreground). */
+  let streamEpoch = $state(0);
   let liveTurn = $state<HTMLElement | null>(null);
   /**
    * Scrolling while a reply streams. «anchor» follows the reply only until its start
@@ -166,18 +171,28 @@
   // from another chat), subscribe to its live SSE stream for tokens and tool steps.
   $effect(() => {
     const id = streamingId;
-    if (!id) {
-      liveText = '';
-      liveSteps = [];
-      return;
-    }
+    void streamEpoch;
     liveText = '';
     liveSteps = [];
+    approvals = [];
+    approvalError = '';
+    if (!id) return;
     const stop = api.streamThread(id, {
-      onSnapshot(text, steps) {
+      onSnapshot(text, steps, open) {
         if (threadId !== id) return;
         liveText = text;
         liveSteps = steps;
+        approvals = open;
+      },
+      onApproval(approval) {
+        if (threadId !== id) return;
+        const idx = approvals.findIndex((existing) => existing.id === approval.id);
+        approvals = idx >= 0 ? approvals.map((existing, i) => (i === idx ? approval : existing)) : [...approvals, approval];
+      },
+      onApprovalClosed(approvalId) {
+        if (threadId !== id) return;
+        if (approvals[0]?.id === approvalId) approvalError = '';
+        approvals = approvals.filter((existing) => existing.id !== approvalId);
       },
       onDelta(chunk) {
         if (threadId !== id) return;
@@ -196,12 +211,20 @@
           messages = state.messages;
           liveText = '';
           liveSteps = [];
+          approvals = [];
         }
         void loadThreads();
       },
       onDisconnect() {
         stop();
-        if (threadId === id) void loadThread(id);
+        if (threadId !== id) return;
+        // A turn that is still running gets a fresh stream (snapshot brings back text, steps and approvals).
+        setTimeout(() => {
+          if (threadId !== id) return;
+          void loadThread(id).then(() => {
+            if (threadId === id && thread?.pending) streamEpoch++;
+          });
+        }, 1000);
       },
     });
     return () => {
@@ -420,6 +443,23 @@
     }
   }
 
+  async function answerApproval(approval: ChatApproval, choice: ApprovalChoice) {
+    const id = thread?.id;
+    if (!id || approval.answering) return;
+    approvalError = '';
+    approvals = approvals.map((existing) => (existing.id === approval.id ? { ...existing, answering: true } : existing));
+    try {
+      await api.answerApproval(id, approval.id, choice);
+    } catch (e) {
+      if (threadId !== id) return;
+      approvalError = (e as Error).message;
+      const gone = e instanceof ApiError && (e.status === 404 || e.status === 409);
+      approvals = gone
+        ? approvals.filter((existing) => existing.id !== approval.id)
+        : approvals.map((existing) => (existing.id === approval.id ? { ...existing, answering: false } : existing));
+    }
+  }
+
   // Stops the running turn; the server keeps the partial reply and stores «Abgebrochen.».
   async function cancel() {
     if (!thread?.pending) return;
@@ -525,7 +565,15 @@
   // Chats the agent started while the app was in the background show up on return.
   $effect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void loadThreads();
+      if (document.visibilityState !== 'visible') return;
+      void loadThreads();
+      // The WebView may have dropped the live stream in the background; a pending turn reconnects.
+      const id = threadId;
+      if (id && thread?.pending) {
+        void loadThread(id).then(() => {
+          if (threadId === id && thread?.pending) streamEpoch++;
+        });
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
@@ -755,7 +803,7 @@
               <!-- streamMarkdown renders through the sanitizing renderer and appends new words so they can fade in. -->
               <div class="message assistant streaming" data-testid="message-assistant-streaming" use:streamMarkdown={liveText}></div>
             {:else}
-              <p class="thinking shimmer" role="status">Agent antwortet …</p>
+              <p class="thinking shimmer" role="status">{approvals.length ? 'Wartet auf deine Freigabe …' : 'Agent antwortet …'}</p>
             {/if}
           </div>
         {/if}
@@ -766,6 +814,42 @@
     </div>
 
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
+
+    {#if pending && approvals.length}
+      {@const approval = approvals[0]!}
+      <section class="gate" aria-labelledby="gate-title" data-testid="approval">
+        <div class="gate-head">
+          <h2 id="gate-title">Der Agent möchte einen Befehl ausführen</h2>
+          {#if approvals.length > 1}<span class="gate-count">1 von {approvals.length}</span>{/if}
+        </div>
+        {#if approval.description}<p class="gate-why">{approval.description}</p>{/if}
+        {#if approval.command}
+          <!-- Untrusted text from the agent: plain text only, isolated left-to-right, never Markdown. -->
+          <pre class="gate-command" dir="ltr" data-testid="approval-command">{approval.command}</pre>
+        {/if}
+        {#if !approval.complete}
+          <p class="gate-note">Der Befehl ist zu lang, um ihn ganz anzuzeigen. Du kannst ihn nur ablehnen.</p>
+        {/if}
+        <div class="gate-actions">
+          {#if approval.choices.includes('deny')}
+            <button class="button" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'deny')}>Ablehnen</button>
+          {/if}
+          {#if approval.choices.includes('once')}
+            <button class="button" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'once')}>Einmal erlauben</button>
+          {/if}
+        </div>
+        {#if approval.choices.includes('session')}
+          <div class="gate-session">
+            <button class="button quiet" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'session')}>
+              Für diese Sitzung erlauben
+            </button>
+            <span>Gilt für diese Art Befehl, solange Hermes die Sitzung kennt.</span>
+          </div>
+        {/if}
+        {#if approval.answering}<p class="gate-status" role="status">Antwort wird gesendet …</p>{/if}
+        {#if approvalError}<p class="gate-status error" role="alert">{approvalError}</p>{/if}
+      </section>
+    {/if}
 
     <form
       class="composer"
@@ -1431,6 +1515,99 @@
     to {
       background-position: -150% 0;
     }
+  }
+
+  /* An open approval sits between the conversation and the composer, so a long reply never hides it. */
+  .gate {
+    display: grid;
+    gap: 0.55rem;
+    margin-bottom: 0.5rem;
+    padding: 0.8rem 0.9rem 0.85rem;
+    border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+    border-left: 4px solid var(--warn);
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--warn-wash) 100%, var(--surface));
+  }
+
+  .gate-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .gate h2 {
+    margin: 0;
+    font-size: var(--step-0);
+    font-weight: 650;
+  }
+
+  .gate-count {
+    flex: none;
+    color: var(--soft);
+    font-size: var(--step--1);
+  }
+
+  .gate-why,
+  .gate-note,
+  .gate-status {
+    margin: 0;
+    font-size: var(--step--1);
+  }
+
+  .gate-why {
+    color: var(--soft);
+  }
+
+  .gate-note,
+  .gate-status.error {
+    color: var(--warn);
+  }
+
+  .gate-command {
+    margin: 0;
+    max-height: 9.5rem;
+    overflow: auto;
+    padding: 0.55rem 0.7rem;
+    border-radius: 8px;
+    background: var(--bg);
+    font-family: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    unicode-bidi: isolate;
+  }
+
+  .gate-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+
+  .gate-actions .button {
+    justify-content: center;
+    padding-inline: 0.5rem;
+    white-space: nowrap;
+    background: var(--surface);
+  }
+
+  .gate-session {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.1rem 0.5rem;
+    font-size: var(--step--1);
+    color: var(--soft);
+  }
+
+  .gate-session .button {
+    margin-left: -0.7rem;
+    color: var(--ink);
+  }
+
+  .gate-status {
+    color: var(--soft);
   }
 
   .composer {

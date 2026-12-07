@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-07
+
+### Added
+
+- **Chat**: with `AGENT_APPROVALS=true`, Hermes Agent's requests to run a dangerous command appear as a card above the composer, with **Ablehnen**, **Einmal erlauben** and **Für diese Sitzung erlauben**. Every decision stays in the tool trace; expired requests close by themselves, and a command too long to show in full can only be denied.
+
+### Fixed
+
+- **Chat**: stopping a reply also asks Hermes Agent to stop the run, instead of only closing the connection while Hermes kept working.
+- **Chat**: a reply that is still running reconnects after a lost connection or when the app returns to the foreground.
+
 ## [0.26.1] - 2026-12-04
 
 ### Fixed
@@ -254,7 +265,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/SG303/life-hub/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/SG303/life-hub/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/SG303/life-hub/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/SG303/life-hub/compare/v0.24.0...v0.25.0
