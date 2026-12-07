@@ -408,6 +408,39 @@ test('a long Hermes turn shows its tool steps live and the stop button cancels i
   await expect(page.getByTestId('message-incomplete')).toHaveCount(1);
 });
 
+test('Hermes asks for approval: the card stays in view above the composer, survives a reload and the answer reaches Hermes', async ({ page }, info) => {
+  const tag = `${info.project.name}-${Date.now()}`;
+  await page.goto('/chat?neu');
+  await send(page, `Freigabe testen ${tag}`);
+
+  const gate = page.getByTestId('approval');
+  await expect(gate).toBeVisible();
+  await expect(gate.getByRole('heading', { name: 'Der Agent möchte einen Befehl ausführen' })).toBeVisible();
+  await expect(gate).toContainText('delete in root path');
+  await expect(gate.getByTestId('approval-command')).toHaveText('rm -rf /tmp/lifehub-probe');
+  await expect(gate.getByRole('button', { name: 'Einmal erlauben' })).toBeVisible();
+  await expect(gate.getByRole('button', { name: 'Für diese Sitzung erlauben' })).toBeVisible();
+  // «Immer» is never offered from Life Hub.
+  await expect(gate.getByRole('button', { name: /Immer/ })).toHaveCount(0);
+  await expect(gate).toBeInViewport();
+
+  // A reload brings the open approval back from the live snapshot.
+  await page.reload();
+  await expect(gate).toBeVisible();
+  await gate.getByRole('button', { name: 'Ablehnen' }).click();
+  await expect(gate).toHaveCount(0);
+
+  const reply = page.getByTestId('message-assistant').last();
+  await expect(reply).toContainText('Die Freigabe wurde verweigert.');
+  await reply.getByTestId('tool-trace').locator('summary').click();
+  await expect(reply.getByTestId('tool-trace')).toContainText('Freigabe abgelehnt: delete in root path');
+
+  // Allowing once lets the command run.
+  await send(page, `Freigabe testen nochmals ${tag}`);
+  await gate.getByRole('button', { name: 'Einmal erlauben' }).click();
+  await expect(page.getByTestId('message-assistant').last()).toContainText('Befehl ausgeführt (once).');
+});
+
 test('an external agent starts a chat over MCP: marked «Vom Agenten» and «Neu», counted on the Chat button, answered normally', async ({
   page,
 }, info) => {

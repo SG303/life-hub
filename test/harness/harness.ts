@@ -78,6 +78,7 @@ function appEnv(hostForApp: string): Record<string, string> {
     AGENT_API_KEY: SECRETS.agentKey,
     AGENT_MODEL: SECRETS.model,
     AGENT_TIMEOUT_MS: '15000',
+    AGENT_APPROVALS: 'true',
     ALLOW_PRIVATE_FEED_URLS: 'true',
     YOUTUBE_BASE_URL: `http://${hostForApp}:${PORTS.fixtures}`,
     FEED_REFRESH_INTERVAL_MS: '3600000',

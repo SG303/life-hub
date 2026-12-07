@@ -1,9 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import type { AgentConfig } from '../../config.js';
 import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
 import { civilToday, nowIso } from '../../core/time.js';
-import { AgentError, type AgentClient, type AgentContentPart, type AgentMessage, type AgentToolEvent } from './agent.js';
+import {
+  AgentError,
+  type AgentApprovalRequest,
+  type AgentClient,
+  type AgentContentPart,
+  type AgentMessage,
+  type AgentToolEvent,
+  type ApprovalChoice,
+} from './agent.js';
 import { ATTACHMENT_LIMITS, KIND_LABEL, type AttachmentStore, type ChatAttachment } from './attachments.js';
 import { CHART_INSTRUCTIONS } from './charts.js';
 
@@ -96,8 +105,28 @@ export interface AgentChatHit {
   snippets: { messageId: number; role: 'user' | 'assistant'; text: string }[];
 }
 
+/** An approval request as the browser sees it; upstream ids stay on the server. */
+export interface ChatApproval {
+  /** Random Life Hub id, used to answer it. */
+  id: string;
+  /** Command as Hermes shows it (may be redacted by Hermes); untrusted, render as plain text. */
+  command: string;
+  description: string;
+  /** False when the command was too long to show in full; then only «deny» is offered. */
+  complete: boolean;
+  choices: ApprovalChoice[];
+  /** An answer is on its way to the agent. */
+  answering: boolean;
+  createdAt: string;
+}
+
+/** How an approval ended: the user's choice, `expired` (Hermes no longer waits) or `unanswered` (turn ended). */
+export type ApprovalOutcome = ApprovalChoice | 'expired' | 'unanswered' | 'overflow';
+
 export type TurnEvent =
-  | { type: 'snapshot'; text: string; steps: ToolTraceStep[] }
+  | { type: 'snapshot'; text: string; steps: ToolTraceStep[]; approvals: ChatApproval[] }
+  | { type: 'approval'; approval: ChatApproval }
+  | { type: 'approval_closed'; id: string; outcome: ApprovalOutcome }
   | { type: 'delta'; text: string }
   | { type: 'tool'; step: ToolTraceStep }
   | { type: 'done'; thread: ChatThread; messages: ChatMessage[] };
@@ -174,6 +203,11 @@ interface MessageRow {
   created_at: string;
 }
 
+interface PendingApproval {
+  request: AgentApprovalRequest;
+  public: ChatApproval;
+}
+
 interface ActiveTurn {
   promise: Promise<void>;
   /** Aborts the upstream request when the user cancels. */
@@ -181,9 +215,37 @@ interface ActiveTurn {
   text: string;
   steps: ToolTraceStep[];
   listeners: Set<(event: TurnEvent) => void>;
+  /** Upstream completion id (Hermes run id), once the first chunk arrived. */
+  runId?: string;
+  /** Open approval requests, oldest first. */
+  approvals: PendingApproval[];
+  /** Polls Hermes while approvals are open, to close the ones it no longer waits for. */
+  approvalTimer?: NodeJS.Timeout;
+  /** Hermes request ids seen in this turn, so a replayed request never opens a second card. */
+  seenApprovals: Set<string>;
+  /** Answers on their way to Hermes; the turn waits for them before it records its trace. */
+  answers: Set<Promise<unknown>>;
+  /** The user stopped the turn: no more answers, and a clean end of the stream still counts as cancelled. */
+  cancelling: boolean;
+  ended: boolean;
 }
 
 const MAX_TOOL_STEPS = 50;
+/** Open approvals per turn; further requests are denied right away. */
+export const MAX_OPEN_APPROVALS = 10;
+/** How often Hermes is asked which approvals are still open (expiry, answers from elsewhere). */
+export const APPROVAL_RECONCILE_MS = 15_000;
+/** Approval steps per turn in the trace; beyond that a looping agent is only logged. */
+const MAX_APPROVAL_STEPS = 50;
+
+const APPROVAL_OUTCOME_LABEL: Record<ApprovalOutcome, string> = {
+  once: 'Freigabe erteilt (einmal)',
+  session: 'Freigabe erteilt (Sitzung)',
+  deny: 'Freigabe abgelehnt',
+  expired: 'Freigabe abgelaufen',
+  unanswered: 'Freigabe unbeantwortet',
+  overflow: 'Freigabe automatisch abgelehnt (zu viele offen)',
+};
 
 const KNOWN_TOOL_LABELS: Record<string, string> = {
   list_tasks: 'Aufgaben abfragen',
@@ -727,8 +789,55 @@ export class ChatService {
     this.requireThread(threadId);
     const active = this.inFlight.get(threadId);
     if (!active) throw new HttpError(409, 'no_turn_in_progress', 'Der Agent antwortet gerade nicht.');
+    if (active.cancelling) {
+      await active.promise;
+      return;
+    }
+    // No answer may reach Hermes from here on.
+    active.cancelling = true;
+    // Hermes keeps running a turn whose request closed; stop it while the stream still names the run.
+    if (active.runId && !active.controller.signal.aborted) {
+      const stopped = await this.agent.stopRun(active.runId);
+      if (!stopped) log.warn('agent run stop not confirmed', { threadId });
+    }
     active.controller.abort();
     await active.promise;
+  }
+
+  /**
+   * Answers an open approval request of the running turn. Resolves with the outcome:
+   * the choice, or `expired` when Hermes no longer waits for it (then 409 is thrown).
+   */
+  async answerApproval(threadId: number, approvalId: string, choice: ApprovalChoice): Promise<ApprovalOutcome> {
+    this.requireThread(threadId);
+    const active = this.inFlight.get(threadId);
+    const item = active?.approvals.find((candidate) => candidate.public.id === approvalId);
+    if (!active || !item || active.cancelling || active.ended) throw new HttpError(404, 'approval_not_found', 'Diese Freigabe ist nicht mehr offen.');
+    if (item.public.answering) throw new HttpError(409, 'approval_answering', 'Die Antwort ist schon unterwegs.');
+    if (!item.public.choices.includes(choice)) throw new HttpError(400, 'invalid_choice', 'Diese Antwort ist hier nicht möglich.');
+    item.public.answering = true;
+    this.emit(active, { type: 'approval', approval: { ...item.public } });
+    let answer: 'resolved' | 'not_pending';
+    const sent = this.agent.respondApproval(item.request, choice);
+    active.answers.add(sent);
+    try {
+      answer = await sent;
+    } catch (error) {
+      const agentError = error instanceof AgentError ? error : new AgentError('invalid');
+      log.warn('approval answer failed', { threadId, reason: agentError.reason, status: agentError.status });
+      if (active.approvals.includes(item)) {
+        item.public.answering = false;
+        this.emit(active, { type: 'approval', approval: { ...item.public } });
+      }
+      throw new HttpError(502, 'approval_failed', agentError.userMessage);
+    } finally {
+      active.answers.delete(sent);
+    }
+    const outcome: ApprovalOutcome = answer === 'resolved' ? choice : 'expired';
+    log.info('approval answered', { threadId, outcome });
+    this.closeApproval(active, item, outcome);
+    if (outcome === 'expired') throw new HttpError(409, 'approval_expired', 'Diese Freigabe ist nicht mehr offen.');
+    return outcome;
   }
 
   /** Removes a trailing error and asks the agent again for the last user message. */
@@ -790,7 +899,7 @@ export class ChatService {
       listener({ type: 'done', thread, messages: this.messages(threadId) });
       return () => {};
     }
-    listener({ type: 'snapshot', text: active.text, steps: [...active.steps] });
+    listener({ type: 'snapshot', text: active.text, steps: [...active.steps], approvals: active.approvals.map((item) => ({ ...item.public })) });
     active.listeners.add(listener);
     return () => {
       active.listeners.delete(listener);
@@ -865,6 +974,11 @@ export class ChatService {
       text: '',
       steps: [],
       listeners: new Set(),
+      approvals: [],
+      seenApprovals: new Set(),
+      answers: new Set(),
+      cancelling: false,
+      ended: false,
     };
     // Hermes tool call id -> step id, to mark the step done on completion.
     const upstreamSteps = new Map<string, string>();
@@ -884,17 +998,26 @@ export class ChatService {
               this.emit(active, { type: 'delta', text: accepted });
             },
             onTool: (event) => this.agentTool(active, upstreamSteps, event),
+            onRunId: (runId) => {
+              active.runId = runId;
+            },
+            onApproval: (request) => this.agentApproval(active, request),
           },
           { signal: active.controller.signal },
         );
+        // Hermes may end its stream cleanly after a stop; the user asked to cancel, so it stays cancelled.
+        if (active.cancelling) throw new AgentError('cancelled');
+        await this.endApprovals(active);
         if (this.threadExists(threadId)) this.insertMessage(threadId, 'assistant', cut(reply, CHAT_LIMITS.reply), { toolTrace: finishedSteps(active.steps) });
       } catch (error) {
-        const agentError = error instanceof AgentError ? error : new AgentError('invalid');
+        // After «Abbrechen», whatever ended the stream (stop, abort, empty reply) counts as cancelled.
+        const agentError = active.cancelling ? new AgentError('cancelled') : error instanceof AgentError ? error : new AgentError('invalid');
         if (agentError.reason === 'unreachable') this.agent.markUnreachable();
         if (agentError.reason === 'cancelled') log.info('agent turn cancelled', { threadId });
         else log.warn('agent turn failed', { threadId, reason: agentError.reason, status: agentError.status });
         const rejected = withFiles && agentError.reason === 'http' && ATTACHMENT_REJECT_STATUSES.has(agentError.status ?? 0);
         const message = rejected ? `${ATTACHMENTS_REJECTED_MESSAGE} (HTTP ${agentError.status})` : agentError.userMessage;
+        await this.endApprovals(active);
         if (this.threadExists(threadId)) {
           // Keep what the agent wrote so far; it is marked incomplete and left out of the history.
           if (active.text.trim()) {
@@ -903,6 +1026,7 @@ export class ChatService {
           this.insertMessage(threadId, 'error', message);
         }
       } finally {
+        await this.endApprovals(active);
         this.inFlight.delete(threadId);
         if (this.threadExists(threadId)) {
           this.emit(active, { type: 'done', thread: this.requireThread(threadId), messages: this.messages(threadId) });
@@ -913,6 +1037,105 @@ export class ChatService {
     active.promise = turn;
     this.inFlight.set(threadId, active);
     return turn;
+  }
+
+  /** Hermes asks for an approval: show it to the user, or note it in the trace when approvals are off. */
+  private agentApproval(active: ActiveTurn, request: AgentApprovalRequest): void {
+    if (active.ended || active.cancelling) return;
+    // Only requests for this very completion (Hermes names it in the first chunk); anything else cannot be answered safely.
+    if (active.runId === undefined || request.runId !== active.runId) return;
+    if (active.seenApprovals.has(request.requestId)) return;
+    active.seenApprovals.add(request.requestId);
+    if (!this.config.approvals) {
+      // Hermes denies it after its own timeout; the trace tells the user why.
+      this.approvalStep(active, 'Freigabe nötig, in Life Hub ausgeschaltet', request.description || 'Befehl', 'error');
+      return;
+    }
+    if (active.approvals.length >= MAX_OPEN_APPROVALS) {
+      void this.agent.respondApproval(request, 'deny').catch(() => {});
+      this.approvalStep(active, APPROVAL_OUTCOME_LABEL.overflow, request.description || 'Befehl', 'error');
+      return;
+    }
+    const item: PendingApproval = {
+      request,
+      public: {
+        id: randomUUID(),
+        command: request.command,
+        description: request.description,
+        complete: request.complete,
+        choices: [...request.choices],
+        answering: false,
+        createdAt: nowIso(),
+      },
+    };
+    active.approvals.push(item);
+    this.emit(active, { type: 'approval', approval: { ...item.public } });
+    this.scheduleApprovalCheck(active);
+  }
+
+  private scheduleApprovalCheck(active: ActiveTurn): void {
+    if (active.approvalTimer || active.ended || active.approvals.length === 0) return;
+    active.approvalTimer = setTimeout(() => {
+      active.approvalTimer = undefined;
+      void this.reconcileApprovals(active);
+    }, APPROVAL_RECONCILE_MS);
+    active.approvalTimer.unref();
+  }
+
+  /** Closes approvals Hermes no longer waits for (its own timeout, answered elsewhere). */
+  private async reconcileApprovals(active: ActiveTurn): Promise<void> {
+    const checked = [...active.approvals];
+    const runId = checked[0]?.request.runId;
+    if (!runId || active.ended) return;
+    const open = await this.agent.pendingApprovals(runId);
+    if (open && !active.ended) {
+      // Only requests that were open before the check: a newer one may be missing from Hermes' answer.
+      for (const item of checked) {
+        if (active.approvals.includes(item) && !item.public.answering && !open.has(item.request.requestId)) this.closeApproval(active, item, 'expired');
+      }
+    }
+    this.scheduleApprovalCheck(active);
+  }
+
+  private closeApproval(active: ActiveTurn, item: PendingApproval, outcome: ApprovalOutcome): void {
+    const index = active.approvals.indexOf(item);
+    if (index < 0) return;
+    active.approvals.splice(index, 1);
+    const granted = outcome === 'once' || outcome === 'session';
+    this.approvalStep(active, APPROVAL_OUTCOME_LABEL[outcome], item.request.description || 'Befehl', granted ? 'done' : 'error');
+    this.emit(active, { type: 'approval_closed', id: item.public.id, outcome });
+    if (active.approvals.length === 0 && active.approvalTimer) {
+      clearTimeout(active.approvalTimer);
+      active.approvalTimer = undefined;
+    }
+  }
+
+  /** Turn over: wait for answers on their way (bounded by their timeout), then record what stayed open. */
+  private async endApprovals(active: ActiveTurn): Promise<void> {
+    if (active.ended) return;
+    while (active.answers.size) await Promise.allSettled([...active.answers]);
+    if (active.ended) return;
+    for (const item of [...active.approvals]) this.closeApproval(active, item, 'unanswered');
+    active.ended = true;
+    clearTimeout(active.approvalTimer);
+    active.approvalTimer = undefined;
+  }
+
+  /** Approval decisions go into the trace with Hermes' description, never the command; they bypass the step cap. */
+  private approvalStep(active: ActiveTurn, label: string, subject: string, status: 'done' | 'error'): void {
+    if (active.steps.filter((existing) => existing.tool === 'approval').length >= MAX_APPROVAL_STEPS) {
+      log.warn('approval step limit reached', { label });
+      return;
+    }
+    const step: ToolTraceStep = {
+      id: `approval-${Date.now()}-${++this.agentToolSeq}`,
+      tool: 'approval',
+      label: cut(`${label}: ${subject.replace(/\s+/g, ' ').trim()}`, 140),
+      status,
+      source: 'agent',
+    };
+    active.steps.push(step);
+    this.emit(active, { type: 'tool', step });
   }
 
   /** A tool the agent reports itself (OpenAI tool calls or Hermes progress events). */

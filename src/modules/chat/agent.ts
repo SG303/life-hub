@@ -68,9 +68,39 @@ export interface AgentToolEvent {
   status: 'running' | 'done';
 }
 
+/**
+ * Choices Life Hub offers, in display order. Hermes' `always` is left out on purpose: it adds the whole
+ * pattern category to Hermes' permanent allowlist for every channel, which belongs in Hermes' own config.
+ */
+export const APPROVAL_CHOICES = ['once', 'session', 'deny'] as const;
+export type ApprovalChoice = (typeof APPROVAL_CHOICES)[number];
+
+/** Limits for the untrusted approval text; a longer command is only offered for denial. */
+export const APPROVAL_LIMITS = { command: 4000, description: 300 } as const;
+
+/** A validated Hermes `approval.request` (canonical session authority only). */
+export interface AgentApprovalRequest {
+  /** The streaming completion id Hermes uses as run id. */
+  runId: string;
+  requestId: string;
+  generation: number;
+  command: string;
+  description: string;
+  /** False when the command is missing or was cut, or the description was cut: then only `deny` is offered. */
+  complete: boolean;
+  choices: ApprovalChoice[];
+}
+
+/** Outcome of answering an approval upstream: `resolved`, or `not_pending` (expired, already answered, stale). */
+export type ApprovalAnswer = 'resolved' | 'not_pending';
+
 export interface AgentStreamCallbacks {
   onDelta: (text: string) => void;
   onTool?: (tool: AgentToolEvent) => void;
+  /** Hermes waits for the user to approve a command. */
+  onApproval?: (request: AgentApprovalRequest) => void;
+  /** The upstream completion id (Hermes' run id), reported once from the first chunk. */
+  onRunId?: (runId: string) => void;
 }
 
 export interface AgentStreamOptions {
@@ -85,7 +115,52 @@ interface HermesToolProgress {
   status?: unknown;
 }
 
+// Start with a letter or digit, so `.` or `..` can never turn into a path segment.
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+
+// C0/C1 controls (except tab and newline), bidi controls and invisible or blank-looking characters that could disguise a command.
+const HIDDEN_CHARS =
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Cf}\u115F\u1160\u180E\u2028\u2029\u3164\uFFA0\u{E0000}-\u{E007F}]/gu;
+
+/** Makes hidden characters visible as `⟨U+202E⟩` so the user sees exactly what Hermes sent. */
+export function revealHidden(value: string): string {
+  return value.replace(HIDDEN_CHARS, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`);
+}
+
+/** Validates an untrusted `approval.request` payload; `undefined` drops it (Hermes then denies on its own timeout). */
+export function parseApprovalRequest(data: unknown): AgentApprovalRequest | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const raw = data as Record<string, unknown>;
+  const { run_id: runId, request_id: requestId, execution_generation: generation, choices } = raw;
+  if (typeof runId !== 'string' || !RUN_ID.test(runId)) return undefined;
+  // Without request id and generation an answer could resolve a different prompt; legacy Hermes is not supported.
+  if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) return undefined;
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return undefined;
+  if (!Array.isArray(choices)) return undefined;
+  const offered = APPROVAL_CHOICES.filter((choice) => choices.includes(choice));
+  if (!offered.includes('deny')) return undefined;
+  const command = revealHidden(typeof raw.command === 'string' ? raw.command.replace(/\r\n?/g, '\n') : '');
+  const rawDescription = typeof raw.description === 'string' ? raw.description.replace(/\s+/g, ' ').trim() : '';
+  const description = revealHidden(rawDescription.slice(0, APPROVAL_LIMITS.description));
+  if (!command.trim() && !description) return undefined;
+  // Only what the user can read in full may be granted: a command that fits and a description that was not cut.
+  const complete = Boolean(command.trim()) && command.length <= APPROVAL_LIMITS.command && rawDescription.length <= APPROVAL_LIMITS.description;
+  return {
+    runId,
+    requestId,
+    generation,
+    command: command.slice(0, APPROVAL_LIMITS.command),
+    description,
+    complete,
+    // Like Hermes' own cards: what cannot be shown in full can only be denied.
+    choices: complete ? offered : ['deny'],
+  };
+}
+
 interface SseChunk {
+  id?: unknown;
   error?: unknown;
   choices?: {
     delta?: {
@@ -227,6 +302,7 @@ export class AgentClient {
     let done = false;
     // Name of the current SSE event; unnamed events are OpenAI chunks.
     let event = '';
+    let runIdSeen = false;
 
     const handleToolProgress = (payload: string) => {
       let progress: HermesToolProgress;
@@ -251,6 +327,16 @@ export class AgentClient {
       const payload = raw.trim();
       if (!payload) return;
       if (event === 'hermes.tool.progress') return handleToolProgress(payload);
+      if (event === 'approval.request') {
+        let request: AgentApprovalRequest | undefined;
+        try {
+          request = parseApprovalRequest(JSON.parse(payload));
+        } catch {
+          return;
+        }
+        if (request) callbacks.onApproval?.(request);
+        return;
+      }
       // Other named events (Hermes extensions and the like) are not part of the reply.
       if (event) return;
       if (payload === '[DONE]') {
@@ -264,6 +350,10 @@ export class AgentClient {
         return;
       }
       if (chunk.error) throw new AgentError('http', 502);
+      if (!runIdSeen && typeof chunk.id === 'string' && RUN_ID.test(chunk.id)) {
+        runIdSeen = true;
+        callbacks.onRunId?.(chunk.id);
+      }
       const choice = chunk.choices?.[0];
       const toolCalls = choice?.delta?.tool_calls;
       if (Array.isArray(toolCalls)) {
@@ -364,6 +454,78 @@ export class AgentClient {
 
   async complete(messages: AgentMessage[]): Promise<string> {
     return this.stream(messages, { onDelta: () => {} });
+  }
+
+  private async control(path: string, init: { method: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }): Promise<Response> {
+    if (!this.configured) throw new AgentError('not_configured');
+    try {
+      return await this.fetchImpl(`${this.config.baseUrl}${path}`, {
+        method: init.method,
+        headers: this.headers(),
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        signal: AbortSignal.timeout(init.timeoutMs ?? 10_000),
+        redirect: 'error',
+      });
+    } catch {
+      throw new AgentError('unreachable');
+    }
+  }
+
+  /** Answers one Hermes approval, addressed by run id, request id and generation (session authority format). */
+  async respondApproval(request: Pick<AgentApprovalRequest, 'runId' | 'requestId' | 'generation'>, choice: ApprovalChoice): Promise<ApprovalAnswer> {
+    const response = await this.control(`/runs/${encodeURIComponent(request.runId)}/approval`, {
+      method: 'POST',
+      body: { request_id: request.requestId, execution_generation: request.generation, choice },
+    });
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      data = undefined;
+    }
+    // 409: answered, expired or stale; 404: the run is gone because the turn ended.
+    if (response.status === 409 || response.status === 404) return 'not_pending';
+    if (!response.ok) throw new AgentError('http', response.status);
+    const status = (data as { status?: unknown } | undefined)?.status;
+    if (status === 'resolved') return 'resolved';
+    // Hermes answers 200 `already_resolved` when the prompt settled in the meantime (timeout, race).
+    if (status === 'already_resolved') return 'not_pending';
+    throw new AgentError('invalid');
+  }
+
+  /** Request ids of the approvals Hermes still waits for in this run; `undefined` when unknown. */
+  async pendingApprovals(runId: string): Promise<Set<string> | undefined> {
+    try {
+      const response = await this.control(`/runs/${encodeURIComponent(runId)}`, { method: 'GET' });
+      if (response.status === 404) {
+        await response.body?.cancel();
+        return new Set();
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        return undefined;
+      }
+      const data = (await response.json()) as { pending_controls?: unknown };
+      if (!Array.isArray(data.pending_controls)) return undefined;
+      const ids = new Set<string>();
+      for (const control of data.pending_controls as { kind?: unknown; prompt_id?: unknown }[]) {
+        if (control?.kind === 'approval' && typeof control.prompt_id === 'string') ids.add(control.prompt_id);
+      }
+      return ids;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Asks Hermes to stop a run (best effort); true when Hermes accepted the request. */
+  async stopRun(runId: string): Promise<boolean> {
+    try {
+      const response = await this.control(`/runs/${encodeURIComponent(runId)}/stop`, { method: 'POST', body: {}, timeoutMs: 3000 });
+      await response.body?.cancel();
+      return response.ok;
+    } catch {
+      return false;
+    }
   }
 
   /** Non-secret status for the UI: configured model and whether `/models` answers. Cached for 30 s. */

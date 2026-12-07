@@ -32,6 +32,8 @@ export interface AgentConfig {
   maxTurnMs: number;
   maxHistoryMessages: number;
   maxHistoryChars: number;
+  /** Lets the user answer Hermes approval requests in the chat (`AGENT_APPROVALS`, default off). */
+  approvals: boolean;
 }
 
 export interface FeedConfig {
@@ -103,6 +105,7 @@ export function loadConfig(env: Env = process.env): Config {
       maxTurnMs: int(env, 'AGENT_MAX_TURN_MS', 30 * 60_000, 1),
       maxHistoryMessages: int(env, 'AGENT_MAX_HISTORY_MESSAGES', 20, 1),
       maxHistoryChars: int(env, 'AGENT_MAX_HISTORY_CHARS', 24_000, 1000),
+      approvals: bool(env, 'AGENT_APPROVALS', false),
     },
     feeds: {
       refreshIntervalMs: int(env, 'FEED_REFRESH_INTERVAL_MS', 30 * 60_000, 1000),

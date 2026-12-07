@@ -59,6 +59,17 @@ Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Prox
 
 Privacy: tasks and feed items the agent reads may be sent to the LLM provider the agent uses. Set `MCP_EXPOSE_TASK_NOTES=false` to hide task notes from the agent.
 
+#### Approvals for dangerous commands (Hermes Agent)
+
+Hermes Agent asks before it runs a dangerous command (for example `rm -r`, `sudo …`). With `AGENT_APPROVALS=true` that question shows up in the Life Hub chat as a card above the composer: what Hermes wants to run and why, with **Ablehnen**, **Einmal erlauben** and **Für diese Sitzung erlauben**. Life Hub forwards the answer server-side to `POST /v1/runs/{run_id}/approval`; the agent key and Hermes' ids never reach the browser.
+
+- Off by default. The UI API on `3000` has no login: whatever can reach it can approve commands, including the agent itself if its host can reach the port. Turn it on only when `3000` is reachable from your own devices alone, never from the agent's host.
+- **Für diese Sitzung** approves this kind of command (Hermes' pattern, for example «delete in root path»), not just this one command, for as long as Hermes keeps the session. Hermes derives the session from the first messages it receives, so it can end earlier than the Life Hub chat. Hermes' **always** is not offered; add permanent rules in Hermes' own config.
+- A command too long to show in full (over 4000 characters) can only be denied. Invisible and control characters are shown as `⟨U+…⟩`.
+- Hermes denies on its own after `approvals.timeout` (Hermes config, default 300 s). Life Hub checks every 15 s which approvals are still open and closes the others. The chat's tool trace records every decision with Hermes' description, never the command.
+- You can answer only while Life Hub is open; there is no notification (also not in the Android app). **Stop** ends the whole turn and asks Hermes to stop the run; **Ablehnen** lets the agent continue without the command.
+- Requires Hermes Agent with the session authority (v0.23 or newer); requests without request id are ignored. With `AGENT_APPROVALS` off, the trace notes «Freigabe nötig, in Life Hub ausgeschaltet» and Hermes denies after its timeout.
+
 #### Earlier chats (`list_chats`, `get_chat`, `search_chats`)
 
 The agent can read chats stored in Life Hub to pick up earlier conversations. It sees chats in all states (Angeheftet, Aktiv, Schlummernd, Erledigt) with your messages and its replies, never error messages or the stored tool trace. A chat whose reply is still running (usually the current one) is left out. Reads are bounded: up to 50 chats or messages per page, messages cut at 4000 characters, search results with at most 3 short snippets per chat. Reading never clears **Neu**. With `MCP_EXPOSE_TASK_NOTES=false`, task notes in «Agent fragen» snapshots are left out too and cannot be found by search. Each read shows up in the tool trace (for example «Chats gelesen (12)»).
@@ -139,6 +150,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `AGENT_BASE_URL`, `AGENT_API_KEY`, `AGENT_MODEL` | – | OpenAI-compatible chat endpoint. Never stored in the database or sent to the browser. |
 | `AGENT_TIMEOUT_MS` | `120000` | Idle timeout per chat turn: the turn fails only when the agent sends nothing at all (no text, tool event or SSE keepalive) for this long. |
 | `AGENT_MAX_TURN_MS` | `1800000` | Maximum duration of one chat turn, even while the agent keeps sending (30 minutes). |
+| `AGENT_APPROVALS` | `false` | Show Hermes Agent's approval requests in the chat and let the user answer them (see "Approvals for dangerous commands"). Anyone who can reach the UI port can then approve commands. |
 | `AGENT_MAX_HISTORY_MESSAGES` / `AGENT_MAX_HISTORY_CHARS` | `20` / `24000` | History sent per request. |
 | `FEED_REFRESH_INTERVAL_MS` | `1800000` | Automatic feed refresh (overdue feeds are caught up at startup). |
 | `ALLOW_PRIVATE_FEED_URLS` | `false` | Allow feeds on loopback/LAN/Tailscale addresses (blocked by default against SSRF). |

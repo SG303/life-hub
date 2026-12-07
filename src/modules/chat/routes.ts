@@ -1,5 +1,5 @@
 import { HttpError, Router, input, reply, streamReply } from '../../core/http.js';
-import type { AgentClient } from './agent.js';
+import { APPROVAL_CHOICES, type AgentClient, type ApprovalChoice } from './agent.js';
 import { ATTACHMENT_LIMITS } from './attachments.js';
 import { CHAT_LIMITS, type ChatService, type ContextType, type ThreadPatch } from './service.js';
 
@@ -129,6 +129,15 @@ export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
       const id = input.id(params.id);
       await chat.cancel(id);
       return threadState(id);
+    })
+    // Answers an open Hermes approval request of the running turn (only with AGENT_APPROVALS on).
+    .post('/threads/:id/approvals/:approvalId', async ({ params, body }) => {
+      const id = input.id(params.id);
+      const approvalId = params.approvalId ?? '';
+      if (!/^[0-9a-f-]{36}$/.test(approvalId)) throw new HttpError(404, 'approval_not_found', 'Diese Freigabe ist nicht mehr offen.');
+      const choice = input.object(body).choice;
+      if (!APPROVAL_CHOICES.includes(choice as ApprovalChoice)) throw new HttpError(400, 'invalid_choice', 'Diese Antwort ist hier nicht möglich.');
+      return { id: approvalId, outcome: await chat.answerApproval(id, approvalId, choice as ApprovalChoice) };
     })
     .post('/threads/:id/retry', async ({ params, body }) => {
       const id = input.id(params.id);

@@ -112,6 +112,13 @@ async function readMcp(options: MockAgentOptions): Promise<RecordedTurn['mcp']> 
   }
 }
 
+/** An approval the mock waits for, answered over `/v1/runs/:id/approval` like Hermes' session authority. */
+interface MockApproval {
+  requestId: string;
+  generation: number;
+  resolve: (choice: string) => void;
+}
+
 export interface MockAgentMode {
   /**
    * `sse` streams OpenAI deltas, `json` ignores `stream: true` (fallback test), `fail-mid-stream` drops after chunk 1,
@@ -143,6 +150,10 @@ export function createMockAgent(options: MockAgentOptions) {
     if (!config.hold) release();
   };
 
+  // Open approvals by run id; «Freigabe testen» in a message makes the turn ask for one.
+  const approvals = new Map<string, MockApproval>();
+  const stopped = new Set<string>();
+
   const waitIfHeld = () =>
     config.hold ? new Promise<void>((resolve) => waiters.push(resolve)) : Promise.resolve();
 
@@ -156,6 +167,38 @@ export function createMockAgent(options: MockAgentOptions) {
       if (url.pathname === '/__mock/turns') return json(200, turns);
       if (req.headers.authorization !== `Bearer ${options.apiKey}`) return json(401, { error: { message: 'bad key' } });
       if (url.pathname === '/v1/models') return json(200, { object: 'list', data: [{ id: options.model, object: 'model' }] });
+      const run = /^\/v1\/runs\/([^/]+)(\/approval|\/stop)?$/.exec(url.pathname);
+      if (run) {
+        const runId = decodeURIComponent(run[1]!);
+        const pending = approvals.get(runId);
+        if (!run[2] && req.method === 'GET') {
+          return json(200, {
+            run_id: runId,
+            status: pending ? 'waiting_for_approval' : 'running',
+            pending_controls: pending ? [{ kind: 'approval', prompt_id: pending.requestId, execution_generation: pending.generation }] : [],
+          });
+        }
+        if (run[2] === '/stop' && req.method === 'POST') {
+          stopped.add(runId);
+          pending?.resolve('stopped');
+          approvals.delete(runId);
+          return json(200, { run_id: runId, status: 'stopping' });
+        }
+        if (run[2] === '/approval' && req.method === 'POST') {
+          let raw = '';
+          for await (const chunk of req) raw += chunk;
+          const answer = JSON.parse(raw || '{}') as Record<string, unknown>;
+          const keys = Object.keys(answer).sort().join(',');
+          if (keys !== 'choice,execution_generation,request_id') return json(400, { error: { code: 'invalid_params' } });
+          if (!pending || answer.request_id !== pending.requestId || answer.execution_generation !== pending.generation) {
+            return json(409, { error: { code: 'approval_not_pending' } });
+          }
+          approvals.delete(runId);
+          pending.resolve(String(answer.choice));
+          return json(200, { run_id: runId, status: 'resolved', prompt_id: pending.requestId });
+        }
+        return json(404, { error: { message: 'not found' } });
+      }
       if (url.pathname !== '/v1/chat/completions' || req.method !== 'POST') return json(404, { error: { message: 'not found' } });
 
       let body = '';
@@ -203,6 +246,42 @@ export function createMockAgent(options: MockAgentOptions) {
 
       const toolProgress = (data: Record<string, unknown>) => res.write(`event: hermes.tool.progress\ndata: ${JSON.stringify(data)}\n\n`);
 
+      if (last.includes('Freigabe testen')) {
+        sendChunk({ role: 'assistant', content: 'Ich muss dafür einen Befehl ausführen. ' });
+        const keepalive = setInterval(() => res.write(': keepalive\n\n'), 1000);
+        const requestId = `req-${turns.length}`;
+        const choice = await new Promise<string>((resolve) => {
+          approvals.set(id, { requestId, generation: 1, resolve });
+          res.on('close', () => {
+            approvals.delete(id);
+            resolve('closed');
+          });
+          res.write(
+            `event: approval.request\ndata: ${JSON.stringify({
+              execution_generation: 1,
+              command: 'rm -rf /tmp/lifehub-probe',
+              description: 'delete in root path',
+              request_id: requestId,
+              allow_session: true,
+              allow_permanent: true,
+              event: 'approval.request',
+              run_id: id,
+              timestamp: Date.now() / 1000,
+              session_id: 'api-mock',
+              choices: ['once', 'session', 'always', 'deny'],
+            })}\n\n`,
+          );
+        });
+        clearInterval(keepalive);
+        if (res.destroyed || choice === 'closed') return;
+        const outcome =
+          choice === 'stopped' ? 'Gestoppt.' : choice === 'deny' ? 'Die Freigabe wurde verweigert. Der Befehl wurde nicht ausgeführt.' : `Befehl ausgeführt (${choice}).`;
+        sendChunk({ content: outcome }, 'stop');
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+
       sendChunk({ role: 'assistant', content: parts[0] });
       if (config.mode === 'hermes') {
         toolProgress({ tool: 'terminal', emoji: '💻', label: 'ls -la', toolCallId: `${id}-tool`, status: 'running' });
@@ -231,5 +310,5 @@ export function createMockAgent(options: MockAgentOptions) {
       res.end();
     })();
   });
-  return { server, turns, setMode, release };
+  return { server, turns, setMode, release, stopped };
 }
