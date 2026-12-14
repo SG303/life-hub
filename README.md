@@ -1,11 +1,23 @@
-# life-hub
+<p align="center"><img src="web/public/icons/icon.svg" alt="life-hub logo" width="160"></p>
+<h1 align="center">life-hub</h1>
+<p align="center"><b>A self-hosted daily cockpit for tasks, feeds and a swappable AI agent</b></p>
 
-Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feeds (News, YouTube, Podcasts), and a swappable external AI agent over OpenAI-compatible chat and MCP.
+![life-hub start page with tasks and feeds (demo data)](assets/screenshot.png)
 
 > [!NOTE]
 > Personal project, built with AI coding agents under my supervision. Review the code carefully before you use it.
 
+## Table of Contents
+
+- [Overview](#overview)
+- [Setup](#setup)
+- [Development](#development)
+- [Status](#status)
+- [License](#license)
+
 ## Overview
+
+Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feeds (News, YouTube, Podcasts), and a swappable external AI agent over OpenAI-compatible chat and MCP.
 
 `life-hub` is a single-user TypeScript (Node.js LTS) web application backed by embedded SQLite and designed for private LAN and Tailscale self-hosting. The UI is German (Swiss spelling) and installable as a PWA over HTTPS.
 
