@@ -31,6 +31,11 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+    # TypeScript 7 is parked: svelte-check does not support it yet, so
+    # `npm ci` fails with ERESOLVE. Remove once svelte-check allows TS 7.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 5
 
   # Base images in the Dockerfile
