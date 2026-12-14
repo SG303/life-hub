@@ -198,8 +198,9 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
           res.end('not found');
         }
       } catch (error) {
+        console.error('harness control request failed:', error);
         res.writeHead(500);
-        res.end(String(error));
+        res.end('internal error');
       }
     })();
   });
