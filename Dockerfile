@@ -1,13 +1,13 @@
 # Life Hub: single container serving the PWA, /api/v1 (PORT) and /mcp (MCP_PORT).
 # Keep the Node major in sync with .nvmrc and CI.
-FROM node:26.14.0-trixie-slim AS build
+FROM node:26.15.0-trixie-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY . .
 RUN npm run build && npm prune --omit=dev --ignore-scripts
 
-FROM node:26.14.0-trixie-slim
+FROM node:26.15.0-trixie-slim
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
