@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, type Task, type TaskPatch } from '../lib/api';
-  import Icon from './Icon.svelte';
+  import DueField from './DueField.svelte';
   import Sheet from './Sheet.svelte';
 
   export interface TaskDraft {
@@ -75,16 +75,14 @@
       <!-- svelte-ignore a11y_autofocus -->
       <input class="input" bind:value={draft.title} required maxlength="200" autocomplete="off" name="title" autofocus />
     </label>
-    <div class="row">
-      <label class="field">Fällig<input class="input" type="date" bind:value={draft.dueDate} name="dueDate" /></label>
-      <label class="field">Liste<input class="input" bind:value={draft.category} maxlength="60" list="new-task-categories" name="category" /></label>
-    </div>
+    <DueField bind:value={draft.dueDate} />
+    <label class="field">Liste<input class="input" bind:value={draft.category} maxlength="60" list="new-task-categories" name="category" /></label>
     <label class="field">Notiz (optional)<textarea class="input" bind:value={draft.note} maxlength="4000" name="note"></textarea></label>
     <datalist id="new-task-categories">
       {#each categories as c (c)}<option value={c}></option>{/each}
     </datalist>
     {#if createError}<p class="notice error" role="alert">{createError}</p>{/if}
-    <button class="button primary submit" type="submit" disabled={saving}><Icon name="plus" size={18} />Hinzufügen</button>
+    <button class="button primary" type="submit" disabled={saving}>Hinzufügen</button>
   </form>
 </Sheet>
 
@@ -94,17 +92,7 @@
     gap: 0.85rem;
   }
 
-  .row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-    gap: 0.75rem;
-  }
-
   .form .notice {
     margin: 0;
-  }
-
-  .submit {
-    justify-content: center;
   }
 </style>

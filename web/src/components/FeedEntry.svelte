@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type BookmarkExpiryDays, type FeedItem, type ItemStatePatch } from '../lib/api';
   import type { FeedLayout } from '../lib/feedLayout';
-  import { ago, TYPE_SINGULAR } from '../lib/format';
+  import { ago } from '../lib/format';
   import { linkFor } from '../lib/linkApps.svelte';
   import { askAgent } from '../lib/router.svelte';
   import Icon from './Icon.svelte';
@@ -10,7 +10,7 @@
 
   let {
     item,
-    compact = false,
+    variant = 'feed',
     layout = 'list',
     bookmarkedView = false,
     defaultExpiryDays = 14,
@@ -22,7 +22,8 @@
     onchange,
   }: {
     item: FeedItem;
-    compact?: boolean;
+    /** `lead` opens Heute with a large picture, `row` is the short form below it, `feed` is the Feeds list. */
+    variant?: 'feed' | 'lead' | 'row';
     layout?: FeedLayout;
     bookmarkedView?: boolean;
     defaultExpiryDays?: BookmarkExpiryDays;
@@ -42,7 +43,7 @@
   type ImageMode = 'loading' | 'wide' | 'thumb' | 'failed';
   let loadedImage = $state<{ url: string | null; mode: ImageMode }>({ url: null, mode: 'loading' });
   const imageMode = $derived<ImageMode>(loadedImage.url === item.imageUrl ? loadedImage.mode : 'loading');
-  const showImage = $derived(!compact && layout === 'cards' && item.imageUrl !== null && imageMode !== 'failed');
+  const showImage = $derived(layout === 'cards' && item.imageUrl !== null && imageMode !== 'failed');
 
   function imageLoaded(event: Event) {
     const width = (event.currentTarget as HTMLImageElement).naturalWidth;
@@ -50,9 +51,9 @@
   }
 
   const link = $derived(linkFor(item));
-  const expired = $derived(!compact && item.bookmarked && item.bookmarkExpired);
+  const expired = $derived(variant === 'feed' && item.bookmarked && item.bookmarkExpired);
   const showPermanentToggle = $derived(
-    !compact && bookmarkedView && item.bookmarked && !item.bookmarkExpired && (item.bookmarkExpiresAt !== null || defaultExpiryDays !== null),
+    bookmarkedView && item.bookmarked && !item.bookmarkExpired && (item.bookmarkExpiresAt !== null || defaultExpiryDays !== null),
   );
 
   async function update(state: ItemStatePatch) {
@@ -64,31 +65,48 @@
     }
   }
 
+  function toggleBookmark() {
+    void update({ bookmarked: !item.bookmarked });
+  }
+
+  function fromMenu(action: () => void) {
+    menuOpen = false;
+    action();
+  }
+
   function opened() {
     if (!item.read) void update({ read: true });
   }
 </script>
 
+{#snippet picture()}
+  <img
+    class="picture"
+    src={item.imageUrl}
+    alt=""
+    loading="lazy"
+    decoding="async"
+    draggable="false"
+    onload={imageLoaded}
+    onerror={() => (loadedImage = { url: item.imageUrl, mode: 'failed' })}
+  />
+{/snippet}
+
+{#snippet more()}
+  <button class="icon-button" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {item.title}">
+    <Icon name="more" size={20} />
+  </button>
+{/snippet}
+
 {#snippet inner()}
   <div class="body" class:with-image={showImage} data-image={showImage ? imageMode : undefined}>
-    {#if showImage}
-      <img
-        class="picture"
-        src={item.imageUrl}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        draggable="false"
-        onload={imageLoaded}
-        onerror={() => (loadedImage = { url: item.imageUrl, mode: 'failed' })}
-      />
-    {/if}
-    <p class="meta">
-      {#if expired}<span class="expired-badge">Abgelaufen</span>{/if}
-      {#if !compact}<span class="type {item.type}">{TYPE_SINGULAR[item.type]}</span>{/if}
-      <span>{item.sourceTitle}</span>
-      <span>{ago(item.publishedAt ?? item.fetchedAt)}</span>
-    </p>
+    {#if showImage}{@render picture()}{/if}
+    <div class="meta-line">
+      <p class="meta">
+        {#if expired}<span class="expired-note">Abgelaufen</span>{/if}{expired ? ', ' : ''}{item.sourceTitle}, {ago(item.publishedAt ?? item.fetchedAt)}
+      </p>
+      {#if variant === 'row'}{@render more()}{/if}
+    </div>
     {#if link}
       <a
         class="title"
@@ -96,29 +114,27 @@
         target={link.app ? undefined : '_blank'}
         rel="noopener noreferrer"
         onclick={opened}
-        onauxclick={opened}
+        onauxclick={opened}>{item.title}</a
       >
-        {item.title}<span class="external"><Icon name="external" size={15} /></span>
-      </a>
     {:else}
       <p class="title">{item.title}</p>
     {/if}
-    {#if item.summary}<p class="summary">{item.summary}</p>{/if}
+    {#if item.summary && variant !== 'row'}<p class="summary">{item.summary}</p>{/if}
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
   </div>
   {#if expired}
     <div class="review-actions">
       <button
-        class="button primary small"
+        class="text-action"
         type="button"
         title={defaultExpiryDays ? `Um ${defaultExpiryDays} Tage verlängern` : 'Dauerhaft behalten'}
         onclick={() => update({ bookmarkExpiry: 'extend' })}
       >
         Verlängern
       </button>
-      <button class="button small" type="button" onclick={() => update({ bookmarkExpiry: 'permanent' })}>Dauerhaft</button>
+      <button class="text-action" type="button" onclick={() => update({ bookmarkExpiry: 'permanent' })}>Dauerhaft</button>
       <button
-        class="button small danger"
+        class="text-action"
         type="button"
         onclick={() => (onrelease ? onrelease(item) : void update({ bookmarked: false, read: true }))}
       >
@@ -126,171 +142,135 @@
       </button>
     </div>
   {/if}
-  <div class="actions">
-    {#if !expired}
-      <button
-        class="button quiet"
-        class:marked={item.bookmarked}
-        type="button"
-        aria-pressed={item.bookmarked}
-        onclick={() => update({ bookmarked: !item.bookmarked })}
-      >
-        <Icon name="bookmark" size={18} filled={item.bookmarked} /><span>Merken</span>
+  {#if variant !== 'row'}
+    <div class="actions">
+      {#if !expired}
+        <button class="icon-button" type="button" aria-label="Merken" aria-pressed={item.bookmarked} onclick={toggleBookmark}>
+          <Icon name="bookmark" size={20} filled={item.bookmarked} />
+        </button>
+      {/if}
+      {#if showPermanentToggle}
+        <button
+          class="icon-button"
+          type="button"
+          aria-label="Dauerhaft"
+          title="Dauerhaft behalten"
+          aria-pressed={item.bookmarkExpiresAt === null}
+          onclick={() => update({ bookmarkExpiry: item.bookmarkExpiresAt === null ? 'extend' : 'permanent' })}
+        >
+          <Icon name="pin" size={20} />
+        </button>
+      {/if}
+      <button class="icon-button" type="button" aria-label="Agent fragen" onclick={() => askAgent('feed_item', item.id)}>
+        <Icon name="chat" size={20} />
       </button>
-    {/if}
-    {#if showPermanentToggle}
-      <button
-        class="button quiet keep-label"
-        class:marked={item.bookmarkExpiresAt === null}
-        type="button"
-        aria-pressed={item.bookmarkExpiresAt === null}
-        onclick={() => update({ bookmarkExpiry: item.bookmarkExpiresAt === null ? 'extend' : 'permanent' })}
-      >
-        <Icon name="pin" size={17} /><span>Dauerhaft</span>
-      </button>
-    {/if}
-    <button class="button quiet" type="button" onclick={() => askAgent('feed_item', item.id)}>
-      <Icon name="agent" size={18} /><span>Agent fragen</span>
-    </button>
-    {#if !compact}
-      <button class="button quiet" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {item.title}">
-        <Icon name="more" size={20} />
-      </button>
-    {/if}
-  </div>
-  {#if !compact}
-    <Sheet bind:open={menuOpen} title={item.title}>
-      <ul class="menu-list">
+      {@render more()}
+    </div>
+  {/if}
+  <Sheet bind:open={menuOpen} title={item.title}>
+    <ul class="menu-list">
+      {#if variant === 'row'}
         <li>
-          <button
-            type="button"
-            onclick={() => {
-              menuOpen = false;
-              void update({ read: !item.read });
-            }}
-          >
-            <Icon name="read" />{item.read ? 'Als ungelesen markieren' : 'Als gelesen markieren'}
+          <button type="button" aria-pressed={item.bookmarked} onclick={() => fromMenu(toggleBookmark)}>
+            <Icon name="bookmark" filled={item.bookmarked} />Merken
           </button>
         </li>
-        {#if ontask}
-          <li>
-            <button
-              type="button"
-              onclick={() => {
-                menuOpen = false;
-                ontask(item);
-              }}
-            >
-              <Icon name="tasks" />Als Aufgabe erfassen
-            </button>
-          </li>
-        {/if}
-      </ul>
-    </Sheet>
-  {/if}
+        <li>
+          <button type="button" onclick={() => fromMenu(() => askAgent('feed_item', item.id))}><Icon name="chat" />Agent fragen</button>
+        </li>
+      {/if}
+      <li>
+        <button type="button" onclick={() => fromMenu(() => void update({ read: !item.read }))}>
+          <Icon name="read" />{item.read ? 'Als ungelesen markieren' : 'Als gelesen markieren'}
+        </button>
+      </li>
+      {#if ontask}
+        <li>
+          <button type="button" onclick={() => fromMenu(() => ontask(item))}><Icon name="tasks" />Als Aufgabe erfassen</button>
+        </li>
+      {/if}
+    </ul>
+  </Sheet>
 {/snippet}
 
-{#if compact}
-  <li class="entry compact" class:read={item.read} data-testid="feed-item" data-type={item.type}>
+<SwipeRow
+  testid="feed-item"
+  dataType={item.type}
+  enabled={!menuOpen}
+  open={swipeOpen}
+  onopen={onswipeopen}
+  right={{
+    label: item.read ? 'Ungelesen' : 'Gelesen',
+    icon: 'read',
+    onclick: () => (onswiperight ? onswiperight(item) : void update({ read: !item.read })),
+  }}
+  left={[
+    {
+      label: 'Merken',
+      icon: 'bookmark',
+      tone: 'neutral',
+      pressed: item.bookmarked,
+      filled: item.bookmarked,
+      onclick: toggleBookmark,
+    },
+    ...(ontask
+      ? [
+          {
+            label: 'Aufgabe',
+            icon: 'tasks',
+            tone: 'accent' as const,
+            onclick: () => ontask(item),
+          },
+        ]
+      : []),
+  ]}
+>
+  <div class="entry {variant} {layout}" class:read={item.read} data-expired={expired ? 'true' : undefined}>
     {@render inner()}
-  </li>
-{:else}
-  <SwipeRow
-    testid="feed-item"
-    dataType={item.type}
-    enabled={!menuOpen}
-    open={swipeOpen}
-    onopen={onswipeopen}
-    right={{
-      label: item.read ? 'Ungelesen' : 'Gelesen',
-      icon: 'read',
-      onclick: () => (onswiperight ? onswiperight(item) : void update({ read: !item.read })),
-    }}
-    left={[
-      {
-        label: 'Merken',
-        icon: 'bookmark',
-        tone: 'neutral',
-        pressed: item.bookmarked,
-        filled: item.bookmarked,
-        onclick: () => void update({ bookmarked: !item.bookmarked }),
-      },
-      ...(ontask
-        ? [
-            {
-              label: 'Aufgabe',
-              icon: 'tasks',
-              tone: 'accent' as const,
-              onclick: () => ontask(item),
-            },
-          ]
-        : []),
-    ]}
-  >
-    <div class="entry" class:read={item.read} class:expired data-expired={expired ? 'true' : undefined}>
-      {@render inner()}
-    </div>
-  </SwipeRow>
-{/if}
+  </div>
+</SwipeRow>
 
 <style>
   .entry {
-    padding: 0.9rem 1.25rem;
+    padding: 0 var(--gutter) 1.1rem;
   }
 
-  .entry.expired {
-    background: var(--warn-wash);
+  .list {
+    padding-block: 0.95rem 0.2rem;
+    border-bottom: 1px solid var(--line);
   }
 
   .meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem 0.75rem;
-    margin: 0 0 0.2rem;
+    margin: 0;
   }
 
-  .expired-badge {
-    padding: 0.05rem 0.55rem;
-    border-radius: 999px;
-    background: var(--badge);
-    color: var(--badge-ink);
-    font-weight: 650;
-  }
-
-  .review-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-    margin-top: 0.65rem;
-  }
-
-  .type {
-    font-weight: 650;
-    color: var(--accent-ink);
+  .expired-note {
+    color: var(--warn);
+    font-weight: 600;
   }
 
   .title {
     display: block;
-    margin: 0;
+    margin: 0.25rem 0 0.4rem;
     color: var(--ink);
-    font-weight: 650;
-    font-size: 1.1875rem;
-    line-height: 1.25;
+    font-size: 1.3438rem;
+    font-weight: 600;
+    letter-spacing: -0.045em;
+    line-height: 1.2;
     text-decoration: none;
     overflow-wrap: anywhere;
+  }
+
+  .list .title,
+  .row .title {
+    font-size: var(--text-row);
+    line-height: 1.28;
   }
 
   a.title:hover {
     text-decoration: underline;
     text-decoration-color: var(--accent);
-  }
-
-  .external {
-    display: inline-block;
-    margin-left: 0.3rem;
-    color: var(--soft);
-    vertical-align: -0.1em;
+    text-decoration-thickness: 2px;
   }
 
   .read .title {
@@ -298,7 +278,25 @@
     font-weight: 500;
   }
 
-  /* «Karten»: the picture sits above the text; a small one becomes a thumbnail beside the title. */
+  .summary {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--soft);
+    font-size: var(--text-s);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .read .summary {
+    opacity: 0.8;
+  }
+
+  /* The picture runs to the screen edges above the text; a small one becomes a thumbnail beside the title. */
   .with-image {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -306,19 +304,24 @@
 
   .picture {
     display: block;
-    width: 100%;
-    max-width: 36rem;
+    width: calc(100% + 2 * var(--gutter));
     aspect-ratio: 16 / 9;
-    margin-bottom: 0.7rem;
-    border-radius: var(--radius-s);
+    margin: 0 calc(-1 * var(--gutter)) 0.95rem;
     background: var(--surface-2);
     object-fit: cover;
     user-select: none;
   }
 
+  .read .picture {
+    filter: grayscale(1);
+    opacity: 0.5;
+  }
+
   [data-image='thumb'] {
     grid-template-columns: minmax(0, 1fr) 5.25rem;
-    column-gap: 0.9rem;
+    grid-template-rows: auto 1fr;
+    column-gap: 1rem;
+    padding-top: 0.95rem;
   }
 
   [data-image='thumb'] > * {
@@ -331,104 +334,106 @@
     width: 5.25rem;
     aspect-ratio: 1;
     margin: 0.2rem 0 0;
+    border-radius: 4px;
   }
 
   [data-image='thumb'] .summary {
     grid-column: 1 / -1;
   }
 
-  .read .picture {
-    filter: grayscale(1);
-    opacity: 0.5;
+  /* Heute: the first story opens the reading part with a large picture and headline. */
+  .lead {
+    padding-bottom: 0.4rem;
   }
 
-  .read .summary {
-    opacity: 0.75;
+  .lead .title {
+    margin-block: 0.4rem 0.55rem;
+    font-size: var(--text-lead);
+    line-height: 1.17;
   }
 
-  .summary {
-    margin: 0.35rem 0 0;
-    max-width: 68ch;
-    color: var(--soft);
-    white-space: pre-line;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .lead [data-image='wide'] .picture,
+  .lead [data-image='loading'] .picture {
+    aspect-ratio: 4 / 3;
+    margin-bottom: 1.1rem;
+  }
+
+  /* Heute: the stories below it, with the picture as a square on the right. */
+  .row {
+    margin-inline: var(--gutter);
+    padding: 0.95rem 0 0.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .row .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .row .title {
+    margin: 0;
+  }
+
+  /* Headline first, then source and time with the ⋯ menu at the end of the line. */
+  .row .meta-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    order: 1;
+  }
+
+  .row .meta-line > .icon-button {
+    margin-right: -0.7rem;
+  }
+
+  .row .with-image .meta-line > .icon-button {
+    margin-right: 0;
+  }
+
+  .row .body.with-image {
+    grid-template-columns: minmax(0, 1fr) 5.25rem;
+    grid-template-rows: auto 1fr;
+    column-gap: 1rem;
+    padding: 0;
+  }
+
+  .row .with-image > * {
+    grid-column: 1;
+  }
+
+  .row .with-image .title {
+    grid-row: 1;
+  }
+
+  .row .with-image .meta-line {
+    grid-row: 2;
+    align-self: end;
+  }
+
+  .row .with-image .picture {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    width: 5.25rem;
+    aspect-ratio: 1;
+    margin: 0.2rem 0 0.7rem;
+    border-radius: 4px;
   }
 
   .actions {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.15rem;
-    margin: 0.4rem 0 0 -0.7rem;
+    margin: 0.35rem 0 0 -0.75rem;
   }
 
-  .marked {
-    color: var(--accent-ink);
-  }
-
-  /* Compact (Heute): a card on a shelf, actions as icon buttons at the bottom. */
-  /* position: relative keeps the hidden button labels inside the card, so a swiped-off card cannot widen the page. */
-  .compact {
-    position: relative;
+  .review-actions {
     display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    min-height: 10.5rem;
-    padding: 1rem 1rem 0.5rem;
-    border: 0;
-    border-radius: var(--radius-m);
-    background: var(--surface);
-    scroll-snap-align: start;
+    flex-wrap: wrap;
+    gap: 0 1.4rem;
+    margin-top: 0.2rem;
   }
 
-  .compact .title {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .compact .summary {
-    margin: 0;
-    font-size: var(--step--1);
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-  }
-
-  .compact .external {
-    display: none;
-  }
-
-  .compact .actions {
-    margin: auto -0.4rem 0 auto;
-  }
-
-  .compact .actions :global(.button) {
-    width: 2.75rem;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .compact .actions span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  @media (max-width: 520px) {
-    .actions button:not(.keep-label) span {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
+  @media (min-width: 900px) {
+    .picture {
+      border-radius: var(--radius-m);
     }
   }
 </style>

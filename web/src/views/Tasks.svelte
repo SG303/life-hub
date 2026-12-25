@@ -2,10 +2,12 @@
   import { onDestroy } from 'svelte';
   import AgentItemRow from '../components/AgentItemRow.svelte';
   import Icon from '../components/Icon.svelte';
+  import Sheet from '../components/Sheet.svelte';
   import TaskCreateSheet from '../components/TaskCreateSheet.svelte';
   import TaskItem from '../components/TaskItem.svelte';
   import UndoToast from '../components/UndoToast.svelte';
   import { api, type AgentItem, type Task, type TaskPatch } from '../lib/api';
+  import { nextMonday } from '../lib/dates';
   import { router } from '../lib/router.svelte';
 
   type Status = 'open' | 'done' | 'all';
@@ -23,6 +25,7 @@
   let loaded = $state(false);
   let error = $state('');
   let creating = $state(false);
+  let choosingList = $state(false);
   let openSwipeId = $state<number | null>(null);
   let undo = $state<{ id: number; message: string; onundo: () => Promise<void>; ondismiss?: () => void } | undefined>();
   let undoSeq = 0;
@@ -109,21 +112,20 @@
     router.go('/aufgaben', { replace: true });
   }
 
-  async function swipeToggleDone(task: Task) {
+  /** Saves a change and offers to take it back. */
+  async function changeTask(task: Task, patch: TaskPatch, message: string, revert: TaskPatch) {
     void flushStrike();
     openSwipeId = null;
     error = '';
-    const targetDone = !task.done;
     try {
-      await api.updateTask(task.id, { done: targetDone });
+      await api.updateTask(task.id, patch);
       await load();
-      const token = ++undoSeq;
       undo = {
-        id: token,
-        message: targetDone ? 'Aufgabe erledigt' : 'Aufgabe wieder geöffnet',
+        id: ++undoSeq,
+        message,
         onundo: async () => {
           try {
-            await api.updateTask(task.id, { done: !targetDone });
+            await api.updateTask(task.id, revert);
             await load();
           } catch (e) {
             error = (e as Error).message;
@@ -134,12 +136,41 @@
       error = (e as Error).message;
     }
   }
+
+  function toggleDone(task: Task) {
+    void changeTask(task, { done: !task.done }, task.done ? 'Aufgabe wieder geöffnet' : 'Aufgabe erledigt', { done: task.done });
+  }
+
+  function postpone(task: Task, dueDate: string) {
+    const message = dueDate === nextMonday(today) ? 'Auf Montag verschoben' : 'Auf morgen verschoben';
+    void changeTask(task, { dueDate }, message, { dueDate: task.dueDate });
+  }
+
+  function chooseList(value: string) {
+    category = value;
+    choosingList = false;
+  }
 </script>
 
 <header class="page-head">
   <h1>Aufgaben</h1>
-  <button class="button primary small" type="button" onclick={() => (creating = true)}><Icon name="plus" size={16} />Neue Aufgabe</button>
+  <div class="icons">
+    {#if categories.length}
+      <button
+        class="icon-button"
+        type="button"
+        aria-label="Liste wählen"
+        title="Liste wählen"
+        aria-pressed={category !== ''}
+        onclick={() => (choosingList = true)}
+      >
+        <Icon name="filter" size={22} />
+      </button>
+    {/if}
+  </div>
 </header>
+
+<button class="create" type="button" onclick={() => (creating = true)}><Icon name="plus" size={21} />Neue Aufgabe</button>
 
 <TaskCreateSheet bind:open={creating} {categories} keepCategory oncreated={load} />
 <TaskCreateSheet
@@ -152,25 +183,35 @@
   oncreated={load}
 />
 
-<div class="toolbar filters">
-  <div class="segments" role="group" aria-label="Status">
-    {#each STATUS as option (option.value)}
-      <button type="button" aria-pressed={status === option.value} onclick={() => (status = option.value)}>{option.label}</button>
+<Sheet bind:open={choosingList} title="Liste">
+  <ul class="menu-list">
+    {#each ['', ...categories] as option (option)}
+      <li>
+        <button type="button" aria-pressed={category === option} onclick={() => chooseList(option)}>
+          {option || 'Alle Listen'}
+          {#if category === option}<span class="state"><Icon name="check" size={20} /></span>{/if}
+        </button>
+      </li>
     {/each}
-  </div>
-  {#if categories.length}
-    <label class="visually-hidden" for="category-filter">Liste</label>
-    <select id="category-filter" class="input select" bind:value={category}>
-      <option value="">Alle Listen</option>
-      {#each categories as c (c)}<option value={c}>{c}</option>{/each}
-    </select>
-  {/if}
+  </ul>
+</Sheet>
+
+<div class="tabs" role="group" aria-label="Status">
+  {#each STATUS as option (option.value)}
+    <button type="button" aria-pressed={status === option.value} onclick={() => (status = option.value)}>{option.label}</button>
+  {/each}
 </div>
+
+{#if category}
+  <button class="chip active-filter" type="button" aria-label="{category}, Filter aufheben" onclick={() => (category = '')}>
+    {category}<Icon name="close" size={15} />
+  </button>
+{/if}
 
 {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
 {#if tasks.length}
-  <ul class="sheet swipe-list">
+  <ul class="list bleed">
     {#each tasks as task (task.id)}
       <TaskItem
         {task}
@@ -178,7 +219,8 @@
         {categories}
         swipeOpen={openSwipeId === task.id}
         onswipeopen={(isOpen) => (openSwipeId = isOpen ? task.id : openSwipeId === task.id ? null : openSwipeId)}
-        onswiperight={swipeToggleDone}
+        onswiperight={toggleDone}
+        onpostpone={postpone}
         onchange={load}
       />
     {/each}
@@ -191,12 +233,10 @@
 
 {#if visibleAgent.length}
   <section class="agent" aria-labelledby="h-agent">
-    <div class="agent-head">
-      <h2 id="h-agent">Agent</h2>
-      <p class="meta">Was sich der Agent für dich merkt</p>
-    </div>
+    <div class="section-head"><h2 id="h-agent">Agent</h2></div>
+    <p class="meta note">Was sich der Agent für dich merkt</p>
     {#if openAgent.length}
-      <ul class="sheet">
+      <ul class="list">
         {#each openAgent as item (item.id)}
           <AgentItemRow {item} {today} onconvert={startConvert} onstrike={strike} />
         {/each}
@@ -207,7 +247,7 @@
     {#if closedAgent.length}
       <details class="closed">
         <summary>Abgeschlossen ({closedAgent.length})</summary>
-        <ul class="sheet">
+        <ul class="list">
           {#each closedAgent as item (item.id)}
             <AgentItemRow {item} {today} onconvert={startConvert} onstrike={strike} />
           {/each}
@@ -230,43 +270,27 @@
 {/if}
 
 <style>
-  .filters {
-    margin-bottom: 0.5rem;
+  .active-filter {
+    margin-bottom: 0.6rem;
   }
 
-  .agent {
-    margin-top: 2rem;
-  }
-
-  .agent-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.25rem 0.75rem;
-    margin: 0 0 0.6rem 0.25rem;
-  }
-
-  .agent-head h2,
-  .agent-head p {
-    margin: 0;
-  }
-
-  .closed {
-    margin-top: 0.75rem;
+  .note {
+    margin: 0 0 0.35rem;
   }
 
   .closed summary {
     width: fit-content;
     min-height: 2.75rem;
-    padding: 0.6rem 0.25rem;
+    padding: 0.7rem 0;
     color: var(--soft);
-    font-weight: 600;
+    font-size: 0.875rem;
     cursor: pointer;
   }
 
-  .select {
-    width: auto;
-    min-height: 2.5rem;
-    border-radius: 999px;
+  /* Room to scroll the last rows clear of the floating button. */
+  @media (max-width: 899px) {
+    :global(main):has(.create) {
+      padding-bottom: calc(var(--dock-space) + 4rem + env(safe-area-inset-bottom, 0px));
+    }
   }
 </style>

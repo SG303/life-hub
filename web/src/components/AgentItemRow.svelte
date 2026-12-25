@@ -44,7 +44,7 @@
 
 <!-- Agent-written text: plain interpolation only (escaped), never Markdown or HTML. -->
 <li class="item" class:closed={!open} class:late data-testid="agent-item">
-  <span class="mark" aria-hidden="true"><Icon name="agent" size={16} /></span>
+  <span class="mark" aria-hidden="true"><Icon name="chat" size={20} /></span>
   <div class="body">
     <p class="title">{item.title}</p>
     <p class="meta">
@@ -53,12 +53,12 @@
       {/if}
       {#if outcome}<span class="outcome">{outcome}</span>{/if}
       {#if item.chatId !== null && item.chatTitle !== null}
-        <a class="chat" href="/chat?thread={item.chatId}" onclick={openChat}>Aus Chat «{item.chatTitle}»</a>
+        <a class="text-action" href="/chat?thread={item.chatId}" onclick={openChat}>Aus Chat «{item.chatTitle}»</a>
       {/if}
     </p>
     {#if item.note && open}<p class="note">{item.note}</p>{/if}
   </div>
-  <button class="button quiet menu" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {item.title}">
+  <button class="icon-button menu" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {item.title}">
     <Icon name="more" size={20} />
   </button>
   <Sheet bind:open={menuOpen} title={item.title}>
@@ -78,26 +78,17 @@
 <style>
   .item {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0.25rem 0.85rem;
-    padding: 0.75rem 0;
-    border-top: 1px solid var(--line);
+    grid-template-columns: 1.65rem minmax(0, 1fr) auto;
+    gap: 0 0.95rem;
+    padding: 0.6rem 0;
   }
 
-  /* Not a checkbox: a dashed ring says «kept in mind by the agent», not «yours to tick». */
+  /* Not a checkbox: a speech bubble says «kept in mind by the agent», not «yours to tick». */
   .mark {
     display: grid;
     place-items: center;
-    width: 1.85rem;
-    height: 1.85rem;
-    margin-top: -0.1rem;
-    border: 1.5px dashed var(--accent);
-    border-radius: 50%;
-    color: var(--accent-ink);
-  }
-
-  .closed .mark {
-    border-color: var(--line);
+    width: 1.65rem;
+    height: 1.5rem;
     color: var(--soft);
   }
 
@@ -108,30 +99,27 @@
 
   .title {
     margin: 0;
-    font-size: 1.0625rem;
-    font-weight: 600;
-    line-height: 1.3;
+    font-weight: 500;
+    line-height: 1.36;
     overflow-wrap: anywhere;
   }
 
   .closed .title {
     color: var(--soft);
-    font-weight: 500;
   }
 
   .meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.2rem 0.75rem;
-    margin: 0.15rem 0 0;
+    gap: 0 0.9rem;
+    margin: 0.1rem 0 0;
   }
 
   .meta:empty {
     display: none;
   }
 
-  /* A missed date is noted, not alarmed: warm ink, no badge. */
   .late .date {
     color: var(--warn);
     font-weight: 600;
@@ -141,21 +129,10 @@
     overflow-wrap: anywhere;
   }
 
-  .chat {
-    color: var(--accent-ink);
-    font-weight: 600;
-    text-decoration: none;
-    overflow-wrap: anywhere;
-  }
-
-  .chat:hover,
-  .chat:focus-visible {
-    text-decoration: underline;
-  }
-
   .note {
     margin: 0.35rem 0 0;
     color: var(--soft);
+    font-size: var(--text-s);
     white-space: pre-line;
     overflow-wrap: anywhere;
     max-width: 65ch;
@@ -163,9 +140,6 @@
 
   .menu {
     align-self: start;
-    width: 2.75rem;
-    margin: -0.4rem -0.6rem -0.4rem 0;
-    padding: 0;
-    justify-content: center;
+    margin: -0.55rem -0.7rem -0.55rem 0;
   }
 </style>

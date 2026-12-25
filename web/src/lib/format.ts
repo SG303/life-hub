@@ -17,10 +17,19 @@ export function dueLabel(dueDate: string, today: string): string {
   return new Intl.DateTimeFormat('de-CH', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(civilToUtc(dueDate));
 }
 
-/** Right-hand label of a compact task row: the due date unless it is today, else the list, else nothing. */
-export function compactLabel(dueDate: string | null, category: string | null, today: string): string {
-  if (dueDate && dueDate !== today) return dueLabel(dueDate, today);
-  return category ?? '';
+/**
+ * Line below a task title: the due date (left out on Heute for tasks due today,
+ * where it goes without saying), then the list and where the task came from.
+ */
+export function taskMeta(
+  task: { dueDate: string | null; category: string | null; createdByAgent: boolean },
+  today: string,
+  onToday = false,
+): { due: string; rest: string } {
+  return {
+    due: task.dueDate && !(onToday && task.dueDate === today) ? dueLabel(task.dueDate, today) : '',
+    rest: [task.category, task.createdByAgent ? 'Vom Agenten' : ''].filter(Boolean).join(', '),
+  };
 }
 
 export function isOverdue(dueDate: string | null, today: string): boolean {

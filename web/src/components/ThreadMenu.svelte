@@ -69,7 +69,7 @@
 </script>
 
 {#if view === 'main'}
-  <ul class="actions">
+  <ul class="menu-list">
     <li>
       <button type="button" disabled={busy} onclick={() => update({ pinned: thread.state !== 'pinned' })}>
         <Icon name="pin" />{thread.state === 'pinned' ? 'Nicht mehr anheften' : 'Anheften'}
@@ -78,7 +78,7 @@
     {#if thread.state === 'snoozed'}
       <li>
         <button type="button" disabled={busy} onclick={() => update({ snoozedUntil: null })}>
-          <Icon name="clock" />Aufwecken<span class="hint">schlummert bis {wakeLabel(thread.snoozedUntil!)}</span>
+          <Icon name="clock" />Aufwecken<span class="state">schlummert bis {wakeLabel(thread.snoozedUntil!)}</span>
         </button>
       </li>
     {/if}
@@ -103,8 +103,7 @@
         onclick={() => update({ autoSettle: !thread.autoSettle })}
       >
         <Icon name="refresh" />Automatisch erledigen
-        <span class="hint">{thread.autoSettle ? 'nach 7 Tagen ohne Aktivität' : 'nie'}</span>
-        <span class="switch" aria-hidden="true"></span>
+        <span class="state">{thread.autoSettle ? 'nach 7 Tagen' : 'nie'}</span>
       </button>
     </li>
     <li><button type="button" disabled={busy} onclick={startRename}><Icon name="edit" />Umbenennen</button></li>
@@ -116,7 +115,7 @@
   </ul>
 {:else if view === 'snooze'}
   <p class="lead">Der Chat verschwindet aus «Aktiv» und kommt zur gewählten Zeit zurück.</p>
-  <ul class="actions">
+  <ul class="menu-list">
     {#each presets as preset (preset.label)}
       <li>
         <button type="button" disabled={busy} onclick={() => update({ snoozedUntil: preset.until.toISOString() })}>
@@ -154,88 +153,6 @@
 {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
 <style>
-  .actions {
-    margin: 0 -0.5rem;
-    padding: 0;
-    list-style: none;
-  }
-
-  .actions button {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 0.85rem;
-    width: 100%;
-    min-height: 3rem;
-    padding: 0.5rem;
-    border: 0;
-    border-radius: var(--radius-s);
-    background: none;
-    color: var(--ink);
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .actions button:hover:not(:disabled) {
-    background: var(--accent-wash);
-  }
-
-  .actions button:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
-  .actions button.danger {
-    color: var(--warn);
-  }
-
-  .hint {
-    flex-basis: 100%;
-    padding-left: calc(20px + 0.85rem);
-    color: var(--soft);
-    font-size: var(--step--1);
-    font-weight: 450;
-  }
-
-  .actions [role='switch'] {
-    position: relative;
-    padding-right: 3.5rem;
-  }
-
-  .switch {
-    position: absolute;
-    right: 0.5rem;
-    top: 50%;
-    width: 2.4rem;
-    height: 1.4rem;
-    border-radius: 999px;
-    background: var(--surface-2);
-    box-shadow: inset 0 0 0 1px var(--line);
-    transform: translateY(-50%);
-  }
-
-  .switch::after {
-    content: '';
-    position: absolute;
-    top: 0.2rem;
-    left: 0.2rem;
-    width: 1rem;
-    height: 1rem;
-    border-radius: 50%;
-    background: var(--soft);
-    transition: transform 120ms ease-out;
-  }
-
-  [aria-checked='true'] .switch {
-    background: var(--accent);
-  }
-
-  [aria-checked='true'] .switch::after {
-    background: var(--accent-on);
-    transform: translateX(1rem);
-  }
-
   .lead {
     margin: 0 0 0.75rem;
     color: var(--soft);
@@ -243,7 +160,7 @@
 
   .form {
     display: grid;
-    gap: 0.75rem;
+    gap: 0.85rem;
     margin-top: 0.75rem;
   }
 

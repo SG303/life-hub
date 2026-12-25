@@ -1,22 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { compactLabel, markAllReadLabel } from './format.ts';
+import { markAllReadLabel, taskMeta } from './format.ts';
 
 const today = '2026-11-26';
 
-describe('compactLabel', () => {
+const task = (dueDate: string | null, category: string | null, createdByAgent = false) => ({ dueDate, category, createdByAgent });
+
+describe('taskMeta', () => {
   it('shows the due date for overdue and upcoming tasks', () => {
-    expect(compactLabel('2026-11-24', 'Haushalt', today)).toBe('Seit 2 Tagen');
-    expect(compactLabel('2026-11-27', 'Haushalt', today)).toBe('Morgen');
+    expect(taskMeta(task('2026-11-24', 'Haushalt'), today, true)).toEqual({ due: 'Seit 2 Tagen', rest: 'Haushalt' });
+    expect(taskMeta(task('2026-11-27', null), today)).toEqual({ due: 'Morgen', rest: '' });
   });
 
-  it('shows the list instead of «Heute» for tasks due today', () => {
-    expect(compactLabel(today, 'Admin', today)).toBe('Admin');
+  it('leaves out «Heute» on Heute only', () => {
+    expect(taskMeta(task(today, 'Admin'), today, true)).toEqual({ due: '', rest: 'Admin' });
+    expect(taskMeta(task(today, 'Admin'), today)).toEqual({ due: 'Heute', rest: 'Admin' });
   });
 
-  it('shows the list or nothing for tasks without a due date', () => {
-    expect(compactLabel(null, 'Haushalt', today)).toBe('Haushalt');
-    expect(compactLabel(null, null, today)).toBe('');
-    expect(compactLabel(today, null, today)).toBe('');
+  it('names the agent as origin and is empty for a bare task', () => {
+    expect(taskMeta(task(null, 'Haushalt', true), today)).toEqual({ due: '', rest: 'Haushalt, Vom Agenten' });
+    expect(taskMeta(task(null, null), today)).toEqual({ due: '', rest: '' });
   });
 });
 

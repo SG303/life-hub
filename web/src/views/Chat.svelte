@@ -17,9 +17,11 @@
     sizeError,
     type AttachmentKind,
   } from '../lib/attachments';
+  import { readDraft, writeDraft } from '../lib/chatDrafts';
   import { ago } from '../lib/format';
   import { charts } from '../lib/charts';
   import { renderMarkdown } from '../lib/markdown';
+  import { isHeadline, splitQuestion } from '../lib/question';
   import { streamMarkdown } from '../lib/streamWords';
   import { router } from '../lib/router.svelte';
   import { wakeLabel } from '../lib/snooze';
@@ -33,7 +35,6 @@
   let messages = $state<ChatMessage[]>([]);
   let status = $state<{ configured: boolean; model: string | null; reachable: boolean | null } | undefined>();
   let context = $state<(ChatContext & { title: string; text: string }) | undefined>();
-  let draft = $state('');
   /** Files in the composer: uploading, or uploaded and waiting to be sent with the next message. */
   interface DraftFile {
     key: number;
@@ -87,6 +88,15 @@
   const contextParam = $derived(router.params.get('kontext'));
   /** On phones the conversation replaces the list (full screen, no dock); wide screens show both. */
   const conversationOpen = $derived(Boolean(threadId || contextParam || router.params.has('neu')));
+
+  /** Unsent text is kept per chat, and separately for a new one. */
+  const draftKey = $derived(String(threadId ?? contextParam ?? 'neu'));
+
+  let draft = $derived(readDraft(draftKey));
+
+  function rememberDraft() {
+    writeDraft(draftKey, draft);
+  }
 
   const byNewest = (a: string | null, b: string | null) => (b ?? '').localeCompare(a ?? '');
   const pinned = $derived(threads.filter((t) => t.state === 'pinned'));
@@ -372,6 +382,7 @@
     const ctx = context ? { type: context.type, id: context.id } : undefined;
     let targetId: number | undefined;
     let failure: Error | undefined;
+    writeDraft(draftKey, '');
     try {
       let target = thread;
       if (!target || ctx) {
@@ -420,8 +431,12 @@
     }
     if (failure && (targetId === undefined || targetId === threadId)) {
       error = failure.message;
-      // The message was not taken: give the files back so they can be sent again.
+      // The message was not taken: give text and files back so they can be sent again.
       if (!draftFiles.length) draftFiles = sentFiles;
+      if (!draft) {
+        draft = content;
+        rememberDraft();
+      }
       if (targetId !== undefined) await loadThread(targetId);
     }
   }
@@ -637,13 +652,12 @@
       <a href="/chat?thread={item.id}" onclick={(e) => open(e, `/chat?thread=${item.id}`)}>
         <span class="row-title">{item.title}</span>
         <span class="meta">
-          {#if item.unread}<span class="badge new">Neu</span>{/if}
-          {#if item.woke}<span class="badge">Wieder da</span>{/if}
-          {#if item.startedByAgent}<span class="badge agent">Vom Agenten</span>{/if}
-          <span class:shimmer={item.pending}>{rowMeta(item)}</span>
+          {#if item.unread}<span class="signal">Neu</span>{/if}{item.unread ? ', ' : ''}{#if item.woke}<span class="signal">Wieder da</span>{/if}{item.woke ? ', ' : ''}{item.startedByAgent ? 'Vom Agenten, ' : ''}<span
+            class:shimmer={item.pending}>{rowMeta(item)}</span
+          >
         </span>
       </a>
-      <button class="button quiet icon" type="button" onclick={() => openMenu(item)} aria-label="Aktionen: {item.title}">
+      <button class="icon-button" type="button" onclick={() => openMenu(item)} aria-label="Aktionen: {item.title}">
         <Icon name="more" size={20} />
       </button>
     </div>
@@ -698,39 +712,39 @@
 
 <div class="chat" class:open={conversationOpen}>
   <section class="list-pane" aria-labelledby="h-chat">
-    <header class="list-head">
+    <header class="page-head">
       <h1 id="h-chat">Chat</h1>
       {@render agentBadge(false)}
-      <a class="button primary small" href="/chat?neu" onclick={(e) => open(e, '/chat?neu')}><Icon name="plus" size={16} />Neuer Chat</a>
     </header>
+    <a class="create" href="/chat?neu" onclick={(e) => open(e, '/chat?neu')}><Icon name="plus" size={21} />Neuer Chat</a>
 
     {#if pinned.length}
       <h2 class="group">Angeheftet</h2>
-      <ul class="threads">{#each pinned as item (item.id)}{@render row(item)}{/each}</ul>
+      <ul class="list bleed">{#each pinned as item (item.id)}{@render row(item)}{/each}</ul>
     {/if}
 
     <h2 class="group">Aktiv</h2>
     {#if active.length}
-      <ul class="threads">{#each active as item (item.id)}{@render row(item)}{/each}</ul>
+      <ul class="list bleed">{#each active as item (item.id)}{@render row(item)}{/each}</ul>
     {:else}
       <p class="empty">Keine aktiven Chats.</p>
     {/if}
 
     {#if snoozed.length}
       <button class="shelf" type="button" aria-expanded={showSnoozed} onclick={() => (showSnoozed = !showSnoozed)}>
-        <span class="chevron" aria-hidden="true"></span>Schlummernd <span class="count">{snoozed.length}</span>
+        <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Schlummernd <span class="count">{snoozed.length}</span>
       </button>
       {#if showSnoozed}
-        <ul class="threads">{#each snoozed as item (item.id)}{@render row(item)}{/each}</ul>
+        <ul class="list bleed">{#each snoozed as item (item.id)}{@render row(item)}{/each}</ul>
       {/if}
     {/if}
 
     {#if settled.length}
       <button class="shelf" type="button" aria-expanded={showSettled} onclick={() => (showSettled = !showSettled)}>
-        <span class="chevron" aria-hidden="true"></span>Erledigt <span class="count">{settled.length}</span>
+        <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Erledigt <span class="count">{settled.length}</span>
       </button>
       {#if showSettled}
-        <ul class="threads">{#each settled.slice(0, settledShown) as item (item.id)}{@render row(item)}{/each}</ul>
+        <ul class="list bleed">{#each settled.slice(0, settledShown) as item (item.id)}{@render row(item)}{/each}</ul>
         {#if settled.length > settledShown}
           <button class="button quiet" type="button" onclick={() => (settledShown += SETTLED_PAGE)}>
             Mehr anzeigen ({settled.length - settledShown})
@@ -742,7 +756,7 @@
 
   <section class="conversation" aria-label="Unterhaltung">
     <header class="conv-head">
-      <a class="button quiet icon back" href="/chat" onclick={(e) => open(e, '/chat')} aria-label="Zurück zur Chat-Liste">
+      <a class="icon-button back" href="/chat" onclick={(e) => open(e, '/chat')} aria-label="Zurück zur Chat-Liste">
         <Icon name="back" size={22} />
       </a>
       <div class="conv-title">
@@ -750,7 +764,7 @@
         {@render agentBadge(true)}
       </div>
       {#if thread}
-        <button class="button quiet icon" type="button" onclick={() => openMenu(thread!)} aria-label="Aktionen: {thread.title}">
+        <button class="icon-button" type="button" onclick={() => openMenu(thread!)} aria-label="Aktionen: {thread.title}">
           <Icon name="more" size={20} />
         </button>
       {/if}
@@ -760,22 +774,32 @@
       <div class="log" bind:this={log} onscroll={onLogScroll} data-testid="chat-log">
         {#each messages as message (message.id)}
           {#if message.role === 'user'}
-            {#if message.attachments.length}
-              <ul class="sent-files" class:single={message.attachments.length === 1} aria-label="Anhänge" data-testid="message-attachments">
-                {#each message.attachments as file (file.id)}
-                  <li>{@render attachmentLink(file)}</li>
-                {/each}
-              </ul>
-            {/if}
-            {#if message.content}
-              <div class="message user" data-testid="message-user"><p>{message.content}</p></div>
-            {/if}
+            {@const { question, context: sentContext } = splitQuestion(message.content)}
+            <!-- Your message reads as the headline of the answer below it. -->
+            <div class="turn">
+              {#if question}
+                <div class="message user" class:headline={isHeadline(question)} data-testid="message-user"><p>{question}</p></div>
+              {/if}
+              {#if sentContext}
+                <details class="sent-context">
+                  <summary><span class="chevron" aria-hidden="true"><Icon name="next" size={15} /></span>Mitgesendeter Inhalt</summary>
+                  <pre>{sentContext}</pre>
+                </details>
+              {/if}
+              {#if message.attachments.length}
+                <ul class="sent-files" class:single={message.attachments.length === 1} aria-label="Anhänge" data-testid="message-attachments">
+                  {#each message.attachments as file (file.id)}
+                    <li>{@render attachmentLink(file)}</li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
           {:else if message.role === 'assistant'}
             <div class="message assistant" data-testid="message-assistant" use:charts={message.content}>
               {#if message.toolTrace.length}
                 <details class="tool-trace" data-testid="tool-trace">
                   <summary>
-                    <span class="chevron" aria-hidden="true"></span>
+                    <span class="chevron" aria-hidden="true"><Icon name="next" size={15} /></span>
                     {traceSummary(message.toolTrace)}
                   </summary>
                   <ul class="tool-list">
@@ -797,7 +821,7 @@
             <div class="notice error message-error" role="alert" data-testid="message-error">
               <p>{message.content}</p>
               {#if message === messages.at(-1)}
-                <button class="button" type="button" onclick={retry} disabled={pending}><Icon name="refresh" size={18} />Erneut versuchen</button>
+                <button class="button" type="button" onclick={retry} disabled={pending}>Erneut versuchen</button>
               {/if}
             </div>
           {/if}
@@ -855,7 +879,7 @@
         </div>
         {#if approval.choices.includes('session')}
           <div class="gate-session">
-            <button class="button quiet" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'session')}>
+            <button class="text-action" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'session')}>
               Für diese Sitzung erlauben
             </button>
             <span>Gilt für diese Art Befehl, solange Hermes die Sitzung kennt.</span>
@@ -879,12 +903,12 @@
           <div class="context-head">
             <span>Wird mitgesendet: {context.type === 'task' ? 'Aufgabe' : 'Feed-Eintrag'} «{context.title}»</span>
             <button
-              class="button quiet icon"
+              class="icon-button"
               type="button"
               aria-label="Kontext entfernen"
               onclick={() => router.go(thread ? `/chat?thread=${thread.id}` : '/chat?neu', { replace: true })}
             >
-              <Icon name="close" size={16} />
+              <Icon name="close" size={18} />
             </button>
           </div>
           <pre>{context.text}</pre>
@@ -920,7 +944,7 @@
           data-testid="file-input"
         />
         <button
-          class="button quiet attach"
+          class="icon-button"
           type="button"
           aria-label="Foto oder Datei anhängen"
           disabled={draftFiles.length >= MAX_ATTACHMENTS}
@@ -935,17 +959,18 @@
           bind:this={composer}
           bind:value={draft}
           onkeydown={keydown}
+          oninput={rememberDraft}
           onpaste={paste}
           maxlength="8000"
           rows="1"
-          placeholder={context ? 'Was möchtest du dazu wissen?' : 'Nachricht an den Agenten'}
+          placeholder={context ? 'Was möchtest du wissen?' : 'Nachricht'}
         ></textarea>
         {#if pending}
-          <button class="button primary send" type="button" onclick={cancel} disabled={!thread?.pending} aria-label="Antwort abbrechen">
+          <button class="send" type="button" onclick={cancel} disabled={!thread?.pending} aria-label="Antwort abbrechen">
             <Icon name="stop" size={20} />
           </button>
         {:else}
-          <button class="button primary send" type="submit" disabled={!canSend} aria-label="Senden">
+          <button class="send" type="submit" disabled={!canSend} aria-label="Senden">
             <Icon name="send" size={20} />
           </button>
         {/if}
@@ -965,24 +990,12 @@
 {/if}
 
 <style>
-  .list-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 0.85rem;
-    margin: 0.5rem 0 1rem;
-  }
-
-  .list-head .small {
-    margin-left: auto;
-  }
-
   .agent-status {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.5rem;
     color: var(--soft);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   /*
@@ -995,8 +1008,8 @@
   .dot {
     position: relative;
     flex: none;
-    width: 0.55rem;
-    height: 0.55rem;
+    width: 0.5rem;
+    height: 0.5rem;
     border-radius: 50%;
     box-shadow: inset 0 0 0 2px var(--warn);
     transition: box-shadow 0.45s ease;
@@ -1099,29 +1112,26 @@
   }
 
   .group {
-    margin: 1.25rem 0 0.4rem;
+    margin: 1.4rem 0 0;
     color: var(--soft);
-    font-size: var(--step-0);
-    font-weight: 650;
+    font-size: var(--text-s);
+    font-weight: 400;
+    letter-spacing: 0;
   }
 
-  .threads {
-    margin: 0;
-    padding: 0.2rem 0;
-    border-radius: var(--radius-l);
-    background: var(--surface);
-    list-style: none;
-    overflow: hidden;
+  .page-head + .create + .group {
+    margin-top: 0;
   }
 
   .row {
     display: flex;
     align-items: center;
-    padding: 0 0.5rem;
+    margin-inline: var(--gutter);
+    border-bottom: 1px solid var(--line);
   }
 
-  .row.current a {
-    color: var(--accent-ink);
+  .row > .icon-button {
+    margin-right: -0.7rem;
   }
 
   .row a {
@@ -1129,79 +1139,60 @@
     min-width: 0;
     display: grid;
     gap: 0.1rem;
-    padding: 0.7rem 0.6rem;
-    color: var(--ink);
+    padding: 0.85rem 0;
     text-decoration: none;
   }
 
   .row-title {
+    font-weight: 500;
+    line-height: 1.36;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+
+  .row.current .row-title,
+  .signal {
+    color: var(--accent);
     font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .badge {
-    margin-right: 0.35rem;
-    padding: 0.05rem 0.45rem;
-    border-radius: 999px;
-    background: var(--accent-wash);
-    color: var(--accent-ink);
-    font-weight: 650;
-  }
-
-  .badge.new {
-    background: var(--badge);
-    color: var(--badge-ink);
-  }
-
-  .badge.agent {
-    background: var(--surface-2);
-    color: var(--soft);
-    font-weight: 600;
-  }
-
-  .icon {
-    justify-content: center;
-    width: 2.75rem;
-    padding: 0;
   }
 
   .shelf {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.6rem;
     width: 100%;
-    margin: 1.25rem 0 0.4rem;
-    padding: 0.25rem 0;
+    min-height: 3.25rem;
+    padding: 0;
     border: 0;
+    border-bottom: 1px solid var(--line);
     background: none;
     color: var(--soft);
-    font-weight: 650;
+    font-size: 0.875rem;
     cursor: pointer;
   }
 
+  .list + .shelf,
+  .empty + .shelf {
+    margin-top: 1.25rem;
+  }
+
   .chevron {
-    width: 0.5rem;
-    height: 0.5rem;
-    border-right: 2px solid currentColor;
-    border-bottom: 2px solid currentColor;
-    transform: rotate(-45deg);
+    display: inline-flex;
     transition: transform 120ms ease-out;
   }
 
-  .shelf[aria-expanded='true'] .chevron {
-    transform: rotate(45deg);
-  }
-
-  .count {
-    font-weight: 450;
+  .shelf[aria-expanded='true'] .chevron,
+  details[open] > summary .chevron {
+    transform: rotate(90deg);
   }
 
   .conversation {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
     min-width: 0;
   }
 
@@ -1209,12 +1200,9 @@
     display: flex;
     align-items: center;
     gap: 0.25rem;
-    padding-bottom: 0.4rem;
+    min-height: 3.75rem;
+    padding: 0.3rem 0.5rem;
     border-bottom: 1px solid var(--line);
-  }
-
-  .back {
-    margin-left: -0.6rem;
   }
 
   .conv-title {
@@ -1225,8 +1213,7 @@
   .conv-title .title {
     margin: 0;
     overflow: hidden;
-    font-size: 1.125rem;
-    font-weight: 700;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -1242,11 +1229,12 @@
   .log {
     flex: 1;
     display: grid;
-    gap: 0.9rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
     align-content: start;
     min-height: 0;
     overflow-y: auto;
-    padding: 0.5rem 0.1rem;
+    padding: 1.5rem var(--gutter) 2rem;
   }
 
   /* «Neuster Text»: shown while part of the conversation lies below the visible area. */
@@ -1258,54 +1246,90 @@
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    min-height: 2.5rem;
-    padding: 0.3rem 0.9rem 0.3rem 0.75rem;
+    min-height: 2.75rem;
+    padding: 0.3rem 1rem 0.3rem 0.8rem;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 12px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: var(--shadow);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
     font-weight: 600;
     cursor: pointer;
   }
 
   .jump :global(svg) {
-    color: var(--accent-ink);
+    color: var(--accent);
   }
 
   .message {
-    max-width: min(46rem, 92%);
+    max-width: 46rem;
     overflow-wrap: anywhere;
   }
 
-  .message.user {
-    justify-self: end;
-    padding: 0.6rem 0.9rem;
-    border-radius: var(--radius-m) var(--radius-m) 4px var(--radius-m);
-    background: var(--accent);
-    color: var(--accent-on);
+  /* No bubbles: a question opens a section, the reply is its article. */
+  .turn {
+    display: grid;
+    gap: 0.5rem;
+    max-width: 46rem;
+  }
+
+  .turn:not(:first-child) {
+    margin-top: 1.35rem;
+    padding-top: 1.6rem;
+    border-top: 1px solid var(--line);
   }
 
   .message.user p {
     margin: 0;
+    font-weight: 600;
     white-space: pre-wrap;
   }
 
+  .message.user.headline p {
+    font-size: 1.3125rem;
+    letter-spacing: -0.04em;
+    line-height: 1.24;
+  }
+
+  .sent-context summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    color: var(--soft);
+    font-size: var(--text-s);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .sent-context summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .sent-context pre {
+    margin: 0;
+    padding: 0.75rem 0.85rem;
+    max-height: 14rem;
+    overflow: auto;
+    border-radius: var(--radius-s);
+    background: var(--surface);
+    color: var(--soft);
+    font-family: var(--font);
+    font-size: var(--text-s);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .message.assistant {
-    justify-self: start;
-    padding: 0.1rem 0 0.1rem 0.9rem;
-    border-left: 3px solid var(--line);
+    font-size: 0.9375rem;
+    line-height: 1.62;
   }
 
   .message.assistant .incomplete {
     margin: 0.4rem 0 0;
     color: var(--soft);
-    font-size: 0.85rem;
-  }
-
-  .message.assistant.streaming {
-    border-left-color: var(--accent);
+    font-size: var(--text-s);
   }
 
   /* Soft streaming («Wortweise»): new words fade in (lib/streamWords.ts) and a thin olive line marks where the agent writes. */
@@ -1363,61 +1387,48 @@
   }
 
   .tool-trace {
-    margin: 0 0 0.45rem;
     color: var(--soft);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   .tool-trace summary {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
-    padding: 0.15rem 0;
+    gap: 0.5rem;
+    min-height: 2.5rem;
     cursor: pointer;
     list-style: none;
-    font-weight: 550;
   }
 
   .tool-trace summary::-webkit-details-marker {
     display: none;
   }
 
-  .tool-trace summary .chevron {
-    width: 0.4rem;
-    height: 0.4rem;
-  }
-
-  .tool-trace[open] > summary .chevron {
-    transform: rotate(45deg);
-  }
-
   .tool-list {
     display: grid;
-    gap: 0.25rem;
-    margin: 0.35rem 0 0;
+    gap: 0.35rem;
+    margin: 0 0 0.75rem;
     padding: 0;
     list-style: none;
     color: var(--soft);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   .tool-list.live {
     margin: 0;
-    padding: 0.35rem 0.7rem;
-    border-radius: var(--radius-s);
-    background: var(--surface);
+    padding: 0;
   }
 
   .tool-step {
     display: flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.75rem;
   }
 
   .step-dot {
     flex: none;
-    width: 0.45rem;
-    height: 0.45rem;
+    width: 0.4rem;
+    height: 0.4rem;
     border-radius: 50%;
     background: var(--accent);
   }
@@ -1445,19 +1456,73 @@
   }
 
   .message.assistant :global(p) {
-    margin: 0.4rem 0;
+    margin: 0.85rem 0;
+  }
+
+  .message.assistant > :global(:first-child),
+  .message.assistant > :global(details + *) {
+    margin-top: 0;
+  }
+
+  .message.assistant :global(:is(h1, h2, h3, h4, h5, h6)) {
+    margin: 1.6rem 0 0.5rem;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+
+  .message.assistant :global(:is(ul, ol)) {
+    margin: 0.6rem 0;
+    padding-left: 1.7rem;
+  }
+
+  .message.assistant :global(li) {
+    padding: 0.15rem 0;
+  }
+
+  .message.assistant :global(li)::marker {
+    color: var(--accent);
+  }
+
+  .message.assistant :global(ul > li)::marker {
+    content: '–  ';
+  }
+
+  .message.assistant :global(a) {
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+  }
+
+  .message.assistant :global(:is(code, pre)) {
+    font-family: var(--font);
+    font-size: 0.875rem;
+  }
+
+  .message.assistant :global(:not(pre) > code) {
+    padding: 0.1rem 0.3rem;
+    border-radius: 4px;
+    background: var(--surface-2);
+  }
+
+  .message.assistant :global(hr) {
+    margin: 1.4rem 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .message.assistant :global(blockquote) {
+    margin: 0.85rem 0;
+    padding-left: 1.4rem;
+    color: var(--soft);
   }
 
   .message.assistant :global(pre) {
     overflow-x: auto;
-    padding: 0.6rem;
+    padding: 0.75rem 0.85rem;
     border-radius: var(--radius-s);
     background: var(--surface);
-  }
-
-  /* Charts and tables need the full message width (a shrink-to-fit bubble would squeeze them). */
-  .message.assistant:has(:global(.chart-block, .table-wrap)) {
-    width: min(46rem, 92%);
+    line-height: 1.5;
   }
 
   .message.assistant :global(.table-wrap) {
@@ -1476,8 +1541,7 @@
   .message.assistant :global(table) {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.875rem;
-    font-variant-numeric: tabular-nums;
+    font-size: var(--text-s);
   }
 
   .message.assistant :global(:is(th, td)) {
@@ -1535,13 +1599,17 @@
   /* An open approval sits between the conversation and the composer, so a long reply never hides it. */
   .gate {
     display: grid;
-    gap: 0.55rem;
-    margin-bottom: 0.5rem;
-    padding: 0.8rem 0.9rem 0.85rem;
-    border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
-    border-left: 4px solid var(--warn);
-    border-radius: var(--radius-s);
-    background: color-mix(in srgb, var(--warn-wash) 100%, var(--surface));
+    gap: 0.6rem;
+    max-height: 70dvh;
+    overflow-y: auto;
+    padding: 1.1rem var(--gutter) 0.4rem;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  /* One panel with the composer below it. */
+  .gate + .composer {
+    border-top: 0;
   }
 
   .gate-head {
@@ -1553,21 +1621,21 @@
 
   .gate h2 {
     margin: 0;
-    font-size: var(--step-0);
-    font-weight: 650;
+    font-size: var(--text-row);
+    line-height: 1.3;
   }
 
   .gate-count {
     flex: none;
     color: var(--soft);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   .gate-why,
   .gate-note,
   .gate-status {
     margin: 0;
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   .gate-why {
@@ -1583,11 +1651,11 @@
     margin: 0;
     max-height: 9.5rem;
     overflow: auto;
-    padding: 0.55rem 0.7rem;
-    border-radius: 8px;
+    padding: 0.75rem 0.85rem;
+    border-radius: var(--radius-s);
     background: var(--bg);
-    font-family: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
-    font-size: 0.8125rem;
+    font-family: var(--font);
+    font-size: var(--text-s);
     line-height: 1.45;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -1601,24 +1669,14 @@
   }
 
   .gate-actions .button {
-    justify-content: center;
     padding-inline: 0.5rem;
-    white-space: nowrap;
-    background: var(--surface);
   }
 
   .gate-session {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.1rem 0.5rem;
-    font-size: var(--step--1);
+    display: grid;
+    justify-items: start;
+    font-size: var(--text-s);
     color: var(--soft);
-  }
-
-  .gate-session .button {
-    margin-left: -0.7rem;
-    color: var(--ink);
   }
 
   .gate-status {
@@ -1627,41 +1685,59 @@
 
   .composer {
     display: grid;
-    gap: 0.5rem;
-    padding: 0.5rem;
-    border-radius: var(--radius-l);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.4rem;
+    padding: 0.5rem 0.6rem calc(0.6rem + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line);
     background: var(--surface);
   }
 
   .input-row {
     display: flex;
     align-items: flex-end;
-    gap: 0.5rem;
+    gap: 0.25rem;
+  }
+
+  .input-row .icon-button {
+    height: 3rem;
   }
 
   .input-row textarea {
     flex: 1;
-    min-height: 2.75rem;
+    min-height: 3rem;
     max-height: 9rem;
+    padding: 0.7rem 0.25rem;
     border: 0;
-    border-radius: var(--radius-m);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
     resize: none;
     field-sizing: content;
   }
 
-  .send {
-    flex: none;
-    justify-content: center;
-    width: 2.75rem;
-    padding: 0;
+  .input-row textarea::placeholder {
+    color: var(--soft);
+    opacity: 1;
   }
 
-  .attach {
+  .send {
+    display: grid;
     flex: none;
-    justify-content: center;
-    width: 2.75rem;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
     padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--fill);
+    color: var(--fill-on);
+    cursor: pointer;
+  }
+
+  .send:disabled {
+    background: var(--surface-2);
     color: var(--soft);
+    cursor: default;
   }
 
   .composer.dragging {
@@ -1669,28 +1745,17 @@
     outline-offset: -2px;
   }
 
-  /* Files sent with a message sit above its bubble, right-aligned like the bubble itself. */
   .sent-files {
-    justify-self: end;
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.35rem;
-    width: fit-content;
-    max-width: min(24rem, 88%);
+    gap: 0.5rem;
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  /* Files and the text of the same message read as one group. */
-  .sent-files:has(+ .message.user) {
-    margin-bottom: -0.55rem;
-  }
-
   .file-link {
     display: block;
-    color: var(--ink);
     text-decoration: none;
   }
 
@@ -1698,7 +1763,7 @@
     display: block;
     width: 7.5rem;
     height: 7.5rem;
-    border-radius: var(--radius-m);
+    border-radius: var(--radius-s);
     background: var(--surface-2);
     object-fit: cover;
   }
@@ -1719,11 +1784,10 @@
     display: flex;
     align-items: center;
     gap: 0.6rem;
-    max-width: 15rem;
-    padding: 0.5rem 0.75rem 0.5rem 0.5rem;
+    max-width: 17rem;
+    padding: 0.5rem 0.85rem 0.5rem 0.5rem;
     border: 1px solid var(--line);
-    border-radius: var(--radius-m);
-    background: var(--surface);
+    border-radius: var(--radius-s);
   }
 
   .file-type {
@@ -1732,11 +1796,11 @@
     place-items: center;
     width: 2.5rem;
     height: 2.5rem;
-    border-radius: var(--radius-s);
-    background: var(--accent-wash);
-    color: var(--accent-ink);
-    font-size: 0.7rem;
-    font-weight: 750;
+    border-radius: 5px;
+    background: var(--surface-2);
+    color: var(--soft);
+    font-size: var(--text-xs);
+    font-weight: 600;
   }
 
   .file-text {
@@ -1754,7 +1818,7 @@
 
   .file-meta {
     color: var(--soft);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   .draft-files {
@@ -1832,8 +1896,8 @@
   }
 
   .context {
-    border-left: 3px solid var(--accent);
-    padding: 0.25rem 0 0 0.75rem;
+    padding: 0 0.4rem 0.5rem 0.65rem;
+    border-bottom: 1px solid var(--line);
   }
 
   .context-head {
@@ -1841,17 +1905,19 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    font-size: var(--text-s);
     font-weight: 600;
   }
 
   .context pre {
-    margin: 0.25rem 0 0;
-    max-height: 9rem;
+    margin: 0;
+    max-height: 7rem;
     overflow: auto;
     font-family: var(--font);
-    font-size: var(--step--1);
+    font-size: 0.75rem;
     color: var(--soft);
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   /* Phones: the list, or one conversation filling the screen with the composer at the bottom. */
@@ -1865,8 +1931,16 @@
       position: fixed;
       inset: 0;
       z-index: 6;
-      padding: calc(0.5rem + env(safe-area-inset-top, 0px)) 1rem calc(0.6rem + env(safe-area-inset-bottom, 0px));
+      padding-top: env(safe-area-inset-top, 0px);
       background: var(--bg);
+    }
+
+    .conversation > .notice {
+      margin: 0.5rem var(--gutter);
+    }
+
+    :global(main):has(.chat:not(.open)) {
+      padding-bottom: calc(var(--dock-space) + 4rem + env(safe-area-inset-bottom, 0px));
     }
   }
 
@@ -1874,20 +1948,32 @@
   @media (min-width: 900px) {
     .chat {
       display: grid;
-      grid-template-columns: 20rem minmax(0, 1fr);
-      gap: 2rem;
+      grid-template-columns: 21rem minmax(0, 1fr);
+      gap: 2.5rem;
       align-items: start;
     }
 
     .list-pane {
-      max-height: calc(100dvh - var(--dock-space) - 2rem);
+      max-height: calc(100dvh - var(--dock-height) - 2.5rem);
       overflow-y: auto;
+      padding-right: 1.25rem;
+    }
+
+    .create {
+      margin-bottom: 1.25rem;
     }
 
     .conversation {
       position: sticky;
-      top: 1.75rem;
-      height: calc(100dvh - var(--dock-space) - 2.5rem);
+      top: 1.5rem;
+      height: calc(100dvh - var(--dock-height) - 2.5rem);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-m);
+      overflow: hidden;
+    }
+
+    .conv-title {
+      padding-left: 0.75rem;
     }
 
     .back {

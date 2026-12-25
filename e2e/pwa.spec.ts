@@ -91,6 +91,15 @@ test('Darstellung under Mehr pins light or dark on this device and survives a re
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
+  // «Schriftgrösse» scales the whole app and is stored the same way.
+  const rootSize = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  expect(await rootSize()).toBe(16);
+  await page.getByRole('group', { name: 'Schriftgrösse' }).getByRole('button', { name: 'Gross' }).click();
+  await page.reload();
+  expect(await rootSize()).toBe(18);
+  await page.getByRole('group', { name: 'Schriftgrösse' }).getByRole('button', { name: 'Normal' }).click();
+  expect(await rootSize()).toBe(16);
+
   await choice.getByRole('button', { name: 'System' }).click();
   await expect(page.locator('html')).not.toHaveAttribute('data-theme', /./);
   expect(await background()).toBe(light);

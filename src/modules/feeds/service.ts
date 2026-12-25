@@ -538,11 +538,11 @@ export class FeedService {
   }
 
   /**
-   * Refreshes all sources (or only those not attempted within the refresh
-   * interval). Single-flight: concurrent calls never overlap; a call made while
+   * Refreshes all sources, or only those not attempted within the refresh
+   * interval (`onlyDue`) or within `maxAgeMs`. Single-flight: concurrent calls never overlap; a call made while
    * a run is active waits for one trailing run.
    */
-  refreshAll(options: { onlyDue?: boolean; now?: Date } = {}): Promise<RefreshResult> {
+  refreshAll(options: { onlyDue?: boolean; maxAgeMs?: number; now?: Date } = {}): Promise<RefreshResult> {
     if (this.running) {
       this.queued ??= this.running.then(() => {
         this.queued = undefined;
@@ -560,11 +560,18 @@ export class FeedService {
     return this.running !== undefined;
   }
 
-  private async runRefresh({ onlyDue = false, now = new Date() }: { onlyDue?: boolean; now?: Date }): Promise<RefreshResult> {
-    const cutoff = new Date(now.getTime() - this.config.refreshIntervalMs).toISOString();
+  private async runRefresh({
+    onlyDue = false,
+    maxAgeMs = onlyDue ? this.config.refreshIntervalMs : undefined,
+    now = new Date(),
+  }: {
+    onlyDue?: boolean;
+    maxAgeMs?: number;
+    now?: Date;
+  }): Promise<RefreshResult> {
     const rows = (
-      onlyDue
-        ? this.db.prepare('SELECT id, url FROM feed_sources WHERE last_attempt_at IS NULL OR last_attempt_at <= ?').all(cutoff)
+      maxAgeMs !== undefined
+        ? this.db.prepare('SELECT id, url FROM feed_sources WHERE last_attempt_at IS NULL OR last_attempt_at <= ?').all(new Date(now.getTime() - maxAgeMs).toISOString())
         : this.db.prepare('SELECT id, url FROM feed_sources').all()
     ) as { id: number; url: string }[];
 

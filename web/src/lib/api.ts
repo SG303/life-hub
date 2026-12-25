@@ -256,7 +256,9 @@ export const api = {
     request<FeedSource>('PATCH', `/feeds/sources/${id}`, patch),
   deleteSource: (id: number) => request<void>('DELETE', `/feeds/sources/${id}`),
   importOpml: (opml: string) => request<{ added: number; skipped: number; invalid: number }>('POST', '/feeds/opml', { opml }),
-  refresh: () => request<{ refreshed: number; failed: number; newItems: number }>('POST', '/feeds/refresh', {}),
+  /** Fetches all sources, or with `maxAgeSeconds` only those not fetched within that time. */
+  refresh: (maxAgeSeconds?: number) =>
+    request<{ refreshed: number; failed: number; newItems: number }>('POST', '/feeds/refresh', { maxAgeSeconds }),
   items: (filter: { type?: FeedType; unread?: boolean; bookmarked?: boolean; expired?: boolean; limit?: number; offset?: number }) =>
     request<{ items: FeedItem[]; total: number }>('GET', `/feeds/items${query(filter)}`),
   updateItem: (id: number, state: ItemStatePatch) => request<FeedItem>('PATCH', `/feeds/items/${id}`, state),

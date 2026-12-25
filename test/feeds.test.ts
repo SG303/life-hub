@@ -382,6 +382,20 @@ describe('scheduler', () => {
     await feeds.refreshAll({ onlyDue: true });
     expect(fetcher.calls).toEqual([NEWS]);
   });
+
+  it('skips sources tried within the maximum age when the app is opened', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-24T10:00:00Z'));
+    const { feeds, fetcher } = service({ [NEWS]: newsRss(1) });
+    await feeds.addSource({ url: NEWS });
+    fetcher.calls.length = 0;
+    vi.setSystemTime(new Date(Date.now() + 4 * 60_000));
+    await feeds.refreshAll({ maxAgeMs: 5 * 60_000 });
+    expect(fetcher.calls).toEqual([]);
+    vi.setSystemTime(new Date(Date.now() + 2 * 60_000));
+    await feeds.refreshAll({ maxAgeMs: 5 * 60_000 });
+    expect(fetcher.calls).toEqual([NEWS]);
+  });
 });
 
 describe('expiring bookmarks', () => {
