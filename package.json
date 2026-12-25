@@ -1,6 +1,6 @@
 {
   "name": "life-hub",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "private": true,
   "description": "Personal self-hosted daily cockpit for tasks, feeds and a swappable AI agent",
   "license": "MIT",
@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@fontsource-variable/bricolage-grotesque": "5.3.2",
+    "@fontsource-variable/jetbrains-mono": "6.0.0",
     "@playwright/test": "1.66.0",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/markdown-it": "14.2.0",

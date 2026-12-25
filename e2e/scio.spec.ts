@@ -25,7 +25,7 @@ test('connects Scio under Mehr and shows due decks as a shelf in Heute', async (
 
   await nav(page, 'Heute');
   const shelf = page.getByTestId('scio-shelf');
-  await expect(shelf.getByRole('heading', { name: /Lernen/ })).toContainText('23 fällig · 12/20 heute');
+  await expect(shelf).toContainText('23 fällig, 12/20 heute');
   const decks = shelf.getByTestId('scio-deck');
   await expect(decks).toHaveCount(3); // Genetik has nothing due
   await expect(decks.first()).toContainText('Zellbiologie');

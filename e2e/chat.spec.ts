@@ -109,6 +109,27 @@ test('Agent fragen on a task and a feed item; the agent reads live data over MCP
   expect(foreign).toEqual([]);
 });
 
+test('an unsent message survives switching chats, views and a reload', async ({ page, request }, info) => {
+  const tag = `${info.project.name}-${Date.now()}`;
+  const client = api(request);
+  const other = await client.post<{ id: number }>('/chat/threads', {});
+  await client.post(`/chat/threads/${other.id}/messages`, { content: `Entwurf ${tag}` });
+
+  await page.goto(`/chat?thread=${other.id}`);
+  const composer = page.getByLabel('Nachricht');
+  await composer.fill('Halb fertig');
+  await page.goto('/chat?neu');
+  await expect(composer).toHaveValue('');
+  await page.goto(`/chat?thread=${other.id}`);
+  await expect(composer).toHaveValue('Halb fertig');
+  await page.getByRole('button', { name: 'Senden' }).click();
+  await expect(composer).toHaveValue('');
+  await expect(page.getByTestId('message-user').last()).toHaveText('Halb fertig');
+  await page.reload();
+  await expect(page.getByTestId('message-user').last()).toHaveText('Halb fertig');
+  await expect(composer).toHaveValue('');
+});
+
 test('a reply that arrives after switching chats stays in its own chat', async ({ page, request }, info) => {
   const tag = `${info.project.name}-${Date.now()}`;
   const client = api(request);
@@ -466,8 +487,7 @@ test('an external agent starts a chat over MCP: marked «Vom Agenten» and «Neu
   await expect(dockBadge).toHaveText('1');
   await nav(page, 'Chat');
   const row = page.getByRole('link', { name: new RegExp(`Morgen-Briefing ${tag}`) });
-  await expect(row).toContainText('Neu');
-  await expect(row).toContainText('Vom Agenten');
+  await expect(row).toContainText('Neu, Vom Agenten, gerade eben');
 
   // Opening the chat acknowledges it: «Neu» and the count on the Chat button disappear.
   await row.click();

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-25
+
+### Added
+
+- The feeds are fetched automatically when Life Hub is opened or returns to the foreground (sources fetched within the last 5 minutes are skipped). **Heute** updates by itself; **Feeds** shows new entries right away at the top of the list and otherwise offers them with a button, so the list never jumps while you read.
+- **Heute**: swipe a task left to move it to **Morgen** or **Nächste Woche**, or right to tick it off; swipe a feed entry right to mark it read or left for **Merken** and **Aufgabe**. All with Undo where something disappears.
+- **Aufgaben**: **Auf morgen verschieben** and **Auf nächste Woche verschieben** in the **⋯** menu, and one-tap due dates (**Heute**, **Morgen**, **Montag**) when creating or editing a task.
+- **Chat**: an unsent message is kept per chat on this device, also after switching views or closing the app (text only, no attachments).
+- **Mehr → Darstellung**: **Schriftgrösse** (Klein, Normal, Gross), per device.
+
+### Changed
+
+- New look, designed for phones first: one monospace typeface (JetBrains Mono), graphite surfaces, near-white or near-black buttons and olive only for small signals. Lists are separated by hairlines instead of sitting in cards.
+- **Heute** reads like a magazine: a large lead story with its picture, further stories with thumbnails, due flashcards as big numbers. Upcoming tasks moved to the end.
+- **Chat**: no speech bubbles; your message is the headline and the reply the article below it. What **Agent fragen** sent along is folded away.
+- The dock is attached to the bottom edge, and **Chat** is a normal entry with a speech bubble (a long press still starts a new chat). **Neue Aufgabe** and **Neuer Chat** float in thumb reach above it.
+- **Feeds**: unread, bookmarked, Karten/Liste and **Neue Quelle** moved behind the filter button; an active filter stays visible above the list. The view keeps its filter and place when you come back.
+- **Mehr**: editing and removing a source moved into its **⋯** menu.
+- App icon and home-screen shortcuts in the new colours.
+
 ## [0.27.0] - 2026-12-07
 
 ### Added
@@ -265,7 +285,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/SG303/life-hub/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/SG303/life-hub/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/SG303/life-hub/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/SG303/life-hub/compare/v0.25.0...v0.26.0

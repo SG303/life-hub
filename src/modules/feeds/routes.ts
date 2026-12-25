@@ -31,6 +31,15 @@ function bookmarkExpiryPatch(value: unknown): ItemStatePatch['bookmarkExpiry'] {
   throw new HttpError(400, 'invalid_field', 'Ungültiges Feld «Ablaufdatum».');
 }
 
+/** Optional: skip sources tried within this many seconds (sent when the app is opened). */
+function refreshMaxAge(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 86_400) {
+    throw new HttpError(400, 'invalid_field', 'Ungültiges Feld «Höchstalter».');
+  }
+  return value * 1000;
+}
+
 export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
   return new Router()
     .get('/settings', () => feeds.getBookmarkSettings())
@@ -66,7 +75,7 @@ export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
       if (result.added > 0) void feeds.refreshAll({ onlyDue: true });
       return result;
     })
-    .post('/refresh', () => feeds.refreshAll())
+    .post('/refresh', ({ body }) => feeds.refreshAll({ maxAgeMs: refreshMaxAge(input.object(body ?? {}).maxAgeSeconds) }))
     .get('/items', ({ query }) => {
       const source = query.get('source');
       const offset = Number(query.get('offset') ?? 0);

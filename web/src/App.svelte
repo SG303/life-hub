@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Icon from './components/Icon.svelte';
+  import { refreshFeedsOnOpen } from './lib/feedRefresh.svelte';
   import { NAV, router } from './lib/router.svelte';
   import { refreshUnreadChats, unreadChats } from './lib/unreadChats.svelte';
   import Chat from './views/Chat.svelte';
@@ -17,14 +19,18 @@
   });
 
   // Chats the agent started: counted on every view change and when the app comes back to the foreground.
+  // The feeds are fetched when the app opens and when it comes back.
   $effect(() => {
     void router.path;
     void refreshUnreadChats();
   });
-  $effect(() => {
+  onMount(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void refreshUnreadChats();
+      if (document.visibilityState !== 'visible') return;
+      void refreshUnreadChats();
+      void refreshFeedsOnOpen();
     };
+    void refreshFeedsOnOpen();
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   });
@@ -40,7 +46,7 @@
     router.go(path);
   }
 
-  // Long press on the agent button: a new chat right away. A short tap still opens the list.
+  // Long press on «Chat»: a new chat right away. A short tap still opens the list.
   const LONG_PRESS_MS = 500;
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let pressStart = { x: 0, y: 0 };
@@ -83,7 +89,7 @@
 
 <a class="skip" href="#inhalt">Zum Inhalt springen</a>
 
-<main id="inhalt" tabindex="-1">
+<main id="inhalt" tabindex="-1" class:narrow={current.path !== '/' && current.path !== '/chat'}>
   {#if current.path === '/'}
     <Today />
   {:else if current.path === '/aufgaben'}
@@ -97,12 +103,12 @@
   {/if}
 </main>
 
-<!-- Floating dock on every screen size; the agent (Chat) sits in the middle. -->
+<!-- The dock is attached to the bottom edge; Chat sits in the middle and opens a new chat on a long press. -->
 <nav class="dock" class:chat-open={chatOpen} aria-label="Hauptnavigation">
   {#each NAV as entry (entry.path)}
     <a
       href={entry.path}
-      class:agent={entry.path === '/chat'}
+      class:chat={entry.path === '/chat'}
       aria-current={entry.path === current.path ? 'page' : undefined}
       draggable={entry.path === '/chat' ? false : undefined}
       onclick={(e) => navigate(e, entry.path)}
@@ -114,11 +120,13 @@
       oncontextmenu={entry.path === '/chat' ? (e) => e.preventDefault() : undefined}
       aria-describedby={entry.path === '/chat' && unreadChats.count > 0 ? 'chat-unread-label' : undefined}
     >
-      <Icon name={entry.icon} size={entry.path === '/chat' ? 28 : 22} />
-      <span class:visually-hidden={entry.path === '/chat'}>{entry.label}</span>
-      {#if entry.path === '/chat' && unreadChats.count > 0}
-        <span class="unread" aria-hidden="true" data-testid="chat-unread">{unreadChats.count}</span>
-      {/if}
+      <span class="glyph">
+        <Icon name={entry.icon} size={23} />
+        {#if entry.path === '/chat' && unreadChats.count > 0}
+          <span class="unread" aria-hidden="true" data-testid="chat-unread">{unreadChats.count}</span>
+        {/if}
+      </span>
+      {entry.label}
     </a>
   {/each}
   {#if unreadChats.count > 0}
@@ -145,94 +153,75 @@
   }
 
   main {
-    max-width: 82rem;
+    max-width: 78rem;
     margin: 0 auto;
-    padding: 1rem 1rem calc(var(--dock-space) + env(safe-area-inset-bottom, 0px));
+    padding: calc(1.5rem + env(safe-area-inset-top, 0px)) var(--gutter) calc(var(--dock-space) + env(safe-area-inset-bottom, 0px));
     outline: none;
   }
 
   .dock {
     position: fixed;
-    left: 50%;
-    bottom: calc(0.85rem + env(safe-area-inset-bottom, 0px));
+    inset: auto 0 0;
     z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: 0.15rem;
-    padding: 0.35rem;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--dock);
-    box-shadow: var(--shadow);
-    transform: translateX(-50%);
-    backdrop-filter: blur(12px);
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding: 0.3rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line);
+    background: var(--surface);
   }
 
   .dock a {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.1rem;
-    width: 4.1rem;
-    height: 3.4rem;
-    border-radius: 999px;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 0.2rem;
+    min-height: 3.5rem;
+    border-radius: var(--radius-m);
     color: var(--soft);
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: 500;
     text-decoration: none;
   }
 
-  .dock a:hover {
+  .dock a:hover,
+  .dock a[aria-current='page'] {
     color: var(--ink);
   }
 
-  .dock a[aria-current='page'] {
-    color: var(--accent-ink);
-    background: var(--accent-wash);
+  .dock a:focus-visible {
+    outline-offset: -3px;
   }
 
-  .dock a.agent {
+  .dock a.chat {
     /* No system link drag, link menu or text selection on long press (especially Android WebView). */
     -webkit-touch-callout: none;
     -webkit-user-drag: none;
     -webkit-user-select: none;
     user-select: none;
     touch-action: none;
-    position: relative;
-    width: 3.6rem;
-    height: 3.6rem;
-    margin: 0 0.2rem;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--accent-on);
   }
 
-  /* Count of agent-started chats marked «Neu»; ringed in the dock colour so it reads on the olive button. */
+  .glyph {
+    position: relative;
+  }
+
+  /* Count of agent-started chats marked «Neu», ringed in the dock colour. */
   .unread {
     position: absolute;
-    top: -0.2rem;
-    right: -0.2rem;
+    top: -0.4rem;
+    left: 0.9rem;
     display: grid;
     place-items: center;
-    min-width: 1.35rem;
-    height: 1.35rem;
-    padding: 0 0.3rem;
-    border: 2px solid var(--dock);
+    min-width: 1.15rem;
+    height: 1.15rem;
+    padding: 0 0.2rem;
+    border: 2px solid var(--surface);
     border-radius: 999px;
-    background: var(--badge);
-    color: var(--badge-ink);
-    font-size: 0.75rem;
-    font-weight: 750;
+    background: var(--accent);
+    color: var(--accent-on);
+    font-size: 0.625rem;
+    font-weight: 700;
     line-height: 1;
-  }
-
-  .dock a.agent:hover {
-    filter: brightness(1.08);
-  }
-
-  .dock a.agent[aria-current='page'] {
-    box-shadow: 0 0 0 3px var(--accent-wash);
   }
 
   @media (max-width: 899px) {
@@ -241,10 +230,18 @@
     }
   }
 
-  @media (min-width: 1000px) {
+  @media (min-width: 900px) {
     main {
       padding-inline: 2.5rem;
-      padding-top: 1.75rem;
+    }
+
+    main.narrow {
+      max-width: 49rem;
+    }
+
+    .dock {
+      grid-template-columns: repeat(5, 7rem);
+      justify-content: center;
     }
   }
 </style>

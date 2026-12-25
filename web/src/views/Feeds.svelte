@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import FeedEntry from '../components/FeedEntry.svelte';
   import Icon from '../components/Icon.svelte';
   import Sheet from '../components/Sheet.svelte';
@@ -7,6 +7,9 @@
   import TaskCreateSheet from '../components/TaskCreateSheet.svelte';
   import UndoToast from '../components/UndoToast.svelte';
   import { api, type BookmarkExpiryDays, type FeedItem, type FeedSource, type FeedType } from '../lib/api';
+  import { feedRefresh } from '../lib/feedRefresh.svelte';
+  import { feedsView } from '../lib/feedsView.svelte';
+  import { countFresh } from '../lib/freshItems';
   import { feedLayouts, setFeedLayout } from '../lib/feedLayout.svelte';
   import { markAllReadLabel } from '../lib/format';
   import { router } from '../lib/router.svelte';
@@ -21,15 +24,20 @@
   ];
 
   const startBookmarked = router.params.has('gemerkt');
-  if (startBookmarked) router.go('/feeds', { replace: true });
+  if (startBookmarked) {
+    router.go('/feeds', { replace: true });
+    Object.assign(feedsView, { type: '', unread: false, bookmarked: true, items: [], total: 0, scrollY: 0 });
+  }
 
-  let type = $state<FeedType | ''>('');
-  let unread = $state(!startBookmarked);
-  let bookmarked = $state(startBookmarked);
+  let type = $state<FeedType | ''>(feedsView.type);
+  let unread = $state(feedsView.unread);
+  let bookmarked = $state(feedsView.bookmarked);
   let unreadBeforeBookmarked = $state<boolean | null>(startBookmarked ? true : null);
   let defaultExpiryDays = $state<BookmarkExpiryDays>(14);
-  let items = $state<FeedItem[]>([]);
-  let total = $state(0);
+  let items = $state<FeedItem[]>(feedsView.items);
+  let total = $state(feedsView.total);
+  /** New entries a background refresh found while the list is scrolled down. */
+  let fresh = $state(0);
   let loaded = $state(false);
   let loading = $state(false);
   let refreshing = $state(false);
@@ -38,6 +46,7 @@
   let error = $state('');
   let hasSources = $state(true);
   let addingSource = $state(false);
+  let filtering = $state(false);
   let openSwipeId = $state<number | null>(null);
   let undo = $state<{ id: number; message: string; onundo: () => Promise<void> } | undefined>();
   let taskSheetOpen = $state(false);
@@ -62,13 +71,15 @@
         type: type || undefined,
         unread,
         bookmarked,
-        limit: PAGE,
+        // A reload keeps as many entries as are on screen, so the scroll position stays valid.
+        limit: append ? PAGE : Math.min(200, Math.max(PAGE, untrack(() => items.length))),
         offset: append ? matching : 0,
       });
       if (current !== request) return; // a newer filter or reload superseded this response
       const known = new Set(items.map((item) => item.id));
       items = append ? [...items, ...result.items.filter((item) => !known.has(item.id))] : result.items;
       total = result.total;
+      if (!append) fresh = 0;
       error = '';
       if (!append && result.total === 0) hasSources = (await api.sources()).items.length > 0;
     } catch (e) {
@@ -91,9 +102,48 @@
     void bookmarked;
     openSwipeId = null;
     undo = undefined;
+    fresh = 0;
     if (selectedType) items = untrack(() => items).filter((item) => item.type === selectedType);
     void load();
   });
+
+  // Coming back from another view: same filter, same entries, same place.
+  $effect(() => {
+    Object.assign(feedsView, { type, unread, bookmarked, items, total });
+  });
+
+  onMount(() => {
+    const top = feedsView.scrollY;
+    if (top > 0) void tick().then(() => window.scrollTo(0, top));
+    const remember = () => (feedsView.scrollY = window.scrollY);
+    window.addEventListener('scroll', remember, { passive: true });
+    return () => window.removeEventListener('scroll', remember);
+  });
+
+  // A background refresh never moves the entries being read: at the top the new ones
+  // appear right away, further down a button offers them.
+  $effect(() => {
+    if (feedRefresh.done > 0) untrack(() => void lookForFresh());
+  });
+
+  async function lookForFresh() {
+    const current = request;
+    try {
+      const result = await api.items({ type: type || undefined, unread, bookmarked, limit: PAGE });
+      if (current !== request) return; // the list was loaded again in the meantime
+      const count = countFresh(result.items, items);
+      if (count === 0) return;
+      if (window.scrollY < 120) await load();
+      else fresh = count;
+    } catch {
+      // Offline: the entries already shown stay.
+    }
+  }
+
+  async function showFresh() {
+    await load();
+    window.scrollTo(0, 0);
+  }
 
   function toggleBookmarked() {
     if (!bookmarked) {
@@ -278,18 +328,64 @@
 
 <header class="page-head">
   <h1>Feeds</h1>
-  <div class="toolbar">
-    <button class="button small icon" type="button" onclick={refresh} disabled={refreshing} aria-label="Aktualisieren" title="Aktualisieren">
-      <span class="glyph" class:spin={refreshing}><Icon name="refresh" size={18} /></span>
+  <div class="icons">
+    <button class="icon-button" type="button" onclick={refresh} disabled={refreshing} aria-label="Aktualisieren" title="Aktualisieren">
+      <span class="glyph" class:spin={refreshing || feedRefresh.running}><Icon name="refresh" size={21} /></span>
     </button>
-    <button class="button small icon" type="button" onclick={() => markAllRead()} disabled={markingAllRead} aria-label="Alle als gelesen markieren" title="Alle als gelesen markieren">
-      <Icon name="check" size={18} />
+    <button
+      class="icon-button"
+      type="button"
+      onclick={() => markAllRead()}
+      disabled={markingAllRead}
+      aria-label="Alle als gelesen markieren"
+      title="Alle als gelesen markieren"
+    >
+      <Icon name="check" size={21} />
     </button>
-    <button class="button primary small" type="button" onclick={() => (addingSource = true)}>
-      <Icon name="plus" size={16} />Neue Quelle
+    <button
+      class="icon-button"
+      type="button"
+      aria-label="Filter und Ansicht"
+      title="Filter und Ansicht"
+      onclick={() => (filtering = true)}
+    >
+      <Icon name="filter" size={22} />
     </button>
   </div>
 </header>
+
+<Sheet bind:open={filtering} title="Filter und Ansicht">
+  <ul class="menu-list">
+    <li>
+      <button type="button" aria-pressed={unread} onclick={toggleUnread}>
+        <Icon name="read" />Nur ungelesene<span class="state" aria-hidden="true">{unread ? 'An' : 'Aus'}</span>
+      </button>
+    </li>
+    <li>
+      <button type="button" aria-pressed={bookmarked} onclick={toggleBookmarked}>
+        <Icon name="bookmark" filled={bookmarked} />Nur gemerkte<span class="state" aria-hidden="true">{bookmarked ? 'An' : 'Aus'}</span>
+      </button>
+    </li>
+  </ul>
+  <p class="meta view-label">Ansicht für «{TYPES.find((option) => option.value === type)?.label}»</p>
+  <div class="segments" role="group" aria-label="Ansicht">
+    <button type="button" aria-pressed={layout === 'cards'} onclick={() => setFeedLayout(layoutKey, 'cards')}>Karten</button>
+    <button type="button" aria-pressed={layout === 'list'} onclick={() => setFeedLayout(layoutKey, 'list')}>Liste</button>
+  </div>
+  <ul class="menu-list more">
+    <li>
+      <button
+        type="button"
+        onclick={() => {
+          filtering = false;
+          addingSource = true;
+        }}
+      >
+        <Icon name="plus" />Neue Quelle
+      </button>
+    </li>
+  </ul>
+</Sheet>
 
 <Sheet bind:open={addingSource} title="Neue Quelle">
   <SourceForm onadded={sourceAdded} />
@@ -302,34 +398,38 @@
   oncreated={taskCreated}
 />
 
-<div class="toolbar filters">
-  <div class="segments" role="group" aria-label="Typ">
-    {#each TYPES as option (option.value)}
-      <button type="button" aria-pressed={type === option.value} onclick={() => (type = option.value)}>{option.label}</button>
-    {/each}
-  </div>
+<div class="tabs" role="group" aria-label="Typ">
+  {#each TYPES as option (option.value)}
+    <button type="button" aria-pressed={type === option.value} onclick={() => (type = option.value)}>{option.label}</button>
+  {/each}
 </div>
 
-<div class="toolbar states">
-  <button class="toggle" type="button" aria-pressed={unread} onclick={toggleUnread}>Ungelesen</button>
-  <button class="toggle" type="button" aria-pressed={bookmarked} onclick={toggleBookmarked}>
-    <Icon name="bookmark" size={16} filled={bookmarked} />Gemerkt
-  </button>
-  <div class="segments layout" role="group" aria-label="Ansicht">
-    <button type="button" aria-pressed={layout === 'cards'} aria-label="Karten" title="Karten" onclick={() => setFeedLayout(layoutKey, 'cards')}>
-      <Icon name="image" size={18} />
-    </button>
-    <button type="button" aria-pressed={layout === 'list'} aria-label="Liste" title="Liste" onclick={() => setFeedLayout(layoutKey, 'list')}>
-      <Icon name="list" size={18} />
-    </button>
+<!-- A filter set in the sheet stays visible here, so a short list is never a riddle. -->
+{#if bookmarked || !unread}
+  <div class="chips active-filters">
+    {#if bookmarked}
+      <button class="chip" type="button" aria-label="Nur gemerkte, Filter aufheben" onclick={toggleBookmarked}>
+        Nur gemerkte<Icon name="close" size={15} />
+      </button>
+    {:else}
+      <button class="chip" type="button" aria-label="Auch gelesene, Filter aufheben" onclick={toggleUnread}>
+        Auch gelesene<Icon name="close" size={15} />
+      </button>
+    {/if}
   </div>
-</div>
+{/if}
+
+{#if fresh}
+  <button class="fresh" type="button" onclick={showFresh}>
+    {fresh === 1 ? '1 neuer Eintrag' : `${fresh === PAGE ? `${PAGE}+` : fresh} neue Einträge`}
+  </button>
+{/if}
 
 <p class="status" role="status">{refreshing ? 'Wird aktualisiert …' : message}</p>
 {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
 {#if items.length}
-  <ul class="sheet swipe-list">
+  <ul class="list bleed">
     {#each items as item (item.id)}
       <FeedEntry
         {item}
@@ -358,7 +458,7 @@
           data-testid="feeds-bottom-mark-read"
           onclick={() => markAllRead(true)}
         >
-          <Icon name="check" size={18} />{markAllReadLabel(type, total)}
+          {markAllReadLabel(type, total)}
         </button>
       {/if}
     </div>
@@ -367,7 +467,7 @@
   {#if !hasSources}
     <p class="empty">
       Noch keine Quellen abonniert.
-      <button class="link" type="button" onclick={() => (addingSource = true)}>Erste Quelle hinzufügen</button>
+      <button class="text-action" type="button" onclick={() => (addingSource = true)}>Erste Quelle hinzufügen</button>
     </p>
   {:else}
     <p class="empty">{bookmarked ? 'Keine gemerkten Einträge.' : unread ? 'Alles gelesen.' : 'Keine Einträge für diesen Filter.'}</p>
@@ -379,62 +479,66 @@
 {/if}
 
 <style>
-  .filters {
-    margin-bottom: 0.5rem;
+  .active-filters {
+    margin-bottom: 0.85rem;
   }
 
-  .layout {
-    margin-left: auto;
-    padding: 3px;
+  .view-label {
+    margin: 0.9rem 0 0.5rem;
   }
 
-  .layout button {
-    display: inline-grid;
-    place-items: center;
-    padding: 0.3rem 0.7rem;
+  .more {
+    margin-top: 0.6rem;
   }
 
   .status {
-    margin: 0.25rem 0 0.5rem;
+    margin: 0 0 0.75rem;
     color: var(--soft);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
+  }
+
+  .status:empty {
+    margin: 0;
+  }
+
+  /* Found by a background refresh while reading further down. */
+  .fresh {
+    position: fixed;
+    top: calc(0.75rem + env(safe-area-inset-top, 0px));
+    left: 50%;
+    z-index: 4;
+    min-height: 2.75rem;
+    padding: 0 1.1rem;
+    border: 0;
+    border-radius: 12px;
+    background: var(--fill);
+    color: var(--fill-on);
+    box-shadow: var(--shadow);
+    font-size: 0.875rem;
+    font-weight: 600;
+    translate: -50% 0;
+    cursor: pointer;
   }
 
   .list-footer {
-    display: flex;
-    flex-direction: column;
+    display: grid;
     gap: 0.6rem;
     margin-top: 1rem;
-  }
-
-  .list-footer .button {
-    justify-content: center;
-    width: 100%;
-  }
-
-  .icon {
-    justify-content: center;
-    width: 2.4rem;
-    padding: 0;
   }
 
   .glyph {
     display: inline-flex;
   }
 
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent-ink);
-    font-weight: 600;
-    text-decoration: underline;
-    cursor: pointer;
+  .spin {
+    animation: spin 1s linear infinite;
   }
 
-  .spin {
-    display: inline-flex;
-    animation: spin 1s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation: none;
+      opacity: 0.5;
+    }
   }
 
   @keyframes spin {

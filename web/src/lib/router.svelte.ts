@@ -1,10 +1,10 @@
 /** Minimal History API router for the five top-level views. */
 
-/** In dock order: the agent (Chat) sits in the middle. */
+/** In dock order. */
 export const NAV = [
   { path: '/', label: 'Heute', icon: 'today' },
   { path: '/aufgaben', label: 'Aufgaben', icon: 'tasks' },
-  { path: '/chat', label: 'Chat', icon: 'agent' },
+  { path: '/chat', label: 'Chat', icon: 'chat' },
   { path: '/feeds', label: 'Feeds', icon: 'feeds' },
   { path: '/mehr', label: 'Mehr', icon: 'more' },
 ] as const;

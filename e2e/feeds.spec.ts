@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, CONTROL, fixturesForApp, nav, openActions, removeAllSources, watchForeignRequests } from './support.ts';
+import { api, CONTROL, fixturesForApp, nav, openActions, removeAllSources, toggleFeedFilter, watchForeignRequests, withFeedFilter } from './support.ts';
 
 /** Subscribes through the «Neue Quelle» sheet; the sheet stays open when the address is rejected. */
 async function subscribe(page: Page, url: string): Promise<void> {
@@ -38,13 +38,13 @@ test('manages sources: RSS, YouTube handle, podcast, edit, delete, OPML; refresh
   await expect(sources).toHaveCount(3);
 
   // Edit: rename the news source.
-  await page.getByRole('button', { name: 'Bearbeiten: Testnachrichten' }).click();
+  await (await openActions(page, sources.filter({ hasText: 'Testnachrichten' }))).getByRole('button', { name: 'Bearbeiten' }).click();
   await page.getByLabel('Titel', { exact: true }).fill('Lokalnachrichten');
   await page.getByTestId('source').getByRole('button', { name: 'Speichern' }).click();
   await expect(sources.filter({ hasText: 'Lokalnachrichten' })).toBeVisible();
 
   // Delete the podcast (with confirmation).
-  await page.getByRole('button', { name: 'Entfernen: Testpodcast' }).click();
+  await (await openActions(page, sources.filter({ hasText: 'Testpodcast' }))).getByRole('button', { name: 'Entfernen' }).click();
   await page.getByRole('button', { name: 'Löschen', exact: true }).click();
   await expect(sources.filter({ hasText: 'Testpodcast' })).toHaveCount(0);
 
@@ -130,10 +130,11 @@ test('renders hostile feed content inertly; read, bookmark and filters work; lin
   // Bookmark and filter by "Gemerkt".
   await second.getByRole('button', { name: 'Merken' }).click();
   await expect(second.getByRole('button', { name: 'Merken' })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Gemerkt' }).click();
+  await toggleFeedFilter(page, 'Nur gemerkte');
   await expect(entries).toHaveCount(1);
   await expect(entries.first()).toContainText('Meldung 2:');
-  await page.getByRole('button', { name: 'Gemerkt' }).click();
+  // The active filter stays visible above the list and can be taken off there.
+  await page.getByRole('button', { name: 'Nur gemerkte, Filter aufheben' }).click();
 
   // Type filter.
   await page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'Videos' }).click();
@@ -143,8 +144,9 @@ test('renders hostile feed content inertly; read, bookmark and filters work; lin
   // Unread filter off shows read archive items too.
   await page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'News' }).click();
   await expect(entries).toHaveCount(10);
-  await page.getByRole('button', { name: 'Ungelesen' }).click();
+  await toggleFeedFilter(page, 'Nur ungelesene');
   await expect(entries).toHaveCount(15);
+  await expect(page.getByRole('button', { name: 'Auch gelesene, Filter aufheben' })).toBeVisible();
 
   expect(foreign).toEqual([]);
 });
@@ -187,19 +189,22 @@ test('shows feed pictures above the text, small ones as thumbnails, none for mis
   await expect(wide).toHaveCSS('opacity', '0.5');
 
   // «Liste» per filter, stored on this device.
-  const view = page.getByRole('group', { name: 'Ansicht' });
-  await expect(view.getByRole('button', { name: 'Karten' })).toHaveAttribute('aria-pressed', 'true');
-  await view.getByRole('button', { name: 'Liste' }).click();
+  const expectView = (name: 'Karten' | 'Liste') =>
+    withFeedFilter(page, (sheet) =>
+      expect(sheet.getByRole('group', { name: 'Ansicht' }).getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true'),
+    );
+  await expectView('Karten');
+  await withFeedFilter(page, (sheet) => sheet.getByRole('button', { name: 'Liste' }).click());
   await expect(page.locator('main img')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole('group', { name: 'Ansicht' }).getByRole('button', { name: 'Liste' })).toHaveAttribute('aria-pressed', 'true');
+  await expectView('Liste');
   await expect(entry('Kleines Bild')).toBeVisible();
   await expect(page.locator('main img')).toHaveCount(0);
   await page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'News' }).click();
-  await expect(view.getByRole('button', { name: 'Karten' })).toHaveAttribute('aria-pressed', 'true');
+  await expectView('Karten');
   await expect(entry('Kleines Bild').locator('img')).toBeVisible();
   await page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'Alle' }).click();
-  await expect(view.getByRole('button', { name: 'Liste' })).toHaveAttribute('aria-pressed', 'true');
+  await expectView('Liste');
 
   expect(foreign).toEqual([]);
 });
@@ -288,12 +293,14 @@ test('expiring bookmarks: setting in Mehr, calm active bookmark without countdow
 
   // Navigate to Feeds and toggle «Gemerkt»: «Ungelesen» turns off automatically, expired items appear at the top.
   await nav(page, 'Feeds');
-  const unreadToggle = page.getByRole('button', { name: 'Ungelesen', exact: true });
-  const bookmarkedToggle = page.getByRole('button', { name: 'Gemerkt', exact: true });
-  await expect(unreadToggle).toHaveAttribute('aria-pressed', 'true');
-  await bookmarkedToggle.click();
-  await expect(bookmarkedToggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(unreadToggle).toHaveAttribute('aria-pressed', 'false');
+  await withFeedFilter(page, async (sheet) => {
+    const unreadToggle = sheet.getByRole('button', { name: 'Nur ungelesene' });
+    const bookmarkedToggle = sheet.getByRole('button', { name: 'Nur gemerkte' });
+    await expect(unreadToggle).toHaveAttribute('aria-pressed', 'true');
+    await bookmarkedToggle.click();
+    await expect(bookmarkedToggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(unreadToggle).toHaveAttribute('aria-pressed', 'false');
+  });
 
   // 4 expired + 3 active/permanent = 7 bookmarked items total, first 4 marked expired.
   await expect(entries).toHaveCount(7);
@@ -313,7 +320,7 @@ test('expiring bookmarks: setting in Mehr, calm active bookmark without countdow
   await expect(entries).toHaveCount(6);
   await expect(page.getByTestId('undo-toast')).toContainText('Lesezeichen losgelassen');
   await page.reload();
-  await page.getByRole('button', { name: 'Gemerkt' }).click();
+  await toggleFeedFilter(page, 'Nur gemerkte');
   await expect(entries).toHaveCount(6);
   await expect(page.locator('[data-expired="true"]')).toHaveCount(3);
 });
@@ -346,14 +353,14 @@ test('bottom mark-all-read button in Feeds: labels, filter visibility, scroll-to
   await expect(bottomBtn).toHaveText('Alle 4 Podcasts als gelesen markieren');
 
   // Hidden when «Ungelesen» is off or «Gemerkt» is active; returns when back to active unread.
-  await page.getByRole('button', { name: 'Ungelesen', exact: true }).click();
+  await toggleFeedFilter(page, 'Nur ungelesene');
   await expect(bottomBtn).toHaveCount(0);
-  await page.getByRole('button', { name: 'Ungelesen', exact: true }).click();
+  await toggleFeedFilter(page, 'Nur ungelesene');
   await expect(bottomBtn).toHaveText('Alle 4 Podcasts als gelesen markieren');
 
-  await page.getByRole('button', { name: 'Gemerkt', exact: true }).click();
+  await toggleFeedFilter(page, 'Nur gemerkte');
   await expect(bottomBtn).toHaveCount(0);
-  await page.getByRole('button', { name: 'Gemerkt', exact: true }).click();
+  await toggleFeedFilter(page, 'Nur gemerkte');
   await expect(bottomBtn).toHaveText('Alle 4 Podcasts als gelesen markieren');
 
   // Singular label when 1 unread remains, and hidden when the last unread item is marked read in place.
@@ -365,7 +372,7 @@ test('bottom mark-all-read button in Feeds: labels, filter visibility, scroll-to
   await (await openActions(page, page.getByTestId('feed-item').first())).getByRole('button', { name: 'Als gelesen markieren' }).click();
   await expect(bottomBtn).toHaveCount(0);
 
-  // Scroll to bottom of News, verify clear of the floating dock, click to clear News and scroll back to top.
+  // Scroll to bottom of News, verify clear of the dock, click to clear News and scroll back to top.
   await typeGroup.getByRole('button', { name: 'News' }).click();
   await expect(bottomBtn).toHaveText('Alle 10 News als gelesen markieren');
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -387,6 +394,53 @@ test('bottom mark-all-read button in Feeds: labels, filter visibility, scroll-to
   await page.getByRole('button', { name: 'Alle als gelesen markieren', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('3 als gelesen markiert.');
   await expect(bottomBtn).toHaveCount(0);
+});
+
+test('opening the app fetches the feeds once and shows new entries without moving a list being read', async ({ page, request }) => {
+  const fixtures = await fixturesForApp();
+  const client = api(request);
+  await client.post('/feeds/sources', { url: `${fixtures}/feeds/news.xml` });
+  const refreshes: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/v1/feeds/refresh')) refreshes.push(req.postData() ?? '');
+  });
+
+  await page.goto('/feeds');
+  const entries = page.getByTestId('feed-item');
+  await expect(entries).toHaveCount(10);
+  await page.waitForLoadState('networkidle');
+  expect(refreshes).toEqual(['{"maxAgeSeconds":300}']);
+
+  // Back in the foreground while scrolled down: new entries are offered, not pushed in.
+  const reopen = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.evaluate(() => window.scrollTo(0, 600));
+  const before = await page.evaluate(() => window.scrollY);
+  await client.post('/feeds/sources', { url: `${fixtures}/feeds/podcast.xml` });
+  await reopen();
+  await expect.poll(() => refreshes.length).toBe(2);
+  const offer = page.getByRole('button', { name: /neue Einträge$|neuer Eintrag$/ });
+  await expect(offer).toBeVisible();
+  await expect(entries).toHaveCount(10);
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  await offer.click();
+  await expect(entries).toHaveCount(14);
+  await expect(offer).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('Feeds keeps its filter and place while visiting another view', async ({ page, request }) => {
+  await api(request).post('/feeds/sources', { url: `${await fixturesForApp()}/feeds/news.xml` });
+  await page.goto('/feeds');
+  const news = page.getByRole('group', { name: 'Typ' }).getByRole('button', { name: 'News' });
+  await news.click();
+  await expect(page.getByTestId('feed-item')).toHaveCount(10);
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(500);
+  await page.waitForTimeout(100);
+  await nav(page, 'Heute');
+  await nav(page, 'Feeds');
+  await expect(news).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(500);
 });
 
 test('bottom mark-all-read button works with pagination (> 50 unread items)', async ({ page, request }) => {

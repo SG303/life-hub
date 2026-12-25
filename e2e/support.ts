@@ -65,7 +65,21 @@ export function watchForeignRequests(page: Page): string[] {
   return foreign;
 }
 
-/** Navigates via the main navigation (the floating dock). */
+/** Runs steps in the «Filter und Ansicht» sheet of Feeds and closes it again. */
+export async function withFeedFilter(page: Page, run: (sheet: Locator) => Promise<void>): Promise<void> {
+  await page.getByRole('button', { name: 'Filter und Ansicht' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Filter und Ansicht' });
+  await run(sheet);
+  await sheet.getByRole('button', { name: 'Schliessen' }).click();
+  await expect(sheet).toBeHidden();
+}
+
+/** Switches «Nur ungelesene» or «Nur gemerkte» in Feeds. */
+export async function toggleFeedFilter(page: Page, name: 'Nur ungelesene' | 'Nur gemerkte'): Promise<void> {
+  await withFeedFilter(page, (sheet) => sheet.getByRole('button', { name }).click());
+}
+
+/** Navigates via the main navigation (the dock). */
 export async function nav(page: Page, label: 'Heute' | 'Aufgaben' | 'Feeds' | 'Chat' | 'Mehr'): Promise<void> {
   await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: label, exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();

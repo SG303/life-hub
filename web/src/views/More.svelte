@@ -7,6 +7,8 @@
   import { isPackageName, LINK_APP_LABEL, LINK_APPS, type LinkAppId } from '../lib/linkApps';
   import { linkApps, setLinkApp } from '../lib/linkApps.svelte';
   import { THEME_OPTIONS } from '../lib/theme';
+  import { TEXT_SIZE_OPTIONS } from '../lib/textSize';
+  import { setTextSize, textSize } from '../lib/textSize.svelte';
   import { setTheme, theme } from '../lib/theme.svelte';
 
   const TYPES: FeedType[] = ['news', 'video', 'podcast'];
@@ -32,6 +34,8 @@
   let edit = $state({ url: '', type: 'news' as FeedType, title: '' });
   let editError = $state('');
   let confirmDelete = $state<number | null>(null);
+  let menuSource = $state<FeedSource | undefined>();
+  let menuOpen = $state(false);
   let linkSelection = $state<Record<FeedType, LinkAppId>>({
     news: linkApps.news.app,
     video: linkApps.video.app,
@@ -170,7 +174,14 @@
     }
   }
 
+  function openMenu(source: FeedSource) {
+    menuSource = source;
+    menuOpen = true;
+  }
+
   function startEdit(source: FeedSource) {
+    menuOpen = false;
+    confirmDelete = null;
     editingId = source.id;
     edit = { url: source.url, type: source.type, title: source.title };
     editError = '';
@@ -208,20 +219,37 @@
   <h1>Mehr</h1>
 </header>
 
-<section class="block" aria-labelledby="h-sources">
-  <div class="block-head">
+<section aria-labelledby="h-sources">
+  <div class="section-head">
     <h2 id="h-sources">Quellen</h2>
-    <div class="toolbar">
-      <label class="button small">
-        <Icon name="upload" size={16} />OPML importieren
-        <input class="visually-hidden" type="file" accept=".opml,.xml,text/xml,application/xml" onchange={importOpml} />
-      </label>
-      <button class="button primary small" type="button" onclick={() => (adding = true)}><Icon name="plus" size={16} />Neue Quelle</button>
-    </div>
+    <button class="text-action" type="button" onclick={() => (adding = true)}>Neue Quelle</button>
   </div>
 
   <Sheet bind:open={adding} title="Neue Quelle">
     <SourceForm onadded={added} />
+  </Sheet>
+
+  <Sheet bind:open={menuOpen} title={menuSource?.title ?? 'Quelle'}>
+    {#if menuSource}
+      {@const source = menuSource}
+      <p class="meta url">{source.url}</p>
+      <p class="meta">{source.lastFetchedAt ? `Zuletzt abgerufen ${ago(source.lastFetchedAt)}` : 'Noch nicht abgerufen'}</p>
+      <ul class="menu-list">
+        <li><button type="button" onclick={() => startEdit(source)}><Icon name="edit" />Bearbeiten</button></li>
+        <li>
+          <button
+            class="danger"
+            type="button"
+            onclick={() => {
+              menuOpen = false;
+              confirmDelete = source.id;
+            }}
+          >
+            <Icon name="trash" />Entfernen
+          </button>
+        </li>
+      </ul>
+    {/if}
   </Sheet>
 
   <p class="status" role="status">{message}</p>
@@ -231,8 +259,8 @@
     {@const group = sources.filter((s) => s.type === type)}
     {#if group.length}
       <section class="group" aria-labelledby="h-{type}">
-        <h3 id="h-{type}">{TYPE_LABEL[type]} <span class="meta">{group.length}</span></h3>
-        <ul class="sheet">
+        <h3 id="h-{type}">{TYPE_LABEL[type]} <span>{group.length}</span></h3>
+        <ul class="list">
           {#each group as source (source.id)}
             <li class="source" data-testid="source">
               {#if editingId === source.id}
@@ -254,32 +282,21 @@
               {:else}
                 <div class="body">
                   <p class="title">{source.title}</p>
-                  <p class="meta url">{source.url}</p>
                   <p class="meta">
-                    {source.itemCount} Einträge, {source.unreadCount} ungelesen.
-                    {source.lastFetchedAt ? `Zuletzt abgerufen ${ago(source.lastFetchedAt)}.` : 'Noch nicht abgerufen.'}
+                    {source.itemCount === 1 ? '1 Eintrag' : `${source.itemCount} Einträge`}, {source.unreadCount} ungelesen
                   </p>
                   {#if source.lastError}<p class="problem">{source.lastError}</p>{/if}
-                </div>
-                <div class="actions">
                   {#if confirmDelete === source.id}
-                    <span class="meta">Quelle und ihre Einträge löschen?</span>
-                    <button class="button danger" type="button" onclick={() => remove(source)}>Löschen</button>
-                    <button class="button quiet" type="button" onclick={() => (confirmDelete = null)}>Abbrechen</button>
-                  {:else}
-                    <button class="button quiet" type="button" onclick={() => startEdit(source)} aria-label="Bearbeiten: {source.title}">
-                      <Icon name="edit" size={18} />
-                    </button>
-                    <button
-                      class="button quiet danger"
-                      type="button"
-                      onclick={() => (confirmDelete = source.id)}
-                      aria-label="Entfernen: {source.title}"
-                    >
-                      <Icon name="trash" size={18} />
-                    </button>
+                    <p class="meta confirm">Quelle und ihre Einträge löschen?</p>
+                    <div class="toolbar">
+                      <button class="button danger" type="button" onclick={() => remove(source)}>Löschen</button>
+                      <button class="button quiet" type="button" onclick={() => (confirmDelete = null)}>Abbrechen</button>
+                    </div>
                   {/if}
                 </div>
+                <button class="icon-button" type="button" onclick={() => openMenu(source)} aria-label="Aktionen: {source.title}">
+                  <Icon name="more" size={20} />
+                </button>
               {/if}
             </li>
           {/each}
@@ -291,138 +308,125 @@
   {#if loaded && sources.length === 0}
     <p class="empty">Noch keine Quellen. Mit «Neue Quelle» eine Feed-Adresse oder einen YouTube-Kanal abonnieren, oder eine OPML-Datei importieren.</p>
   {/if}
+  <label class="text-action import">
+    OPML importieren
+    <input class="visually-hidden" type="file" accept=".opml,.xml,text/xml,application/xml" onchange={importOpml} />
+  </label>
 </section>
 
-<section class="block" aria-labelledby="h-appearance">
-  <h2 id="h-appearance">Darstellung</h2>
-  <div class="sheet settings">
-    <div class="setting-row">
-      <div class="setting-copy">
-        <p class="title">Hell oder dunkel</p>
-        <p class="meta">«System» folgt der Einstellung des Geräts. Gilt nur auf diesem Gerät.</p>
-      </div>
-      <div class="segments" role="group" aria-label="Darstellung">
-        {#each THEME_OPTIONS as option (option.value)}
-          <button type="button" aria-pressed={theme.choice === option.value} onclick={() => setTheme(option.value)}>
-            {option.label}
-          </button>
-        {/each}
-      </div>
-    </div>
+<section aria-labelledby="h-appearance">
+  <div class="section-head"><h2 id="h-appearance">Darstellung</h2></div>
+  <p class="meta">Gilt nur auf diesem Gerät. «System» folgt der Einstellung des Geräts.</p>
+  <div class="segments" role="group" aria-label="Darstellung">
+    {#each THEME_OPTIONS as option (option.value)}
+      <button type="button" aria-pressed={theme.choice === option.value} onclick={() => setTheme(option.value)}>{option.label}</button>
+    {/each}
   </div>
-</section>
-
-<section class="block" aria-labelledby="h-bookmarks">
-  <h2 id="h-bookmarks">Lesezeichen</h2>
-  <div class="sheet settings">
-    <div class="setting-row">
-      <div class="setting-copy">
-        <p class="title">Ablauf-Frist</p>
-        <p class="meta">Gemerkte Einträge fragen nach dieser Frist freundlich nach. Änderungen gelten für neue und verlängerte Lesezeichen.</p>
-      </div>
-      <div class="segments" role="group" aria-label="Ablauf-Frist">
-        {#each EXPIRY_OPTIONS as option (option.label)}
-          <button
-            type="button"
-            disabled={savingExpiry}
-            aria-pressed={bookmarkExpiryDays === option.value}
-            onclick={() => setBookmarkExpiry(option.value)}
-          >
-            {option.label}
-          </button>
-        {/each}
-      </div>
-    </div>
-    {#if expiryMessage}<p class="setting-status" role="status">{expiryMessage}</p>{/if}
-    {#if expiryError}<p class="notice error" role="alert">{expiryError}</p>{/if}
-  </div>
-</section>
-
-<section class="block" aria-labelledby="h-links">
-  <h2 id="h-links">Links öffnen</h2>
-  <div class="sheet settings links">
-    <p class="meta links-note">
-      Gilt nur auf diesem Gerät und nur unter Android. Ist die gewählte App nicht installiert, öffnet sich der Link im Browser.
-    </p>
-    {#each TYPES as type (type)}
-      <div class="setting-row link-row" data-testid="link-app-{type}">
-        <label class="title" for="link-app-{type}">{TYPE_LABEL[type]}</label>
-        <select
-          id="link-app-{type}"
-          class="input"
-          value={linkSelection[type]}
-          onchange={(e) => chooseLinkApp(type, e.currentTarget.value as LinkAppId)}
-        >
-          {#each LINK_APPS[type] as app (app)}<option value={app}>{LINK_APP_LABEL[app]}</option>{/each}
-        </select>
-        {#if linkSelection[type] === 'custom'}
-          <label class="field custom-package">
-            Paketname der App
-            <input
-              class="input"
-              bind:value={customPackage[type]}
-              onchange={() => saveCustomPackage(type)}
-              placeholder="org.example.app"
-              autocapitalize="off"
-              autocomplete="off"
-              spellcheck="false"
-              aria-invalid={linkError[type] ? 'true' : undefined}
-            />
-            <span class="meta">Steht in der Play-Store-Adresse der App nach «id=».</span>
-          </label>
-          {#if linkError[type]}<p class="notice error custom-package" role="alert">{linkError[type]}</p>{/if}
-        {/if}
-      </div>
+  <p class="title setting">Schriftgrösse</p>
+  <div class="segments" role="group" aria-label="Schriftgrösse">
+    {#each TEXT_SIZE_OPTIONS as option (option.value)}
+      <button type="button" aria-pressed={textSize.choice === option.value} onclick={() => setTextSize(option.value)}>
+        {option.label}
+      </button>
     {/each}
   </div>
 </section>
 
-<section class="block" aria-labelledby="h-apps">
-  <h2 id="h-apps">Verbundene Apps</h2>
-  <div class="sheet settings" data-testid="app-scio">
-    <div class="setting-row">
-      <div class="setting-copy">
-        <p class="title">Scio</p>
-        <p class="meta">Zeigt in «Heute», welche Lernkarten fällig sind. life-hub liest nur und ändert in Scio nichts.</p>
-      </div>
-      <div class="segments" role="group" aria-label="Scio">
-        <button type="button" disabled={scioBusy} aria-pressed={scio.enabled} onclick={() => saveScio(true)}>An</button>
-        <button type="button" disabled={scioBusy} aria-pressed={!scio.enabled} onclick={() => saveScio(false)}>Aus</button>
-      </div>
-    </div>
-    <form
-      class="app-form"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void saveScio(true);
-      }}
-    >
-      <label class="field">
-        Adresse von Scio
-        <input
-          class="input"
-          type="url"
-          bind:value={scioUrl}
-          placeholder="http://192.0.2.10:8001"
-          autocapitalize="off"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <span class="meta">Die Adresse, unter der du Scio im Browser öffnest, ohne «/api».</span>
-      </label>
-      <div class="app-actions">
-        <button class="button small" type="button" disabled={scioBusy || !scioUrl.trim()} onclick={checkScio}>Verbindung prüfen</button>
-        <button class="button primary small" type="submit" disabled={scioBusy}>Speichern</button>
-      </div>
-    </form>
-    {#if scioMessage}<p class="setting-status" role="status">{scioMessage}</p>{/if}
-    {#if scioError}<p class="notice error" role="alert">{scioError}</p>{/if}
+<section aria-labelledby="h-bookmarks">
+  <div class="section-head"><h2 id="h-bookmarks">Lesezeichen</h2></div>
+  <p class="title">Ablauf-Frist</p>
+  <p class="meta">Gemerkte Einträge fragen nach dieser Frist freundlich nach. Änderungen gelten für neue und verlängerte Lesezeichen.</p>
+  <div class="segments" role="group" aria-label="Ablauf-Frist">
+    {#each EXPIRY_OPTIONS as option (option.label)}
+      <button
+        type="button"
+        disabled={savingExpiry}
+        aria-pressed={bookmarkExpiryDays === option.value}
+        onclick={() => setBookmarkExpiry(option.value)}
+      >
+        {option.label}
+      </button>
+    {/each}
   </div>
+  {#if expiryMessage}<p class="setting-status" role="status">{expiryMessage}</p>{/if}
+  {#if expiryError}<p class="notice error" role="alert">{expiryError}</p>{/if}
 </section>
 
-<section class="block" aria-labelledby="h-info">
-  <h2 id="h-info">Info</h2>
-  <dl class="sheet info">
+<section aria-labelledby="h-links">
+  <div class="section-head"><h2 id="h-links">Links öffnen</h2></div>
+  <p class="meta">Gilt nur auf diesem Gerät und nur unter Android. Ist die gewählte App nicht installiert, öffnet sich der Link im Browser.</p>
+  {#each TYPES as type (type)}
+    <div class="link-row" data-testid="link-app-{type}">
+      <label class="title" for="link-app-{type}">{TYPE_LABEL[type]}</label>
+      <select
+        id="link-app-{type}"
+        class="input"
+        value={linkSelection[type]}
+        onchange={(e) => chooseLinkApp(type, e.currentTarget.value as LinkAppId)}
+      >
+        {#each LINK_APPS[type] as app (app)}<option value={app}>{LINK_APP_LABEL[app]}</option>{/each}
+      </select>
+      {#if linkSelection[type] === 'custom'}
+        <label class="field custom-package">
+          Paketname der App
+          <input
+            class="input"
+            bind:value={customPackage[type]}
+            onchange={() => saveCustomPackage(type)}
+            placeholder="org.example.app"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            aria-invalid={linkError[type] ? 'true' : undefined}
+          />
+          <span class="meta">Steht in der Play-Store-Adresse der App nach «id=».</span>
+        </label>
+        {#if linkError[type]}<p class="notice error custom-package" role="alert">{linkError[type]}</p>{/if}
+      {/if}
+    </div>
+  {/each}
+</section>
+
+<section aria-labelledby="h-apps" data-testid="app-scio">
+  <div class="section-head"><h2 id="h-apps">Verbundene Apps</h2></div>
+  <p class="title">Scio</p>
+  <p class="meta">Zeigt in «Heute», welche Lernkarten fällig sind. life-hub liest nur und ändert in Scio nichts.</p>
+  <div class="segments" role="group" aria-label="Scio">
+    <button type="button" disabled={scioBusy} aria-pressed={scio.enabled} onclick={() => saveScio(true)}>An</button>
+    <button type="button" disabled={scioBusy} aria-pressed={!scio.enabled} onclick={() => saveScio(false)}>Aus</button>
+  </div>
+  <form
+    class="app-form"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void saveScio(true);
+    }}
+  >
+    <label class="field">
+      Adresse von Scio
+      <input
+        class="input"
+        type="url"
+        bind:value={scioUrl}
+        placeholder="http://192.0.2.10:8001"
+        autocapitalize="off"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span class="meta">Die Adresse, unter der du Scio im Browser öffnest, ohne «/api».</span>
+    </label>
+    <div class="app-actions">
+      <button class="button" type="button" disabled={scioBusy || !scioUrl.trim()} onclick={checkScio}>Verbindung prüfen</button>
+      <button class="button primary" type="submit" disabled={scioBusy}>Speichern</button>
+    </div>
+  </form>
+  {#if scioMessage}<p class="setting-status" role="status">{scioMessage}</p>{/if}
+  {#if scioError}<p class="notice error" role="alert">{scioError}</p>{/if}
+</section>
+
+<section aria-labelledby="h-info">
+  <div class="section-head"><h2 id="h-info">Info</h2></div>
+  <dl class="info">
     <div><dt>Version</dt><dd>{version || '–'}</dd></div>
     <div>
       <dt>Agent</dt>
@@ -434,101 +438,107 @@
 </section>
 
 <style>
-  .block + .block {
-    margin-top: 2.5rem;
+  section:first-of-type > .section-head {
+    margin-top: 0;
   }
 
-  .block-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1rem;
-  }
-
-  .status {
-    min-height: 1.5rem;
-    margin: 0.75rem 0;
-    color: var(--soft);
-  }
-
-  .group {
-    margin-top: 1.25rem;
-  }
-
-  h3 {
-    margin-bottom: 0.6rem;
-  }
-
-  #h-bookmarks,
-  #h-links,
-  #h-apps,
-  #h-info {
-    margin-bottom: 0.75rem;
-  }
-
-  .settings {
-    padding-block: 0.9rem;
-  }
-
-  .setting-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1.25rem;
-  }
-
-  .setting-copy {
-    flex: 1 1 16rem;
-    min-width: 0;
-  }
-
-  .setting-copy .meta {
-    margin: 0.15rem 0 0;
-  }
-
-  .settings .segments {
-    background: var(--bg);
-  }
-
-  .setting-status {
-    margin: 0.65rem 0 0;
-    color: var(--soft);
-    font-size: var(--step--1);
-  }
-
-  .app-form {
-    margin-top: 0.9rem;
-    padding-top: 0.9rem;
-    border-top: 1px solid var(--line);
-  }
-
-  .app-form .field {
+  .meta,
+  .title {
     margin: 0;
   }
 
-  .app-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
+  .title {
+    font-weight: 500;
   }
 
-  .links-note {
-    margin: 0 0 0.35rem;
+  .segments {
+    margin-top: 0.8rem;
+  }
+
+  .setting {
+    margin-top: 1.3rem;
+  }
+
+  .status,
+  .setting-status {
+    margin: 0.65rem 0 0;
+    color: var(--soft);
+    font-size: var(--text-s);
+  }
+
+  .status:empty {
+    margin: 0;
+  }
+
+  .group {
+    margin-top: 0.9rem;
+  }
+
+  h3 {
+    color: var(--soft);
+    font-size: var(--text-s);
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+  .source {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .source .icon-button {
+    margin-right: -0.7rem;
+  }
+
+  .body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .problem {
+    margin: 0.2rem 0 0;
+    color: var(--warn);
+    font-size: var(--text-s);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .url {
+    overflow-wrap: anywhere;
+  }
+
+  .confirm {
+    margin: 0.7rem 0 0.4rem;
+  }
+
+  .edit {
+    display: grid;
+    gap: 0.85rem;
+    width: 100%;
+    padding-bottom: 0.5rem;
+  }
+
+  .import {
+    margin-top: 0.4rem;
+  }
+
+  /* The file input inside the label takes the focus; show it on the label. */
+  .import:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 6px;
   }
 
   .link-row {
     display: grid;
-    grid-template-columns: minmax(6.5rem, 1fr) minmax(0, 15rem);
-    padding-block: 0.6rem;
-    border-top: 1px solid var(--line);
-  }
-
-  .links-note + .link-row {
-    border-top: 0;
+    grid-template-columns: minmax(6rem, 1fr) minmax(0, 13rem);
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .custom-package {
@@ -536,20 +546,31 @@
     margin: 0;
   }
 
+  .app-form {
+    margin-top: 1.1rem;
+  }
+
+  .app-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin-top: 0.85rem;
+  }
+
+  .app-actions .button {
+    padding-inline: 0.5rem;
+  }
+
   .info {
-    padding-block: 0.25rem;
+    margin: 0;
   }
 
   .info div {
     display: flex;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.8rem 0;
-    border-top: 1px solid var(--line);
-  }
-
-  .info div:first-child {
-    border-top: 0;
+    padding: 0.85rem 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .info dt {
@@ -560,55 +581,5 @@
     margin: 0;
     text-align: right;
     overflow-wrap: anywhere;
-  }
-
-  .source {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.5rem 1rem;
-    padding: 0.85rem 0;
-    border-top: 1px solid var(--line);
-  }
-
-  .body {
-    flex: 1 1 18rem;
-    min-width: 0;
-  }
-
-  .title {
-    margin: 0;
-    font-weight: 650;
-  }
-
-  .url {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .body .meta {
-    margin: 0.1rem 0 0;
-  }
-
-  .problem {
-    margin: 0.35rem 0 0;
-    padding-left: 0.6rem;
-    border-left: 3px solid var(--warn);
-    color: var(--warn);
-    font-size: var(--step--1);
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem;
-  }
-
-  .edit {
-    display: grid;
-    gap: 0.75rem;
-    width: 100%;
-    max-width: 40rem;
   }
 </style>

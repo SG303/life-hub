@@ -33,7 +33,7 @@
   <div class="panel">
     <header>
       <h2 {id}>{title}</h2>
-      <button bind:this={closeButton} class="button quiet close" type="button" onclick={() => (open = false)} aria-label="Schliessen">
+      <button bind:this={closeButton} class="icon-button close" type="button" onclick={() => (open = false)} aria-label="Schliessen">
         <Icon name="close" size={20} />
       </button>
     </header>
@@ -49,10 +49,10 @@
     margin: auto auto 0;
     padding: 0;
     border: 0;
+    border-top: 1px solid var(--line);
     border-radius: var(--radius-l) var(--radius-l) 0 0;
     background: var(--surface);
     color: var(--ink);
-    box-shadow: var(--shadow);
   }
 
   dialog:focus {
@@ -60,7 +60,7 @@
   }
 
   dialog::backdrop {
-    background: rgb(20 21 18 / 0.4);
+    background: rgb(0 0 0 / 0.5);
   }
 
   dialog[open] {
@@ -68,7 +68,7 @@
   }
 
   .panel {
-    padding: 1rem 1.25rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+    padding: 0.9rem var(--gutter) calc(1.25rem + env(safe-area-inset-bottom, 0px));
   }
 
   header {
@@ -76,11 +76,18 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    margin-bottom: 0.75rem;
+    margin-bottom: 0.6rem;
+  }
+
+  h2 {
+    min-width: 0;
+    font-size: 1.125rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
   }
 
   .close {
-    margin-right: -0.5rem;
+    margin-right: -0.7rem;
   }
 
   @keyframes rise {

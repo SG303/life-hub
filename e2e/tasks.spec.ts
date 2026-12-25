@@ -25,11 +25,25 @@ test('creates, edits, filters, completes and deletes tasks; they survive a resta
   const serviced = page.getByTestId('task').filter({ hasText: `Velo service ${tag}` });
   await expect(serviced).toContainText('Kette ölen');
 
+  // One tap sets the usual due dates; a second tap clears it again.
+  await page.getByRole('button', { name: 'Neue Aufgabe' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Neue Aufgabe' });
+  await sheet.getByRole('button', { name: 'Heute' }).click();
+  await expect(sheet.getByLabel('Fällig')).toHaveValue(civilToday());
+  await sheet.getByRole('button', { name: 'Heute' }).click();
+  await expect(sheet.getByLabel('Fällig')).toHaveValue('');
+  await sheet.getByRole('button', { name: 'Schliessen' }).click();
+
   // Filter by list.
-  await page.locator('#category-filter').selectOption(list);
+  const chooseList = async (name: string) => {
+    await page.getByRole('button', { name: 'Liste wählen' }).click();
+    await page.getByRole('dialog', { name: 'Liste' }).getByRole('button', { name, exact: true }).click();
+  };
+  await chooseList(list);
   await expect(page.getByTestId('task')).toHaveCount(1);
   await expect(due).toBeVisible();
-  await page.locator('#category-filter').selectOption('');
+  await page.getByRole('button', { name: `${list}, Filter aufheben` }).click();
+  await expect(bike.or(page.getByTestId('task').filter({ hasText: `Velo service ${tag}` }))).toBeVisible();
 
   // Complete: leaves "Offen", shows under "Erledigt".
   await serviced.getByRole('checkbox').check();

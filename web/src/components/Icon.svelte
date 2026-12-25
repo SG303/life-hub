@@ -10,7 +10,9 @@
     external: 'M14 5h5v5M19 5l-8 8M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4',
     trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12',
     edit: 'M5 19h4L19 9l-4-4L5 15v4ZM13 7l4 4',
-    agent: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8l1.2 2.8L16 12l-2.8 1.2L12 16l-1.2-2.8L8 12l2.8-1.2L12 8Z',
+    chat: 'M6 5h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6.5L7 20.5V17H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z',
+    filter: 'M5 8h14M8 12h8M10.5 16h3',
+    next: 'm9 6 6 6-6 6',
     plus: 'M12 5v14M5 12h14',
     read: 'M4 12s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6Zm8 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z',
     upload: 'M12 16V4M7 9l5-5 5 5M5 20h14',
@@ -40,7 +42,7 @@
   viewBox="0 0 24 24"
   fill={filled ? 'currentColor' : 'none'}
   stroke="currentColor"
-  stroke-width="1.8"
+  stroke-width="1.7"
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true"

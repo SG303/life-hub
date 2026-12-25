@@ -244,11 +244,6 @@
   .swipe-row {
     position: relative;
     overflow: hidden;
-    border-top: 1px solid var(--line);
-  }
-
-  .swipe-row:first-child {
-    border-top: 0;
   }
 
   .swipe-right {
@@ -257,10 +252,10 @@
     display: flex;
     align-items: center;
     gap: 0.45rem;
-    padding-left: 1.25rem;
+    padding-left: var(--gutter);
     background: var(--accent-wash);
-    color: var(--accent-ink);
-    font-weight: 650;
+    color: var(--accent);
+    font-weight: 600;
     pointer-events: none;
     transition: background-color 120ms ease, color 120ms ease;
   }
@@ -288,8 +283,8 @@
     width: 84px;
     padding: 0.4rem 0.25rem;
     border: 0;
-    font-size: 0.8125rem;
-    font-weight: 650;
+    font-size: 0.75rem;
+    font-weight: 600;
     line-height: 1.15;
     cursor: pointer;
   }
@@ -301,7 +296,7 @@
 
   .tone-neutral.pressed {
     background: var(--accent-wash);
-    color: var(--accent-ink);
+    color: var(--accent);
   }
 
   .tone-accent {
@@ -317,7 +312,7 @@
   .swipe-content {
     position: relative;
     z-index: 1;
-    background: var(--surface);
+    background: var(--bg);
     touch-action: pan-y;
     transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }

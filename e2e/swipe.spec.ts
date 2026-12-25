@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { addTask, api, fixturesForApp, nav, openActions, removeAllSources } from './support.ts';
+import { addTask, api, civilToday, fixturesForApp, nav, openActions, removeAllSources, toggleFeedFilter } from './support.ts';
 
 /**
  * Performs a real touch gesture through CDP so Chromium exercises `touch-action: pan-y`,
@@ -139,9 +139,9 @@ test.describe('mobile touch swipe triage', () => {
     await nav(page, 'Aufgaben');
     await expect(page.getByTestId('task').filter({ hasText: title })).toBeVisible();
 
-    // With «Ungelesen» off, right-swipe toggles read/unread in place.
+    // With «Nur ungelesene» off, right-swipe toggles read/unread in place.
     await nav(page, 'Feeds');
-    await page.getByRole('button', { name: 'Ungelesen' }).click();
+    await toggleFeedFilter(page, 'Nur ungelesene');
     const archived = entries.filter({ hasText: 'Meldung 2:' });
     await expect(archived).toBeVisible();
     await touchDrag(page, archived, 150, 0);
@@ -190,6 +190,32 @@ test.describe('mobile touch swipe triage', () => {
     await expect(edited).toContainText('Aufgabe löschen?');
     await edited.getByRole('button', { name: 'Löschen', exact: true }).click();
     await expect(edited).toHaveCount(0);
+  });
+
+  test('Heute: swipe left postpones a task with undo, swipe right on a story marks it read', async ({ page, request }) => {
+    await removeAllSources(request);
+    const client = api(request);
+    await client.post('/feeds/sources', { url: `${await fixturesForApp()}/feeds/news.xml` });
+    const title = `Verschieben ${Date.now()}`;
+    const { id } = await client.post<{ id: number }>('/tasks', { title, dueDate: civilToday() });
+    const due = async () => (await client.get<{ dueDate: string }>(`/tasks/${id}`)).dueDate;
+
+    await page.goto('/');
+    const row = page.getByTestId('task').filter({ hasText: title });
+    await touchDrag(page, row, -130, 0);
+    await row.getByTestId('swipe-actions').getByRole('button', { name: 'Morgen' }).click();
+    const toast = page.getByTestId('undo-toast');
+    await expect(toast).toContainText(/Auf (morgen|Montag) verschoben/);
+    expect(await due()).not.toBe(civilToday());
+    await toast.getByRole('button', { name: 'Rückgängig' }).click();
+    await expect.poll(due).toBe(civilToday());
+
+    const story = page.getByTestId('today-news').getByTestId('feed-item').nth(1);
+    const headline = (await story.locator('.title').textContent())!;
+    await touchDrag(page, story, 150, 0);
+    await expect(toast).toContainText('Als gelesen markiert');
+    await expect(page.getByTestId('today-news').getByText(headline)).toHaveCount(0);
+    await client.delete(`/tasks/${id}`);
   });
 
   test('chat list: swipe right settles/reactivates with undo, swipe left reveals Schlummern/Aufwecken and Anheften', async ({

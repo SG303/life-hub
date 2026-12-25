@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { ScioSummary } from '../lib/api';
-  import Icon from './Icon.svelte';
 
   let { summary }: { summary: Extract<ScioSummary, { enabled: true }> } = $props();
 
@@ -16,17 +15,16 @@
 
   const countLabel = $derived.by(() => {
     if (!data) return '';
-    if (data.dueToday > 0) return `${data.dueToday} fällig · ${data.reviewsToday}/${data.dailyGoal} heute`;
+    if (data.dueToday > 0) return `${data.dueToday} fällig, ${data.reviewsToday}/${data.dailyGoal} heute`;
     return data.currentStreak > 0 ? `Serie ${data.currentStreak} ${data.currentStreak === 1 ? 'Tag' : 'Tage'}` : '';
   });
 </script>
 
 <section class="scio" aria-labelledby="h-scio" data-testid="scio-shelf">
-  <h2 id="h-scio">
-    <span class="badge" aria-hidden="true"><Icon name="cards" size={18} /></span>
-    Lernen
-    {#if countLabel}<span class="count">{countLabel}</span>{/if}
-  </h2>
+  <div class="section-head">
+    <h2 id="h-scio">Lernen</h2>
+    {#if countLabel}<span class="meta">{countLabel}</span>{/if}
+  </div>
 
   {#if stale}
     <p class="notice error" role="status">
@@ -37,13 +35,13 @@
   {#if data}
     <div class:stale>
       {#if data.decks.length}
-        <ul class="cards">
-          {#each data.decks as deck, index (deck.id)}
+        <ul class="decks">
+          {#each data.decks as deck (deck.id)}
             <li>
-              <a class="deck" class:first={index === 0} href={deck.studyUrl} target="_blank" rel="noopener noreferrer" data-testid="scio-deck">
-                <span class="due">{deck.due} <small>fällig</small></span>
+              <a class="deck" href={deck.studyUrl} target="_blank" rel="noopener noreferrer" data-testid="scio-deck">
+                <span class="due">{deck.due}<span class="visually-hidden"> fällig</span></span>
                 <span class="title">{deck.title}</span>
-                {#if deck.subject}<span class="subject">{deck.subject}</span>{/if}
+                {#if deck.subject}<span class="meta">{deck.subject}</span>{/if}
                 <span class="split" aria-hidden="true">
                   {#if deck.dueReviews}<i style:flex-grow={deck.dueReviews}></i>{/if}
                   {#if deck.newAvailable}<u style:flex-grow={deck.newAvailable}></u>{/if}
@@ -55,61 +53,30 @@
           <li>
             <a class="deck all" href={data.decksUrl} target="_blank" rel="noopener noreferrer">
               <span class="title">Alle Decks in Scio</span>
-              <span class="subject">{data.deckCount === 1 ? '1 Deck' : `${data.deckCount} Decks`}</span>
-              <span class="go"><Icon name="external" size={18} /></span>
+              <span class="meta">{data.deckCount === 1 ? '1 Deck' : `${data.deckCount} Decks`}</span>
             </a>
           </li>
         </ul>
         <p class="legend" aria-hidden="true">
-          <span><i class="review"></i>Wiederholen</span>
-          <span><i class="new"></i>Neu</span>
+          <span><i></i>Wiederholen</span>
+          <span><u></u>Neu</span>
         </p>
       {:else}
-        <a class="calm" href={data.decksUrl} target="_blank" rel="noopener noreferrer">
-          <span class="tick" aria-hidden="true"><Icon name="check" size={20} /></span>
-          <span>
-            <span class="calm-title">Alles gelernt für heute.</span>
-            {#if data.dailyGoal}<span class="subject">Tagesziel {data.reviewsToday} von {data.dailyGoal}</span>{/if}
-          </span>
-        </a>
+        <a class="text-action" href={data.decksUrl} target="_blank" rel="noopener noreferrer">Alles gelernt für heute.</a>
+        {#if data.dailyGoal}<p class="meta goal">Tagesziel {data.reviewsToday} von {data.dailyGoal}</p>{/if}
       {/if}
     </div>
   {/if}
 </section>
 
 <style>
-  .scio {
-    margin-top: 1.75rem;
-  }
-
-  h2 {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem 0.6rem;
-    margin-bottom: 0.7rem;
-    font-size: 1.1875rem;
-  }
-
-  .badge {
-    display: grid;
-    place-items: center;
-    width: 2.1rem;
-    height: 2.1rem;
-    border-radius: 50%;
-    background: var(--surface);
-    color: var(--accent-ink);
-  }
-
-  .count {
-    color: var(--soft);
-    font-size: var(--step-0);
-    font-weight: 450;
-  }
-
   .notice {
-    margin: 0 0 0.75rem;
-    font-size: var(--step--1);
+    margin: 0.4rem 0 0.75rem;
+    font-size: var(--text-s);
+  }
+
+  .goal {
+    margin: 0;
   }
 
   /* An old state stays readable but recedes while Scio is unreachable. */
@@ -117,173 +84,109 @@
     opacity: 0.6;
   }
 
-  /* Phones: a shelf of deck cards to swipe through, like the feed shelves. */
-  .cards {
+  /* One column per deck between hairlines, to swipe through sideways. */
+  .decks {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: 46%;
-    gap: 0.65rem;
-    margin: 0 -1rem;
-    padding: 0 1rem 0.25rem;
+    grid-auto-columns: max(42%, 9.5rem);
+    margin: 0.5rem calc(-1 * var(--gutter)) 0;
+    padding: 0 var(--gutter);
     list-style: none;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
-    scroll-padding-inline: 1rem;
+    scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
   }
 
-  .cards li {
+  .decks li {
     display: grid;
+    border-left: 1px solid var(--line);
     scroll-snap-align: start;
+  }
+
+  .decks li:first-child {
+    border-left: 0;
   }
 
   .deck {
     display: flex;
     flex-direction: column;
-    gap: 0.1rem;
-    min-height: 9.5rem;
-    padding: 0.85rem 0.95rem 0.8rem;
-    border-radius: var(--radius-m);
-    background: var(--surface);
+    padding: 0.1rem 0.9rem;
     color: var(--ink);
     text-decoration: none;
+  }
+
+  .decks li:first-child .deck {
+    padding-left: 0;
   }
 
   .deck:hover .title {
     text-decoration: underline;
     text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
   }
 
-  .deck.first {
-    box-shadow: inset 0 0 0 2px var(--accent);
+  .deck:focus-visible {
+    outline-offset: -2px;
   }
 
   .due {
-    font-size: 2.875rem;
-    font-weight: 780;
-    font-stretch: 75%;
-    line-height: 0.95;
-    letter-spacing: -0.01em;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .due small {
-    color: var(--soft);
-    font-size: var(--step--1);
+    font-size: 2.75rem;
     font-weight: 600;
-    font-stretch: 100%;
-    letter-spacing: 0;
+    letter-spacing: -0.06em;
+    line-height: 1.05;
   }
 
   .title {
-    margin-top: 0.45rem;
-    font-weight: 650;
-    line-height: 1.2;
+    margin-top: 0.25rem;
+    font-size: 0.9063rem;
+    font-weight: 500;
+    line-height: 1.35;
     overflow-wrap: anywhere;
+    hyphens: auto;
   }
 
-  .subject {
-    display: block;
-    color: var(--soft);
-    font-size: 0.8125rem;
+  .all .title {
+    margin-top: 0.8rem;
   }
 
+  /* The bar sits at the bottom so bars line up across one- and two-line titles. */
   .split {
     display: flex;
-    height: 6px;
-    margin-top: auto;
-    border-radius: 999px;
-    overflow: hidden;
-    background: var(--surface-2);
-  }
-
-  /* The bar sits at the bottom so bars line up across cards with one- and two-line titles. */
-  .deck .split {
+    gap: 2px;
     flex: none;
+    height: 5px;
     margin-top: auto;
-  }
-
-  .deck .subject {
-    margin-bottom: 0.65rem;
   }
 
   .split i,
-  .legend .review {
+  .legend i {
     background: var(--accent);
   }
 
   .split u,
-  .legend .new {
-    background: var(--badge);
+  .legend u {
+    background: color-mix(in srgb, var(--soft) 55%, transparent);
   }
 
-  .deck.all {
-    justify-content: space-between;
-    background: transparent;
-    box-shadow: inset 0 0 0 1px var(--line);
-  }
-
-  .deck.all .title {
-    margin-top: 0;
-    color: var(--accent-ink);
-  }
-
-  .go {
-    align-self: flex-end;
-    color: var(--accent-ink);
+  .deck .title:has(+ .split),
+  .deck .meta:has(+ .split) {
+    margin-bottom: 0.75rem;
   }
 
   .legend {
     display: flex;
-    gap: 0.9rem;
-    margin: 0.55rem 0.15rem 0;
+    gap: 1.1rem;
+    margin: 0.7rem 0 0;
     color: var(--soft);
-    font-size: 0.8125rem;
+    font-size: 0.75rem;
   }
 
-  .legend i {
+  .legend :is(i, u) {
     display: inline-block;
-    width: 0.55rem;
-    height: 0.55rem;
-    margin-right: 0.35rem;
-    border-radius: 50%;
-  }
-
-  .calm {
-    display: flex;
-    align-items: center;
-    gap: 0.85rem;
-    padding: 0.95rem 1.1rem;
-    border-radius: var(--radius-m);
-    background: var(--surface);
-    color: var(--ink);
-    text-decoration: none;
-  }
-
-  .calm-title {
-    display: block;
-    font-weight: 650;
-  }
-
-  .tick {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    border-radius: 50%;
-    background: var(--accent-wash);
-    color: var(--accent-ink);
-  }
-
-  /* Desktop: the left column is narrow, so the decks wrap into two columns instead of scrolling. */
-  @media (min-width: 1000px) {
-    .cards {
-      grid-auto-flow: row;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      margin: 0;
-      padding: 0;
-      overflow: visible;
-    }
+    width: 0.75rem;
+    height: 5px;
+    margin-right: 0.45rem;
+    vertical-align: middle;
   }
 </style>

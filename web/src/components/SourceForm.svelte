@@ -1,7 +1,6 @@
 <script lang="ts">
   import { api, type FeedSource, type FeedType } from '../lib/api';
   import { TYPE_SINGULAR } from '../lib/format';
-  import Icon from './Icon.svelte';
 
   /** Subscribes to a new feed or YouTube channel; used inside the «Neue Quelle» sheet. */
   let { onadded }: { onadded: (source: FeedSource) => void } = $props();
@@ -52,8 +51,8 @@
     <label class="field">Titel (optional)<input class="input" bind:value={draft.title} maxlength="200" /></label>
   </div>
   {#if error}<p class="notice error" role="alert">{error}</p>{/if}
-  <button class="button primary submit" type="submit" disabled={adding}>
-    <Icon name="plus" size={18} />{adding ? 'Wird geprüft …' : 'Abonnieren'}
+  <button class="button primary" type="submit" disabled={adding}>
+    {adding ? 'Wird geprüft …' : 'Abonnieren'}
   </button>
 </form>
 
@@ -65,15 +64,11 @@
 
   .row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
     gap: 0.75rem;
   }
 
   .notice {
     margin: 0;
-  }
-
-  .submit {
-    justify-content: center;
   }
 </style>
