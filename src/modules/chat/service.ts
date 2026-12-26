@@ -15,6 +15,7 @@ import {
 } from './agent.js';
 import { ATTACHMENT_LIMITS, KIND_LABEL, type AttachmentStore, type ChatAttachment } from './attachments.js';
 import { CHART_INSTRUCTIONS } from './charts.js';
+import { PDF_TEXT_LIMITS } from './pdf.js';
 
 export type ContextType = 'task' | 'feed_item';
 export type MessageRole = 'user' | 'assistant' | 'error';
@@ -172,6 +173,9 @@ export class AgentPostError extends Error {
 /** Bounds for what the agent reads about past chats over MCP. */
 export const AGENT_READ_LIMITS = { preview: 160, message: 4000, snippet: 200, snippetsPerChat: 3 };
 /** Threads without activity for this long move to «Erledigt» unless pinned or opted out. */
+/** The user's search in the app: shorter excerpts than for the agent, so a phone shows the match. */
+export const SEARCH_LIMITS = { query: 200, threads: 30, snippet: 120 };
+
 export const AUTO_SETTLE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SNOOZE_MS = 366 * DAY_MS;
@@ -310,14 +314,17 @@ function parseToolTrace(raw: string | null): ToolTraceStep[] {
 const AGENT_POST_PREFACE =
   '[Life Hub: Diesen Chat hast du selbst über post_to_chat gestartet. Deine Nachricht folgt, danach antwortet die Person.]';
 
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+/** LIKE pattern for a substring. SQLite folds only ASCII case, so other characters («Ü») match any one character here. */
+function likePattern(value: string): string {
+  return `%${value.replace(/[\\%_]/g, (char) => `\\${char}`).replace(/\P{ASCII}/gu, '_')}%`;
 }
 
 function flatCut(text: string, max: number): string {
   return cut(text.replace(/\s+/g, ' ').trim(), max);
 }
 
+/** Start of any «Agent fragen» snapshot inside a user message (the web UI splits at the same mark). */
+const SNAPSHOT_MARK = '\n\n---\n[Kontext: ';
 const TASK_SNAPSHOT_MARK = '\n\n---\n[Kontext: Aufgabe #';
 
 /**
@@ -339,17 +346,16 @@ function withAttachmentNote(text: string, files: Pick<ChatAttachment, 'name' | '
   return text ? `${text}\n${notes}` : notes;
 }
 
-/** An attachment as an OpenAI content part: pictures and PDFs as base64 data URLs, text files inline. */
+/** A picture or text file as an OpenAI content part: pictures as base64 data URLs, text inline. */
 function attachmentPart(file: ChatAttachment, bytes: Buffer): AgentContentPart {
   if (file.kind === 'image') return { type: 'image_url', image_url: { url: `data:${file.mime};base64,${bytes.toString('base64')}` } };
-  if (file.kind === 'pdf') return { type: 'file', file: { filename: file.name, file_data: `data:application/pdf;base64,${bytes.toString('base64')}` } };
   return { type: 'text', text: `[Datei: ${file.name}]\n${bytes.toString('utf8')}` };
 }
 
 /** Upstream statuses that, with attachments in the request, most likely mean the model or agent cannot handle them. */
 const ATTACHMENT_REJECT_STATUSES = new Set([400, 413, 415, 422]);
 const ATTACHMENTS_REJECTED_MESSAGE =
-  'Der Agent konnte die Anhänge nicht verarbeiten. Vielleicht unterstützt das Modell oder der Agent keine Bilder oder PDFs.';
+  'Der Agent konnte die Anhänge nicht verarbeiten. Vielleicht unterstützt das Modell oder der Agent keine Bilder.';
 
 const FEED_TYPE_LABEL: Record<string, string> = { news: 'News', video: 'Video', podcast: 'Podcast' };
 
@@ -555,20 +561,47 @@ export class ChatService {
 
   /** `search_chats`: case-insensitive substring match on titles and visible message text. */
   searchAgentChats(query: string, options: { limit: number; hideTaskNotes: boolean }): { items: AgentChatHit[]; total: number } {
+    const snippets = this.searchMessages(query, AGENT_READ_LIMITS.snippet, options.hideTaskNotes);
+    const needle = query.toLowerCase();
+    const matches = this.agentThreads().filter((thread) => snippets.has(thread.id) || thread.title.toLowerCase().includes(needle));
+    return {
+      items: matches.slice(0, options.limit).map((thread) => ({
+        chat: this.agentSummary(thread, options.hideTaskNotes),
+        snippets: snippets.get(thread.id) ?? [],
+      })),
+      total: matches.length,
+    };
+  }
+
+  /** The user's own search: like `search_chats`, but over all chats, also one that is being answered. */
+  searchThreads(query: string): { items: { thread: ChatThread; snippets: AgentChatHit['snippets'] }[]; total: number } {
+    const snippets = this.searchMessages(query, SEARCH_LIMITS.snippet, false);
+    const needle = query.toLowerCase();
+    const matches = this.listThreads(Number.MAX_SAFE_INTEGER).filter(
+      (thread) => snippets.has(thread.id) || thread.title.toLowerCase().includes(needle),
+    );
+    return {
+      items: matches.slice(0, SEARCH_LIMITS.threads).map((thread) => ({ thread, snippets: snippets.get(thread.id) ?? [] })),
+      total: matches.length,
+    };
+  }
+
+  /** Excerpts around matches in messages (not errors) and attachment names, by thread id, newest first. */
+  private searchMessages(query: string, length: number, hideTaskNotes: boolean): Map<number, AgentChatHit['snippets']> {
     const needle = query.toLowerCase();
     const rows = this.db
       .prepare("SELECT * FROM chat_messages WHERE role != 'error' AND content LIKE ? ESCAPE '\\' ORDER BY id DESC")
-      .all(`%${escapeLike(query)}%`) as unknown as MessageRow[];
+      .all(likePattern(query)) as unknown as MessageRow[];
     const snippets = new Map<number, AgentChatHit['snippets']>();
     for (const row of rows) {
-      const text = agentVisibleText(row.role, row.content, options.hideTaskNotes);
+      const text = agentVisibleText(row.role, row.content, hideTaskNotes);
       const at = text.toLowerCase().indexOf(needle);
       if (at < 0) continue;
       const list = snippets.get(row.thread_id) ?? [];
       snippets.set(row.thread_id, list);
       if (list.length >= AGENT_READ_LIMITS.snippetsPerChat) continue;
-      const start = Math.max(0, at - Math.floor((AGENT_READ_LIMITS.snippet - query.length) / 2));
-      const end = Math.min(text.length, start + AGENT_READ_LIMITS.snippet);
+      const start = Math.max(0, at - Math.floor((length - query.length) / 2));
+      const end = Math.min(text.length, start + length);
       const excerpt = text.slice(start, end).replace(/\s+/g, ' ').trim();
       list.push({
         messageId: row.id,
@@ -585,14 +618,7 @@ export class ChatService {
         list.push({ messageId: file.messageId, role: 'user', text: withAttachmentNote('', [file]) });
       }
     }
-    const matches = this.agentThreads().filter((thread) => snippets.has(thread.id) || thread.title.toLowerCase().includes(needle));
-    return {
-      items: matches.slice(0, options.limit).map((thread) => ({
-        chat: this.agentSummary(thread, options.hideTaskNotes),
-        snippets: snippets.get(thread.id) ?? [],
-      })),
-      total: matches.length,
-    };
+    return snippets;
   }
 
   /** Bounded plain-text snapshot of a task or feed item for `Agent fragen`. */
@@ -669,11 +695,13 @@ export class ChatService {
       this.db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(now, threadId);
       return id;
     }
-    // Any new message brings a snoozed or settled thread back to «Aktiv».
-    this.db
-      .prepare('UPDATE chat_threads SET updated_at = ?, snoozed_until = NULL, settled_at = NULL WHERE id = ?')
-      .run(now, threadId);
+    this.revive(threadId, now);
     return id;
+  }
+
+  /** Any new or edited message brings a snoozed or settled thread back to «Aktiv». */
+  private revive(threadId: number, now: string): void {
+    this.db.prepare('UPDATE chat_threads SET updated_at = ?, snoozed_until = NULL, settled_at = NULL WHERE id = ?').run(now, threadId);
   }
 
   /** Agent messages posted over MCP today (calendar day in the configured time zone). */
@@ -777,6 +805,31 @@ export class ChatService {
     const lastReal = messages.filter((message) => message.role !== 'error' && !message.incomplete).at(-1);
     if (!lastReal || lastReal.role !== 'user') throw new HttpError(409, 'nothing_to_retry', 'Keine Nachricht zum Wiederholen.');
     for (const id of trailingErrors) this.db.prepare('DELETE FROM chat_messages WHERE id = ?').run(id);
+    this.runTurn(threadId);
+    return { thread: this.requireThread(threadId), messages: this.messages(threadId) };
+  }
+
+  /**
+   * Replaces the text of a user message, deletes everything after it and asks the agent again.
+   * Attachments and an «Agent fragen» snapshot of the message stay.
+   */
+  startEdit(threadId: number, messageId: number, text: string): { thread: ChatThread; messages: ChatMessage[] } {
+    const thread = this.requireThread(threadId);
+    if (thread.pending) throw new HttpError(409, 'turn_in_progress', 'Der Agent antwortet noch.');
+    const all = this.messages(threadId);
+    const message = all.find((candidate) => candidate.id === messageId && candidate.role === 'user');
+    if (!message) throw new HttpError(404, 'message_not_found', 'Nachricht nicht gefunden.');
+    const question = text.trim();
+    if (!question && message.attachments.length === 0) throw new HttpError(400, 'invalid_field', 'Feld «Nachricht» fehlt.');
+    const mark = message.content.indexOf(SNAPSHOT_MARK);
+    const content = cut(question, CHAT_LIMITS.message) + (mark < 0 ? '' : message.content.slice(mark));
+    const files = all.filter((later) => later.id > messageId).flatMap((later) => later.attachments.map((file) => file.id));
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM chat_messages WHERE thread_id = ? AND id > ?').run(threadId, messageId);
+      this.db.prepare('UPDATE chat_messages SET content = ? WHERE id = ?').run(content, messageId);
+      this.revive(threadId, nowIso());
+    });
+    this.attachments.removeFiles(files);
     this.runTurn(threadId);
     return { thread: this.requireThread(threadId), messages: this.messages(threadId) };
   }
@@ -943,6 +996,7 @@ export class ChatService {
     // the rest become a short placeholder so the agent knows something was there.
     const files = this.attachments.forThread(threadId);
     let budget = ATTACHMENT_LIMITS.totalBytes;
+    let pdfBudget = PDF_TEXT_LIMITS.requestChars;
     const history: AgentMessage[] = new Array<AgentMessage>(picked.length);
     for (let i = picked.length - 1; i >= 0; i--) {
       const { id, role, content } = picked[i]!;
@@ -953,7 +1007,14 @@ export class ChatService {
       }
       const parts: AgentContentPart[] = content ? [{ type: 'text', text: content }] : [];
       for (const file of attached) {
-        const bytes = file.size <= budget ? this.attachments.read(file.id) : undefined;
+        // A PDF goes along as its text, so its length counts instead of the file size.
+        const pdfText = file.kind === 'pdf' ? this.attachments.pdfText(file.id) : undefined;
+        if (pdfText && pdfText.length <= pdfBudget) {
+          pdfBudget -= pdfText.length;
+          parts.push({ type: 'text', text: pdfText });
+          continue;
+        }
+        const bytes = file.kind !== 'pdf' && file.size <= budget ? this.attachments.read(file.id) : undefined;
         if (bytes) {
           budget -= file.size;
           parts.push(attachmentPart(file, bytes));
@@ -985,6 +1046,9 @@ export class ChatService {
     const turn = (async () => {
       let withFiles = false;
       try {
+        // Only the first turn after sending a PDF (or a restart) has something to read here.
+        const unread = this.attachments.unreadPdfs(threadId);
+        if (unread.length) await this.attachments.readPdfs(unread);
         const history = this.history(threadId);
         withFiles = history.some((message) => Array.isArray(message.content));
         const reply = await this.agent.stream(

@@ -839,6 +839,98 @@ describe('long agent turns', () => {
   });
 });
 
+describe('editing a sent message', () => {
+  it('replaces the text, drops everything after it with its files, and asks the agent again', async () => {
+    const ctx = setup(() => reply('ok'));
+    const { chat } = ctx;
+    const thread = chat.createThread();
+    await chat.send(thread.id, { content: 'Erste Frage' });
+    await chat.send(thread.id, { content: 'Zweite Frgae' });
+    const later = chat.attachments.upload(Buffer.from('später'), 'spaeter.txt');
+    await chat.send(thread.id, { content: 'Dritte Frage', attachmentIds: [later.id] });
+    chat.updateThread(thread.id, { settled: true });
+
+    const second = chat.messages(thread.id)[2]!;
+    const state = chat.startEdit(thread.id, second.id, '  Zweite Frage  ');
+    expect(state.thread).toMatchObject({ state: 'active', pending: true });
+    expect(() => chat.startEdit(thread.id, second.id, 'Nochmals')).toThrow(/antwortet noch/);
+    await chat.idle();
+    expect(chat.messages(thread.id).map((m) => [m.role, m.content])).toEqual([
+      ['user', 'Erste Frage'],
+      ['assistant', 'ok'],
+      ['user', 'Zweite Frage'],
+      ['assistant', 'ok'],
+    ]);
+    expect(ctx.calls.at(-1)!.body.messages.map((m) => m.content)).toEqual(['Erste Frage', 'ok', 'Zweite Frage']);
+    expect(chat.attachments.get(later.id)).toBeUndefined();
+    expect(chat.attachments.read(later.id)).toBeUndefined();
+  });
+
+  it('keeps the attachments and the «Agent fragen» snapshot of the message', async () => {
+    const ctx = setup(() => reply('ok'));
+    const { chat } = ctx;
+    const task = ctx.tasks.create({ title: 'Velo flicken', note: 'Hinterrad' });
+    const thread = chat.createThread({ context: { type: 'task', id: task.id } });
+    const file = chat.attachments.upload(Buffer.from('Teileliste'), 'teile.txt');
+    await chat.send(thread.id, { content: 'Was tun?', context: { type: 'task', id: task.id }, attachmentIds: [file.id] });
+    const sent = chat.messages(thread.id)[0]!;
+    chat.startEdit(thread.id, sent.id, 'Was zuerst?');
+    await chat.idle();
+    const edited = chat.messages(thread.id)[0]!;
+    expect(edited.content).toBe(sent.content.replace('Was tun?', 'Was zuerst?'));
+    expect(edited.content).toContain('Notiz: Hinterrad');
+    expect(edited.attachments.map((a) => a.name)).toEqual(['teile.txt']);
+  });
+
+  it('refuses empty text, replies of the agent and messages of other chats', async () => {
+    const { chat } = setup(() => reply('ok'));
+    const thread = chat.createThread();
+    await chat.send(thread.id, { content: 'Frage' });
+    const other = chat.createThread();
+    const [question, answer] = chat.messages(thread.id);
+    expect(() => chat.startEdit(thread.id, question!.id, ' ')).toThrow(/fehlt/);
+    expect(() => chat.startEdit(thread.id, answer!.id, 'x')).toThrow(/nicht gefunden/);
+    expect(() => chat.startEdit(other.id, question!.id, 'x')).toThrow(/nicht gefunden/);
+    expect(chat.messages(thread.id)).toHaveLength(2);
+  });
+});
+
+describe('searching chats', () => {
+  it('finds titles, messages and file names regardless of case, umlauts included, but not error messages', async () => {
+    const ctx = setup((call) => (call.body.messages.at(-1)!.content === 'Kaputt' ? new Response('', { status: 500 }) : reply('Die Rechnung ist ÜBERFÄLLIG.')));
+    const { chat } = ctx;
+    const thread = chat.createThread();
+    await chat.send(thread.id, { content: 'Was ist mit der Steuer?' });
+    const failed = chat.createThread();
+    await chat.send(failed.id, { content: 'Kaputt' });
+
+    const found = chat.searchThreads('überfällig');
+    expect(found.total).toBe(1);
+    expect(found.items[0]).toMatchObject({
+      thread: { id: thread.id },
+      snippets: [{ messageId: chat.messages(thread.id)[1]!.id, role: 'assistant', text: 'Die Rechnung ist ÜBERFÄLLIG.' }],
+    });
+    expect(chat.searchThreads('STEUER?').items.map((hit) => hit.thread.id)).toEqual([thread.id]);
+    expect(chat.searchThreads('Fehler gemeldet').total).toBe(0);
+    // `%` and `_` are ordinary characters.
+    expect(chat.searchThreads('%').total).toBe(0);
+    expect(chat.searchThreads('S_euer').total).toBe(0);
+  });
+
+  it('cuts long messages around the match and includes a chat that is being answered', async () => {
+    let release = () => {};
+    const { chat } = setup(() => new Promise((resolve) => (release = () => resolve(reply('fertig')))));
+    const thread = chat.createThread();
+    chat.startSend(thread.id, { content: `${'Anfang '.repeat(60)}Nadel ${'Ende '.repeat(60)}` });
+    const [hit] = chat.searchThreads('nadel').items;
+    expect(hit!.thread.pending).toBe(true);
+    expect(hit!.snippets[0]!.text).toMatch(/^….*Nadel.*…$/);
+    expect(hit!.snippets[0]!.text.length).toBeLessThanOrEqual(122);
+    release();
+    await chat.idle();
+  });
+});
+
 describe('agent posts (post_to_chat)', () => {
   const post = (ctx: ReturnType<typeof setup>, input: { threadId?: number; title?: string; text: string }, now?: Date) =>
     ctx.chat.postFromAgent(input, now);

@@ -36,6 +36,7 @@ export {
 } from './agent.js';
 export { ATTACHMENT_LIMITS, AttachmentStore, type ChatAttachment } from './attachments.js';
 export { CHART_INSTRUCTIONS } from './charts.js';
+export { PDF_TEXT_LIMITS, pdfAsText } from './pdf.js';
 
 export interface ChatModule {
   service: ChatService;

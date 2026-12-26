@@ -1,10 +1,9 @@
 import type { AgentConfig } from '../../config.js';
 
-/** OpenAI Chat Completions content parts; `file` (PDF) is an OpenAI extension other servers may reject. */
+/** OpenAI Chat Completions content parts. No `file` part: PDFs go as text (see pdf.ts), many servers reject it. */
 export type AgentContentPart =
   | { type: 'text'; text: string }
-  | { type: 'image_url'; image_url: { url: string } }
-  | { type: 'file'; file: { filename: string; file_data: string } };
+  | { type: 'image_url'; image_url: { url: string } };
 
 export interface AgentMessage {
   /** `system` only for the fixed CHART_INSTRUCTIONS; context snapshots always travel in user messages. */

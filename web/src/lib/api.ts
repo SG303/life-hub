@@ -145,6 +145,12 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+/** A chat found by the search, with up to three excerpts, newest first. */
+export interface ChatSearchHit {
+  thread: ChatThread;
+  snippets: { messageId: number; role: 'user' | 'assistant'; text: string }[];
+}
+
 export interface Cockpit {
   generatedAt: string;
   tasks: { today: string; overdue: Task[]; dueToday: Task[]; upcoming: Task[]; openCount: number };
@@ -271,6 +277,7 @@ export const api = {
   agentStatus: () => request<{ configured: boolean; model: string | null; reachable: boolean | null }>('GET', '/chat/status'),
   context: (ctx: ChatContext) => request<{ title: string; text: string }>('GET', `/chat/context${query({ type: ctx.type, id: ctx.id })}`),
   threads: () => request<{ items: ChatThread[] }>('GET', '/chat/threads'),
+  searchChats: (q: string) => request<{ items: ChatSearchHit[]; total: number }>('GET', `/chat/search${query({ q })}`),
   unread: () => request<{ count: number }>('GET', '/chat/unread'),
   createThread: (context?: ChatContext) => request<ChatThread>('POST', '/chat/threads', { context }),
   thread: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('GET', `/chat/threads/${id}`),
@@ -285,6 +292,9 @@ export const api = {
       attachmentIds,
       async: true,
     }),
+  /** Replaces a sent message; everything after it is deleted and the agent answers again. */
+  editMessage: (id: number, messageId: number, content: string) =>
+    request<{ thread: ChatThread; messages: ChatMessage[] }>('POST', `/chat/threads/${id}/messages/${messageId}/edit`, { content }),
   /** Uploads one file (sent as is, not as JSON); it is attached when a message names its id. */
   uploadAttachment: (file: Blob, name: string) =>
     request<ChatAttachment>('POST', `/chat/attachments${query({ name })}`, file),

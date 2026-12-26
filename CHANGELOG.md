@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-26
+
+### Added
+
+- **Chat**: copy a whole reply or a single code block with one tap.
+- **Chat**: edit a message you sent with the pencil next to it. The agent answers the new text; everything after the message is deleted, and the composer says so before you send. Attachments stay with the message.
+- **Chat**: search all your chats from the chat list, by title, text and file name. A hit opens the chat at the message found.
+
+### Fixed
+
+- The agent's `search_chats` finds words with umlauts regardless of upper and lower case («überfällig» also finds «Überfällig»).
+- **Chat**: PDFs reach agents that refuse PDF files, such as Hermes Agent. Life Hub now reads the text of a PDF itself and sends that; chats that got stuck because of a PDF work again. Scanned PDFs without text cannot be read, and the agent is told so.
+
 ## [0.28.0] - 2026-12-25
 
 ### Added
@@ -285,7 +298,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/SG303/life-hub/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/SG303/life-hub/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/SG303/life-hub/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/SG303/life-hub/compare/v0.26.0...v0.26.1

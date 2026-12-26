@@ -4,6 +4,7 @@ import type { Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
 import { nowIso } from '../../core/time.js';
+import { pdfAsText } from './pdf.js';
 
 export type AttachmentKind = 'image' | 'pdf' | 'text';
 
@@ -111,6 +112,8 @@ export function classify(bytes: Buffer, name: string): { kind: AttachmentKind; m
 export class AttachmentStore {
   private readonly db: Db;
   readonly dir: string;
+  /** Extracted PDF texts by attachment id: files never change and go along with every later turn. */
+  private readonly pdfTexts = new Map<number, string>();
 
   constructor(db: Db, dataDir: string) {
     this.db = db;
@@ -153,6 +156,24 @@ export class AttachmentStore {
     } catch {
       return undefined;
     }
+  }
+
+  /** Sent PDFs of a thread whose text was not extracted yet. */
+  unreadPdfs(threadId: number): ChatAttachment[] {
+    return [...this.forThread(threadId).values()].flat().filter((file) => file.kind === 'pdf' && !this.pdfTexts.has(file.id));
+  }
+
+  /** Extracts and keeps the text of PDFs, so that `pdfText` has it. */
+  async readPdfs(files: ChatAttachment[]): Promise<void> {
+    for (const file of files) {
+      const bytes = this.read(file.id);
+      if (bytes) this.pdfTexts.set(file.id, await pdfAsText(file.name, bytes));
+    }
+  }
+
+  /** Text of a PDF for the agent, once `readPdfs` ran; undefined when the file is gone. */
+  pdfText(id: number): string | undefined {
+    return this.pdfTexts.get(id);
   }
 
   /** Removes an upload that was not sent yet; sent attachments go only with their chat. */
@@ -235,6 +256,7 @@ export class AttachmentStore {
 
   private removeFile(id: number): void {
     fs.rmSync(this.file(id), { force: true });
+    this.pdfTexts.delete(id);
   }
 
   /** Deletes uploads never sent within a day, and files without a row (e.g. after a deleted chat or a crash). */

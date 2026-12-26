@@ -6,7 +6,7 @@
  *   docker compose exec life-hub node dist/server/tools/check-attachments.js
  */
 import { loadConfig } from '../config.js';
-import { AgentClient, type AgentContentPart } from '../modules/chat/index.js';
+import { AgentClient, pdfAsText, type AgentContentPart } from '../modules/chat/index.js';
 import { PROBE_PDF_BASE64, PROBE_PNG_BASE64, PROBE_SENTENCE, PROBE_WORD } from './probe-files.js';
 
 export interface ProbeResult {
@@ -35,12 +35,7 @@ async function probe(agent: AgentClient, kind: ProbeResult['kind'], part: AgentC
 export async function checkAttachments(agent: AgentClient): Promise<ProbeResult[]> {
   return [
     await probe(agent, 'Bild', { type: 'image_url', image_url: { url: `data:image/png;base64,${PROBE_PNG_BASE64}` } }, PROBE_WORD),
-    await probe(
-      agent,
-      'PDF',
-      { type: 'file', file: { filename: 'probe.pdf', file_data: `data:application/pdf;base64,${PROBE_PDF_BASE64}` } },
-      'blauen Topf',
-    ),
+    await probe(agent, 'PDF', { type: 'text', text: await pdfAsText('probe.pdf', Buffer.from(PROBE_PDF_BASE64, 'base64')) }, 'blauen Topf'),
   ];
 }
 

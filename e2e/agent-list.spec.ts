@@ -36,7 +36,7 @@ test('the agent keeps a visible follow-up list: chat link, strike with Undo, con
   // An entry created while exactly one chat turn runs links back to that chat.
   await control('/agent/mode', { mode: 'sse', hold: true });
   await page.goto('/chat?neu');
-  await page.getByLabel('Nachricht').fill(`Velo-Planung ${tag}`);
+  await page.getByLabel('Nachricht', { exact: true }).fill(`Velo-Planung ${tag}`);
   await page.getByRole('button', { name: 'Senden' }).click();
   await expect(page.getByTestId('message-assistant-streaming')).toBeVisible();
   await agentCall('add_agent_item', { title: `Velomech nachfragen ${tag}`, note: 'Offerte für die Bremsen', followUpDate: yesterday() });

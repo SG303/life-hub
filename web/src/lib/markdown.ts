@@ -29,6 +29,12 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 /** `lines`: source lines of a reply that is still streaming; an unclosed `chart` fence then shows a placeholder. */
 type RenderEnv = { lines?: string[] } & Record<string, unknown>;
 
+/** Two sheets, and the tick shown for a moment after copying; same shapes as in Icon.svelte. */
+const COPY_ICON =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path class="copy-idle" d="M9 8h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1ZM5 15V5a1 1 0 0 1 1-1h9"/>' +
+  '<path class="copy-done" d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+
 const CHART_WAIT = '<p class="chart-wait">Grafik wird erstellt …</p>';
 
 /** A fence is closed when its last source line is the closing marker (markdown-it keeps unclosed fences open to the end). */
@@ -45,8 +51,12 @@ function fenceClosed(map: [number, number] | null, markup: string, lines: string
 const defaultFence = md.renderer.rules.fence!;
 md.renderer.rules.fence = (tokens, idx, options, env, self) => {
   const token = tokens[idx]!;
-  if (token.info.trim() !== 'chart') return defaultFence(tokens, idx, options, env, self);
   const lines = (env as RenderEnv | undefined)?.lines;
+  if (token.info.trim() !== 'chart') {
+    const code = defaultFence(tokens, idx, options, env, self);
+    // The copy button comes with the finished reply (Chat.svelte handles the tap).
+    return lines ? code : `<div class="code-block">${code}<button class="copy-code" type="button" aria-label="Code kopieren">${COPY_ICON}</button></div>\n`;
+  }
   if (lines && !fenceClosed(token.map, token.markup, lines)) {
     return `<div class="chart-block" data-chart-state="streaming">${CHART_WAIT}</div>\n`;
   }

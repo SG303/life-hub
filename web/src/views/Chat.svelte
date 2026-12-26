@@ -5,7 +5,7 @@
   import SwipeRow from '../components/SwipeRow.svelte';
   import ThreadMenu from '../components/ThreadMenu.svelte';
   import UndoToast from '../components/UndoToast.svelte';
-  import { api, ApiError, type ApprovalChoice, type ChatApproval, type ChatAttachment, type ChatContext, type ChatMessage, type ChatThread, type ToolTraceStep } from '../lib/api';
+  import { api, ApiError, type ApprovalChoice, type ChatApproval, type ChatAttachment, type ChatContext, type ChatMessage, type ChatSearchHit, type ChatThread, type ToolTraceStep } from '../lib/api';
   import {
     ACCEPT,
     MAX_ATTACHMENTS,
@@ -18,17 +18,20 @@
     type AttachmentKind,
   } from '../lib/attachments';
   import { readDraft, writeDraft } from '../lib/chatDrafts';
+  import { copyText } from '../lib/clipboard';
   import { ago } from '../lib/format';
   import { charts } from '../lib/charts';
   import { renderMarkdown } from '../lib/markdown';
   import { isHeadline, splitQuestion } from '../lib/question';
   import { streamMarkdown } from '../lib/streamWords';
   import { router } from '../lib/router.svelte';
+  import { splitExcerpt } from '../lib/searchExcerpt';
   import { wakeLabel } from '../lib/snooze';
   import { threadUndoPatch } from '../lib/swipe';
   import { refreshUnreadChats } from '../lib/unreadChats.svelte';
 
   const SETTLED_PAGE = 20;
+  const MIN_SEARCH = 2;
 
   let threads = $state<ChatThread[]>([]);
   let thread = $state<ChatThread | undefined>();
@@ -61,6 +64,14 @@
   let showSnoozed = $state(false);
   let showSettled = $state(false);
   let settledShown = $state(SETTLED_PAGE);
+  /** The sent message being edited in the composer; the unsent draft waits in storage meanwhile. */
+  let editing = $state<ChatMessage | undefined>();
+  /** What was copied last («antwort» id or a code button), to confirm it for a moment. */
+  let copiedId = $state<number | undefined>();
+  let copyNotice = $state('');
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let search = $state('');
+  let hits = $state<{ query: string; items: ChatSearchHit[]; total: number } | undefined>();
   let liveText = $state('');
   let liveSteps = $state<ToolTraceStep[]>([]);
   /** Hermes approval requests of the running turn, oldest first; the first one is shown. */
@@ -85,6 +96,8 @@
   let atEnd = $state(true);
 
   const threadId = $derived(Number(router.params.get('thread')) || undefined);
+  /** A message to show, when the chat was opened from a search hit. */
+  const targetMessage = $derived(Number(router.params.get('nachricht')) || undefined);
   const contextParam = $derived(router.params.get('kontext'));
   /** On phones the conversation replaces the list (full screen, no dock); wide screens show both. */
   const conversationOpen = $derived(Boolean(threadId || contextParam || router.params.has('neu')));
@@ -95,6 +108,7 @@
   let draft = $derived(readDraft(draftKey));
 
   function rememberDraft() {
+    if (editing) return;
     writeDraft(draftKey, draft);
   }
 
@@ -110,7 +124,10 @@
   const streamingId = $derived(thread?.pending ? thread.id : undefined);
   const turnFailed = $derived(!pending && messages.at(-1)?.role === 'error');
   const uploading = $derived(draftFiles.some((entry) => !entry.file));
-  const canSend = $derived(!pending && !uploading && (Boolean(draft.trim()) || draftFiles.length > 0));
+  const canSend = $derived(!pending && !uploading && (Boolean(draft.trim()) || (editing ? editing.attachments.length > 0 : draftFiles.length > 0)));
+  const searching = $derived(search.trim().length >= MIN_SEARCH);
+  /** Messages below the edited one, beyond its own answer: they are deleted when it is sent. */
+  const editDrops = $derived(editing ? messages.filter((message) => message.id > editing!.id && message.role !== 'error').length : 0);
 
   async function loadThreads() {
     try {
@@ -150,6 +167,7 @@
   $effect(() => {
     const id = threadId;
     resetFollow();
+    editing = undefined;
     if (id) {
       // A thread just created by send() is already shown; its reply arrives with the send result.
       if (untrack(() => sendingIds.includes(id) && thread?.id === id)) return;
@@ -249,6 +267,135 @@
       stop();
     };
   });
+
+  // The search follows the typing with a short pause; a slow answer to an older text is dropped.
+  $effect(() => {
+    const query = search.trim();
+    if (query.length < MIN_SEARCH) {
+      hits = undefined;
+      return;
+    }
+    let stale = false;
+    const timer = setTimeout(() => {
+      api.searchChats(query).then(
+        (result) => {
+          if (!stale) hits = { query, ...result };
+        },
+        (e: Error) => {
+          if (!stale) error = e.message;
+        },
+      );
+    }, 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
+
+  // Opened from a search hit: show that message instead of the end of the chat.
+  let shownTarget: string | undefined;
+  $effect(() => {
+    const id = targetMessage;
+    if (!id) {
+      shownTarget = undefined;
+      return;
+    }
+    if (!log || thread?.id !== threadId || !messages.length || shownTarget === `${threadId}:${id}`) return;
+    const element = log.querySelector<HTMLElement>(`[data-message="${id}"]`);
+    if (!element) return;
+    shownTarget = `${threadId}:${id}`;
+    follow = 'free';
+    setScroll(element.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop - 10);
+    atEnd = isAtEnd();
+  });
+
+  function confirmCopy(ok: boolean) {
+    copyNotice = ok ? 'Kopiert' : '';
+    if (!ok) error = 'Kopieren hat nicht geklappt. Markiere den Text und kopiere ihn von Hand.';
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copyNotice = '';
+      copiedId = undefined;
+    }, 2000);
+  }
+
+  async function copyReply(message: ChatMessage) {
+    const ok = await copyText(message.content);
+    copiedId = ok ? message.id : undefined;
+    confirmCopy(ok);
+  }
+
+  /** Code blocks come from rendered Markdown, so their copy buttons are handled here for the whole log. */
+  function copyButtons(node: HTMLElement) {
+    const onClick = async (event: MouseEvent) => {
+      const button = (event.target as Element).closest('.copy-code');
+      const code = button?.parentElement?.querySelector('code')?.textContent;
+      if (!button || !code) return;
+      const ok = await copyText(code.replace(/\n$/, ''));
+      if (ok) {
+        button.classList.add('copied');
+        setTimeout(() => button.classList.remove('copied'), 2000);
+      }
+      confirmCopy(ok);
+    };
+    node.addEventListener('click', onClick);
+    return { destroy: () => node.removeEventListener('click', onClick) };
+  }
+
+  function startEdit(message: ChatMessage) {
+    editing = message;
+    draft = splitQuestion(message.content).question;
+    error = '';
+    // After the text is in the field: cursor at its end, keyboard open.
+    setTimeout(() => {
+      composer?.focus();
+      composer?.setSelectionRange(draft.length, draft.length);
+    });
+  }
+
+  function stopEdit() {
+    editing = undefined;
+    draft = readDraft(draftKey);
+  }
+
+  async function sendEdit() {
+    const target = editing;
+    const id = thread?.id;
+    if (!target || !id || !canSend) return;
+    const content = draft.trim();
+    const { context: sentContext } = splitQuestion(target.content);
+    sendingIds = [...sendingIds, id];
+    resetFollow();
+    error = '';
+    messages = messages
+      .filter((message) => message.id <= target.id)
+      .map((message) => (message.id === target.id ? { ...message, content: sentContext ? `${content}\n\n---\n${sentContext}` : content } : message));
+    stopEdit();
+    let failure: Error | undefined;
+    try {
+      const state = await api.editMessage(id, target.id, content);
+      if (threadId === id) {
+        thread = state.thread;
+        messages = state.messages;
+      }
+    } catch (e) {
+      failure = e as Error;
+    } finally {
+      sendingIds = sendingIds.filter((other) => other !== id);
+      void loadThreads();
+    }
+    if (failure && threadId === id) {
+      await loadThread(id);
+      if (threadId !== id) return;
+      // Nothing was changed on the server: back to editing with the new text.
+      error = failure.message;
+      const still = messages.find((message) => message.id === target.id);
+      if (still) {
+        startEdit(still);
+        draft = content;
+      }
+    }
+  }
 
   function resetFollow() {
     follow = 'anchor';
@@ -372,6 +519,7 @@
 
   async function send(event?: SubmitEvent) {
     event?.preventDefault();
+    if (editing) return sendEdit();
     const content = draft.trim();
     if (!canSend) return;
     const sentFiles = draftFiles;
@@ -611,6 +759,7 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) void send();
+    if (event.key === 'Escape' && editing) stopEdit();
   }
 </script>
 
@@ -662,6 +811,10 @@
       </button>
     </div>
   </SwipeRow>
+{/snippet}
+
+{#snippet excerpt(text: string, query: string)}
+  {@const part = splitExcerpt(text, query)}{part.before}{#if part.match}<mark>{part.match}</mark>{/if}{part.after}
 {/snippet}
 
 <!-- A sent file opens in a new tab: pictures as a preview, PDFs and text files as a tile with name and size. -->
@@ -718,37 +871,87 @@
     </header>
     <a class="create" href="/chat?neu" onclick={(e) => open(e, '/chat?neu')}><Icon name="plus" size={21} />Neuer Chat</a>
 
-    {#if pinned.length}
-      <h2 class="group">Angeheftet</h2>
-      <ul class="list bleed">{#each pinned as item (item.id)}{@render row(item)}{/each}</ul>
-    {/if}
-
-    <h2 class="group">Aktiv</h2>
-    {#if active.length}
-      <ul class="list bleed">{#each active as item (item.id)}{@render row(item)}{/each}</ul>
-    {:else}
-      <p class="empty">Keine aktiven Chats.</p>
-    {/if}
-
-    {#if snoozed.length}
-      <button class="shelf" type="button" aria-expanded={showSnoozed} onclick={() => (showSnoozed = !showSnoozed)}>
-        <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Schlummernd <span class="count">{snoozed.length}</span>
-      </button>
-      {#if showSnoozed}
-        <ul class="list bleed">{#each snoozed as item (item.id)}{@render row(item)}{/each}</ul>
+    <div class="search" role="search">
+      <Icon name="search" size={19} />
+      <input
+        type="search"
+        aria-label="Chats durchsuchen"
+        placeholder="Chats durchsuchen"
+        maxlength="200"
+        enterkeyhint="search"
+        autocomplete="off"
+        bind:value={search}
+        onkeydown={(event) => {
+          // «Suchen» on the phone keyboard only puts the keyboard away: results are already there.
+          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Escape') search = '';
+        }}
+      />
+      {#if search}
+        <button class="icon-button" type="button" aria-label="Suche leeren" onclick={() => (search = '')}><Icon name="close" size={18} /></button>
       {/if}
-    {/if}
+    </div>
 
-    {#if settled.length}
-      <button class="shelf" type="button" aria-expanded={showSettled} onclick={() => (showSettled = !showSettled)}>
-        <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Erledigt <span class="count">{settled.length}</span>
-      </button>
-      {#if showSettled}
-        <ul class="list bleed">{#each settled.slice(0, settledShown) as item (item.id)}{@render row(item)}{/each}</ul>
-        {#if settled.length > settledShown}
-          <button class="button quiet" type="button" onclick={() => (settledShown += SETTLED_PAGE)}>
-            Mehr anzeigen ({settled.length - settledShown})
-          </button>
+    {#if searching}
+      {#if hits}
+        <p class="search-count" role="status">
+          {hits.total === 0 ? `Nichts gefunden zu «${hits.query}».` : hits.total === 1 ? '1 Chat' : `${hits.total} Chats`}
+        </p>
+        <ul class="list" data-testid="chat-search">
+          {#each hits.items as hit (hit.thread.id)}
+            {@const path = `/chat?thread=${hit.thread.id}`}
+            <li class="hit">
+              <a class="hit-title" href={path} onclick={(e) => open(e, path)}>
+                <span class="row-title">{@render excerpt(hit.thread.title, hits.query)}</span>
+                <span class="meta">{rowMeta(hit.thread)}</span>
+              </a>
+              {#each hit.snippets as snippet, index (index)}
+                {@const target = `${path}&nachricht=${snippet.messageId}`}
+                <a class="hit-text" href={target} onclick={(e) => open(e, target)}>
+                  {#if snippet.role === 'user'}<span class="hit-you">Du:</span>{/if}
+                  {@render excerpt(snippet.text, hits.query)}
+                </a>
+              {/each}
+            </li>
+          {/each}
+        </ul>
+        {#if hits.total > hits.items.length}
+          <p class="search-count">Nur die neusten {hits.items.length} Chats. Suche genauer, um ältere zu finden.</p>
+        {/if}
+      {/if}
+    {:else}
+      {#if pinned.length}
+        <h2 class="group">Angeheftet</h2>
+        <ul class="list bleed">{#each pinned as item (item.id)}{@render row(item)}{/each}</ul>
+      {/if}
+
+      <h2 class="group">Aktiv</h2>
+      {#if active.length}
+        <ul class="list bleed">{#each active as item (item.id)}{@render row(item)}{/each}</ul>
+      {:else}
+        <p class="empty">Keine aktiven Chats.</p>
+      {/if}
+
+      {#if snoozed.length}
+        <button class="shelf" type="button" aria-expanded={showSnoozed} onclick={() => (showSnoozed = !showSnoozed)}>
+          <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Schlummernd <span class="count">{snoozed.length}</span>
+        </button>
+        {#if showSnoozed}
+          <ul class="list bleed">{#each snoozed as item (item.id)}{@render row(item)}{/each}</ul>
+        {/if}
+      {/if}
+
+      {#if settled.length}
+        <button class="shelf" type="button" aria-expanded={showSettled} onclick={() => (showSettled = !showSettled)}>
+          <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Erledigt <span class="count">{settled.length}</span>
+        </button>
+        {#if showSettled}
+          <ul class="list bleed">{#each settled.slice(0, settledShown) as item (item.id)}{@render row(item)}{/each}</ul>
+          {#if settled.length > settledShown}
+            <button class="button quiet" type="button" onclick={() => (settledShown += SETTLED_PAGE)}>
+              Mehr anzeigen ({settled.length - settledShown})
+            </button>
+          {/if}
         {/if}
       {/if}
     {/if}
@@ -771,14 +974,19 @@
     </header>
 
     <div class="log-wrap">
-      <div class="log" bind:this={log} onscroll={onLogScroll} data-testid="chat-log">
+      <div class="log" bind:this={log} onscroll={onLogScroll} use:copyButtons data-testid="chat-log">
         {#each messages as message (message.id)}
           {#if message.role === 'user'}
             {@const { question, context: sentContext } = splitQuestion(message.content)}
             <!-- Your message reads as the headline of the answer below it. -->
-            <div class="turn">
+            <div class="turn" class:editing={editing?.id === message.id} data-message={message.id}>
               {#if question}
-                <div class="message user" class:headline={isHeadline(question)} data-testid="message-user"><p>{question}</p></div>
+                <div class="question">
+                  <div class="message user" class:headline={isHeadline(question)} data-testid="message-user"><p>{question}</p></div>
+                  <button class="icon-button" type="button" disabled={pending} aria-label="Nachricht bearbeiten" onclick={() => startEdit(message)}>
+                    <Icon name="edit" size={18} />
+                  </button>
+                </div>
               {/if}
               {#if sentContext}
                 <details class="sent-context">
@@ -795,7 +1003,7 @@
               {/if}
             </div>
           {:else if message.role === 'assistant'}
-            <div class="message assistant" data-testid="message-assistant" use:charts={message.content}>
+            <div class="message assistant" data-testid="message-assistant" data-message={message.id} use:charts={message.content}>
               {#if message.toolTrace.length}
                 <details class="tool-trace" data-testid="tool-trace">
                   <summary>
@@ -816,6 +1024,9 @@
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
               {@html renderMarkdown(message.content)}
               {#if message.incomplete}<p class="incomplete" data-testid="message-incomplete">(unvollständig)</p>{/if}
+              <button class="icon-button copy-reply" class:done={copiedId === message.id} type="button" aria-label="Antwort kopieren" onclick={() => copyReply(message)}>
+                <Icon name={copiedId === message.id ? 'check' : 'copy'} size={18} />
+              </button>
             </div>
           {:else}
             <div class="notice error message-error" role="alert" data-testid="message-error">
@@ -852,6 +1063,7 @@
       {/if}
     </div>
 
+    <p class="visually-hidden" role="status">{copyNotice}</p>
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
     <!-- Keyed by id: a new request never reuses the buttons of the previous one. -->
@@ -914,7 +1126,19 @@
           <pre>{context.text}</pre>
         </div>
       {/if}
-      {#if draftFiles.length}
+      {#if editing}
+        <div class="context edit-bar" data-testid="edit-bar">
+          <div class="context-head">
+            <span>Nachricht bearbeiten</span>
+            <button class="icon-button" type="button" aria-label="Bearbeiten abbrechen" onclick={stopEdit}><Icon name="close" size={18} /></button>
+          </div>
+          <p>
+            {editDrops > 1
+              ? `Beim Senden werden die ${editDrops} Nachrichten danach gelöscht und der Agent antwortet neu.`
+              : 'Beim Senden antwortet der Agent neu.'}
+          </p>
+        </div>
+      {:else if draftFiles.length}
         <ul class="draft-files" aria-label="Ausgewählte Anhänge" data-testid="draft-attachments">
           {#each draftFiles as entry (entry.key)}
             <li class="draft-file {entry.kind}" class:loading={!entry.file} data-testid="draft-attachment">
@@ -947,7 +1171,7 @@
           class="icon-button"
           type="button"
           aria-label="Foto oder Datei anhängen"
-          disabled={draftFiles.length >= MAX_ATTACHMENTS}
+          disabled={Boolean(editing) || draftFiles.length >= MAX_ATTACHMENTS}
           onclick={() => filePicker?.click()}
         >
           <Icon name="attach" size={21} />
@@ -1160,6 +1384,92 @@
     font-weight: 600;
   }
 
+  /* The search reads as the first line of the list, not as a box above it. */
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 3.25rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--soft);
+  }
+
+  .search:focus-within {
+    border-bottom-color: var(--accent);
+  }
+
+  .search input {
+    flex: 1;
+    min-width: 0;
+    min-height: 3rem;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--ink);
+    font-size: max(0.9375rem, 16px);
+    appearance: none;
+  }
+
+  .search input::placeholder {
+    color: var(--soft);
+    opacity: 1;
+  }
+
+  .search input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .search .icon-button {
+    margin-right: -0.7rem;
+  }
+
+  .search-count {
+    margin: 0.9rem 0 0.2rem;
+    color: var(--soft);
+    font-size: var(--text-s);
+  }
+
+  .hit {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .hit a {
+    display: block;
+    text-decoration: none;
+  }
+
+  .hit .hit-title {
+    display: grid;
+    gap: 0.1rem;
+    padding: 0.2rem 0;
+  }
+
+  .hit-text {
+    padding: 0.55rem 0 0.55rem 0.85rem;
+    border-left: 2px solid var(--line);
+    color: var(--soft);
+    font-size: var(--text-s);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .hit-text + .hit-text {
+    margin-top: 0.4rem;
+  }
+
+  .hit-you {
+    font-weight: 600;
+  }
+
+  mark {
+    border-radius: 3px;
+    background: var(--accent-wash);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
   .shelf {
     display: flex;
     align-items: center;
@@ -1280,6 +1590,22 @@
     border-top: 1px solid var(--line);
   }
 
+  .question {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.25rem;
+  }
+
+  /* The pencil sits on the first line of the question, its hit area reaches into the gutter. */
+  .question .icon-button {
+    margin: -0.6rem -0.7rem -0.6rem 0;
+  }
+
+  .turn.editing .message.user {
+    color: var(--accent);
+  }
+
   .message.user p {
     margin: 0;
     font-weight: 600;
@@ -1330,6 +1656,50 @@
     margin: 0.4rem 0 0;
     color: var(--soft);
     font-size: var(--text-s);
+  }
+
+  .copy-reply {
+    margin: 0.2rem 0 0 -0.75rem;
+  }
+
+  .copy-reply.done,
+  .message.assistant :global(.copy-code.copied) {
+    color: var(--accent);
+  }
+
+  .message.assistant :global(.code-block) {
+    position: relative;
+    margin: 0.85rem 0;
+  }
+
+  .message.assistant :global(.code-block pre) {
+    margin: 0;
+    padding-right: 3rem;
+  }
+
+  .message.assistant :global(.copy-code) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-s);
+    background: var(--surface);
+    color: var(--soft);
+    cursor: pointer;
+  }
+
+  .message.assistant :global(.copy-code:hover) {
+    color: var(--ink);
+  }
+
+  .message.assistant :global(.copy-code:not(.copied) .copy-done),
+  .message.assistant :global(.copy-code.copied .copy-idle) {
+    display: none;
   }
 
   /* Soft streaming («Wortweise»): new words fade in (lib/streamWords.ts) and a thin olive line marks where the agent writes. */
@@ -1918,6 +2288,12 @@
     color: var(--soft);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .edit-bar p {
+    margin: 0;
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 
   /* Phones: the list, or one conversation filling the screen with the composer at the bottom. */

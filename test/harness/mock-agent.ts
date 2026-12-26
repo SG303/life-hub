@@ -11,14 +11,14 @@ export interface MockAgentOptions {
 }
 
 /** A message as sent by Life Hub: plain text, or OpenAI content parts when files are attached. */
-export type MockContent = string | { type: string; text?: string; image_url?: { url: string }; file?: { filename: string; file_data: string } }[];
+export type MockContent = string | { type: string; text?: string; image_url?: { url: string } }[];
 
 /** The text of a message; attachments are summarized as `[Bild]`, `[PDF name]`. */
 function textOf(content: MockContent | undefined): string {
   if (content === undefined) return '';
   if (typeof content === 'string') return content;
   return content
-    .map((part) => (part.type === 'image_url' ? '[Bild]' : part.type === 'file' ? `[PDF ${part.file?.filename}]` : (part.text ?? '')))
+    .map((part) => (part.type === 'image_url' ? '[Bild]' : (part.text ?? '').replace(/^\[PDF: ([^\]]+)\][^]*/, '[PDF $1]')))
     .join(' ');
 }
 
@@ -76,6 +76,9 @@ const CHART_PARTS = [
   '| Jahr | Preis |\n|---|--:|\n| 2025 | 29.0 |\n| 2026 | 27.7 |\n\nEnde der Grafiken.',
 ];
 const BROKEN_CHART_PARTS = ['**Kaputte Grafik.**', fence('{"type":"line","title":"Abgebrochen"'), fence(JSON.stringify({ type: 'pie', title: 'Unbekannt' }))];
+
+/** «Code zeigen»: a reply with one code block. */
+const CODE_PARTS = ['**Code vom Test-Agenten.**\n\n```sh\nls -la\n', 'echo "<fertig>"\n```\n\n', 'Das war es.'];
 
 /** Payloads the UI must render inertly. */
 export const AGENT_PAYLOADS = [
@@ -204,6 +207,10 @@ export function createMockAgent(options: MockAgentOptions) {
       let body = '';
       for await (const chunk of req) body += chunk;
       const request = JSON.parse(body) as { model: string; messages: { role: string; content: MockContent }[]; stream?: boolean };
+      // Like Hermes: only text and picture parts are supported, anywhere in the history.
+      if (request.messages.some(({ content }) => Array.isArray(content) && content.some((part) => !['text', 'image_url'].includes(part.type)))) {
+        return json(400, { error: { message: 'unsupported content part', code: 'unsupported_content_type' } });
+      }
       const mcp = await readMcp(options);
       turns.push({ authorization: req.headers.authorization, model: request.model, messages: request.messages, mcp });
       const last = textOf(request.messages.at(-1)?.content);
@@ -219,7 +226,9 @@ export function createMockAgent(options: MockAgentOptions) {
         ? CHART_PARTS
         : last.includes('Kaputte Grafik')
           ? BROKEN_CHART_PARTS
-          : [`**Antwort vom Test-Agenten.** ${summary}\n\n`, `Deine Nachricht beginnt mit: «${last.slice(0, 60)}»\n\n`, AGENT_PAYLOADS + filler];
+          : last.includes('Code zeigen')
+            ? CODE_PARTS
+            : [`**Antwort vom Test-Agenten.** ${summary}\n\n`, `Deine Nachricht beginnt mit: «${last.slice(0, 60)}»\n\n`, AGENT_PAYLOADS + filler];
       const content = parts.join('');
       const id = `chatcmpl-${turns.length}`;
 
