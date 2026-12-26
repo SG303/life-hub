@@ -4,10 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { openMemoryDatabase } from '../src/core/db.ts';
 import { ATTACHMENT_LIMITS, AgentClient, AttachmentStore, ChatService, type AgentContentPart } from '../src/modules/chat/index.ts';
+import { PROBE_PDF_BASE64, PROBE_SENTENCE } from '../src/tools/probe-files.ts';
 import { tempDir, testConfig } from './helpers.ts';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+/** A readable one-page PDF. */
+const READABLE_PDF = Buffer.from(PROBE_PDF_BASE64, 'base64');
+/** Passes as a PDF by its first bytes but cannot be read. */
 const pdf = (size = 64) => Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(Math.max(0, size - 9), 0x20)]);
 
 interface Body {
@@ -19,14 +23,15 @@ function withoutSystem(body: Body): Body {
   return { ...body, messages: body.messages.filter((message) => message.role !== 'system') };
 }
 
-function setup(respond: () => Response = () => Response.json({ choices: [{ message: { role: 'assistant', content: 'Gesehen' } }] })) {
+function setup(respond: (body: Body) => Response = () => Response.json({ choices: [{ message: { role: 'assistant', content: 'Gesehen' } }] })) {
   const config = testConfig({ AGENT_BASE_URL: 'http://agent.example/v1', AGENT_MODEL: 'vision-test' });
   const db = openMemoryDatabase();
   const dir = tempDir();
   const bodies: Body[] = [];
   const agent = new AgentClient(config.agent, (async (_url: string, init?: RequestInit) => {
-    bodies.push(withoutSystem(JSON.parse(String(init!.body)) as Body));
-    return respond();
+    const body = withoutSystem(JSON.parse(String(init!.body)) as Body);
+    bodies.push(body);
+    return respond(body);
   }) as typeof fetch);
   const store = new AttachmentStore(db, dir);
   const chat = new ChatService(db, agent, config.agent, { task: () => undefined, feedItem: () => undefined }, 'Europe/Zurich', store);
@@ -57,21 +62,21 @@ describe('attachment uploads', () => {
 });
 
 describe('sending attachments to the agent', () => {
-  it('sends pictures as image_url, PDFs as file parts and text files inline; plain messages stay strings', async () => {
+  it('sends pictures as image_url, PDFs and text files as text; plain messages stay strings', async () => {
     const { chat, store, bodies } = setup();
     const thread = chat.createThread();
     await chat.send(thread.id, { content: 'Ohne Anhang' });
     expect(bodies[0]!.messages.at(-1)!.content).toBe('Ohne Anhang');
 
     const image = store.upload(JPEG, 'brief.jpg');
-    const doc = store.upload(pdf(), 'rechnung.pdf');
+    const doc = store.upload(READABLE_PDF, 'rechnung.pdf');
     const text = store.upload(Buffer.from('# Notiz\nHallo'), 'notiz.md');
     await chat.send(thread.id, { content: 'Was steht da?', attachmentIds: [image.id, doc.id, text.id] });
 
     expect(parts(bodies[1]!)).toEqual([
       { type: 'text', text: 'Was steht da?' },
       { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${JPEG.toString('base64')}` } },
-      { type: 'file', file: { filename: 'rechnung.pdf', file_data: `data:application/pdf;base64,${pdf().toString('base64')}` } },
+      { type: 'text', text: `[PDF: rechnung.pdf]\n[Seite 1]\n${PROBE_SENTENCE}` },
       { type: 'text', text: '[Datei: notiz.md]\n# Notiz\nHallo' },
     ]);
     const stored = chat.messages(thread.id).find((message) => message.content === 'Was steht da?')!;
@@ -107,20 +112,44 @@ describe('sending attachments to the agent', () => {
   it('re-sends attachments in later turns within the byte budget, newest first, and leaves a placeholder for the rest', async () => {
     const { chat, store, bodies } = setup();
     const thread = chat.createThread();
-    const old = store.upload(pdf(12 * 1024 * 1024), 'alt.pdf');
-    await chat.send(thread.id, { content: 'Erstes PDF', attachmentIds: [old.id] });
-    await chat.send(thread.id, { content: 'Und Seite 3?' });
-    // Still within the budget: the first PDF goes along with the follow-up question.
-    expect((bodies[1]!.messages[0]!.content as AgentContentPart[]).map((part) => part.type)).toEqual(['text', 'file']);
+    const photo = Buffer.concat([JPEG, Buffer.alloc(4 * 1024 * 1024)]);
+    const three = (name: string) => [1, 2, 3].map((i) => store.upload(photo, `${name}${i}.jpg`).id);
+    await chat.send(thread.id, { content: 'Erste Bilder', attachmentIds: three('alt') });
+    await chat.send(thread.id, { content: 'Und Bild 3?' });
+    // Still within the budget: the first pictures go along with the follow-up question.
+    expect((bodies[1]!.messages[0]!.content as AgentContentPart[]).map((part) => part.type)).toEqual(['text', 'image_url', 'image_url', 'image_url']);
 
-    const recent = store.upload(pdf(12 * 1024 * 1024), 'neu.pdf');
-    await chat.send(thread.id, { content: 'Zweites PDF', attachmentIds: [recent.id] });
+    await chat.send(thread.id, { content: 'Zweite Bilder', attachmentIds: three('neu') });
     const history = bodies[2]!.messages;
-    expect(history[0]!.content).toEqual([
-      { type: 'text', text: 'Erstes PDF' },
-      { type: 'text', text: '[Anhang «alt.pdf» nicht mehr mitgeschickt]' },
+    expect((history[0]!.content as AgentContentPart[]).slice(2)).toEqual([
+      { type: 'text', text: '[Anhang «alt2.jpg» nicht mehr mitgeschickt]' },
+      { type: 'text', text: '[Anhang «alt3.jpg» nicht mehr mitgeschickt]' },
     ]);
-    expect((history.at(-1)!.content as AgentContentPart[]).map((part) => part.type)).toEqual(['text', 'file']);
+    expect((history.at(-1)!.content as AgentContentPart[]).map((part) => part.type)).toEqual(['text', 'image_url', 'image_url', 'image_url']);
+  });
+
+  it('answers messages with a PDF, and later ones in the same chat, when the agent takes only text and pictures', async () => {
+    // Hermes refuses `file` parts with HTTP 400, also in the history of a later turn.
+    const { chat, store, bodies } = setup((body) =>
+      body.messages.some((message) => Array.isArray(message.content) && message.content.some((part) => !['text', 'image_url'].includes(part.type)))
+        ? new Response('{"error":{"code":"unsupported_content_type"}}', { status: 400 })
+        : Response.json({ choices: [{ message: { role: 'assistant', content: 'Gelesen' } }] }),
+    );
+    const thread = chat.createThread();
+    await chat.send(thread.id, { content: 'Was steht im PDF?', attachmentIds: [store.upload(READABLE_PDF, 'topf.pdf').id] });
+    await chat.send(thread.id, { content: 'Und sonst?' });
+    expect(chat.messages(thread.id).map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(JSON.stringify(bodies[1]!.messages[0]!.content)).toContain(PROBE_SENTENCE);
+  });
+
+  it('tells the agent when a PDF cannot be read or has no text instead of failing the message', async () => {
+    const { chat, store, bodies } = setup();
+    const thread = chat.createThread();
+    const scan = Buffer.from(READABLE_PDF.toString('latin1').replace(`(${PROBE_SENTENCE})`, `(${' '.repeat(PROBE_SENTENCE.length)})`), 'latin1');
+    await chat.send(thread.id, { content: '', attachmentIds: [store.upload(pdf(), 'kaputt.pdf').id, store.upload(scan, 'scan.pdf').id] });
+    const [broken, empty] = parts(bodies[0]!).map((part) => (part.type === 'text' ? part.text : part.type));
+    expect(broken).toMatch(/^\[PDF: kaputt\.pdf\]\n\[Das PDF konnte nicht gelesen werden/);
+    expect(empty).toMatch(/^\[PDF: scan\.pdf\]\n\[Kein lesbarer Text/);
   });
 
   it('explains a rejected request with attachments instead of a bare HTTP error', async () => {
@@ -220,7 +249,7 @@ describe('attachment API', () => {
       expect(sent.status).toBe(200);
       const state = (await sent.json()) as { messages: { attachments: { name: string }[] }[] };
       expect(state.messages[0]!.attachments.map((a) => a.name)).toEqual(['Rechnung März.pdf']);
-      expect(parts(bodies[0]!).map((part) => part.type)).toEqual(['file']);
+      expect(parts(bodies[0]!).map((part) => part.type)).toEqual(['text']);
     } finally {
       await app.stop();
     }
@@ -233,7 +262,7 @@ describe('agent attachment check (tools/check-attachments)', () => {
     const config = testConfig({ AGENT_BASE_URL: 'http://agent.example/v1', AGENT_MODEL: 'm' });
     const seeing = new AgentClient(config.agent, (async (_url: string, init?: RequestInit) => {
       const part = (JSON.parse(String(init!.body)) as Body).messages[0]!.content[1] as AgentContentPart;
-      const content = part.type === 'image_url' ? 'Kaktus' : 'Der Schluessel liegt unter dem blauen Topf.';
+      const content = part.type === 'image_url' ? 'Kaktus' : part.type === 'text' && part.text.includes(PROBE_SENTENCE) ? PROBE_SENTENCE : 'Kein PDF';
       return Response.json({ choices: [{ message: { role: 'assistant', content } }] });
     }) as typeof fetch);
     expect((await checkAttachments(seeing)).map((result) => [result.kind, result.ok])).toEqual([

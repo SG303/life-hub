@@ -50,6 +50,12 @@ describe('chart blocks and tables', () => {
     expect(renderMarkdown('```json\n{"a":1}\n```')).toContain('<pre><code class="language-json">');
   });
 
+  it('adds a copy button to code once the reply is finished', () => {
+    const code = '```sh\nls <dir>\n```';
+    expect(renderMarkdown(code)).toMatch(/^<div class="code-block"><pre><code class="language-sh">ls &lt;dir&gt;\n<\/code><\/pre>\n<button class="copy-code" type="button" aria-label="Code kopieren">/);
+    expect(renderMarkdown(code, { streaming: true })).not.toContain('copy-code');
+  });
+
   it('wraps tables for sideways scrolling and aligns columns with classes, not inline styles', () => {
     const html = renderMarkdown('| Jahr | Preis |\n|---|--:|\n| 2026 | 27.7 |');
     expect(html).toContain('<div class="table-wrap"><table>');

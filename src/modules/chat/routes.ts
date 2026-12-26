@@ -1,7 +1,7 @@
 import { HttpError, Router, input, reply, streamReply } from '../../core/http.js';
 import { APPROVAL_CHOICES, type AgentClient, type ApprovalChoice } from './agent.js';
 import { ATTACHMENT_LIMITS } from './attachments.js';
-import { CHAT_LIMITS, type ChatService, type ContextType, type ThreadPatch } from './service.js';
+import { CHAT_LIMITS, SEARCH_LIMITS, type ChatService, type ContextType, type ThreadPatch } from './service.js';
 
 function threadPatch(body: unknown): ThreadPatch {
   const data = input.object(body);
@@ -41,6 +41,7 @@ export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
       return chat.snapshot(ctx.type, ctx.id);
     })
     .get('/threads', () => ({ items: chat.listThreads() }))
+    .get('/search', ({ query }) => chat.searchThreads(input.string(query.get('q')?.trim(), 'Suche', SEARCH_LIMITS.query, true)!))
     .get('/unread', () => ({ count: chat.unreadCount() }))
     .post('/threads', ({ body }) => {
       const data = input.object(body);
@@ -124,6 +125,10 @@ export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
       await chat.send(id, payload);
       return threadState(id);
     })
+    // Replaces a sent message, drops everything after it and starts the agent turn (always asynchronous).
+    .post('/threads/:id/messages/:messageId/edit', ({ params, body }) =>
+      reply(202, chat.startEdit(input.id(params.id), input.id(params.messageId), input.string(input.object(body).content, 'Nachricht', CHAT_LIMITS.message) ?? '')),
+    )
     // Stops the running agent turn; answers once the partial reply and «Abgebrochen.» are stored.
     .post('/threads/:id/cancel', async ({ params }) => {
       const id = input.id(params.id);

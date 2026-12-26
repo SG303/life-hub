@@ -1,6 +1,6 @@
 {
   "name": "life-hub",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "private": true,
   "description": "Personal self-hosted daily cockpit for tasks, feeds and a swappable AI agent",
   "license": "MIT",
@@ -24,6 +24,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "fast-xml-parser": "5.12.1",
+    "unpdf": "3.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

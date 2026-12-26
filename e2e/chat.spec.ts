@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, test, type Page } from '@playwright/test';
 import { PORTS, SECRETS } from '../test/harness/harness.ts';
+import { PROBE_PDF_BASE64, PROBE_SENTENCE } from '../src/tools/probe-files.ts';
 import { addTask, api, control, fixturesForApp, nav, openActions, removeAllSources, watchForeignRequests } from './support.ts';
 
 interface Turn {
@@ -23,7 +24,7 @@ async function toChatList(page: Page): Promise<void> {
 }
 
 async function send(page: Page, text: string): Promise<void> {
-  await page.getByLabel('Nachricht').fill(text);
+  await page.getByLabel('Nachricht', { exact: true }).fill(text);
   await page.getByRole('button', { name: 'Senden' }).click();
 }
 
@@ -116,7 +117,7 @@ test('an unsent message survives switching chats, views and a reload', async ({ 
   await client.post(`/chat/threads/${other.id}/messages`, { content: `Entwurf ${tag}` });
 
   await page.goto(`/chat?thread=${other.id}`);
-  const composer = page.getByLabel('Nachricht');
+  const composer = page.getByLabel('Nachricht', { exact: true });
   await composer.fill('Halb fertig');
   await page.goto('/chat?neu');
   await expect(composer).toHaveValue('');
@@ -160,7 +161,7 @@ test('a reply that arrives after switching chats stays in its own chat', async (
   await expect(page).toHaveURL(new RegExp(`thread=${other.id}$`));
   await expect(page.getByTestId('message-user')).toHaveCount(1);
   await expect(page.getByTestId('message-user').first()).toContainText(`Thema B ${tag}`);
-  await expect(page.getByLabel('Nachricht')).toBeEnabled();
+  await expect(page.getByLabel('Nachricht', { exact: true })).toBeEnabled();
 });
 
 test('shows a German error with retry when the agent is down, while other views keep working', async ({ page }, info) => {
@@ -253,7 +254,7 @@ test('a long press on the agent button starts a new chat; a short tap opens the 
   await expect(page).toHaveURL(/\/chat\?neu$/);
   await page.mouse.up();
   await expect(page).toHaveURL(/\/chat\?neu$/);
-  await expect(page.getByLabel('Nachricht')).toBeFocused();
+  await expect(page.getByLabel('Nachricht', { exact: true })).toBeFocused();
 });
 
 test('streams replies live with MCP tool trace, reconnects on reload and chat switch, and persists collapsed trace', async ({
@@ -529,7 +530,7 @@ async function photoWithGps(page: Page, marker: string): Promise<Buffer> {
   return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1]), length, payload, jpeg.subarray(2)]);
 }
 
-const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
+const PDF = Buffer.from(PROBE_PDF_BASE64, 'base64');
 
 test('attaches a photo and a PDF: downscaled without metadata, previewed, sent to the agent as parts and kept in the chat', async ({
   page,
@@ -564,8 +565,9 @@ test('attaches a photo and a PDF: downscaled without metadata, previewed, sent t
   await expect(page.getByTestId('draft-attachment')).toHaveCount(0);
   await expect(page.getByTestId('message-assistant').last()).toContainText('«Was steht da? [Bild] [PDF brief.pdf]»');
 
-  const last = (await turns()).at(-1)!.messages.at(-1)!.content as unknown as { type: string }[];
-  expect(last.map((part) => part.type)).toEqual(['text', 'image_url', 'file']);
+  const last = (await turns()).at(-1)!.messages.at(-1)!.content as unknown as { type: string; text?: string }[];
+  expect(last.map((part) => part.type)).toEqual(['text', 'image_url', 'text']);
+  expect(last[2]!.text).toContain(PROBE_SENTENCE);
 
   // The stored picture is at most 2048 px wide and has lost its metadata.
   const image = sent.getByRole('img', { name: 'IMG_0001.jpg' });
@@ -666,4 +668,78 @@ test('the agent draws charts: placeholder while streaming, tooltip, legend, valu
   await page.reload();
   await expect(page.getByTestId('message-assistant').filter({ hasText: 'Ende der Grafiken.' }).locator('.chart-block[data-chart-state="ready"]')).toHaveCount(4);
   expect(cspErrors).toEqual([]);
+});
+
+test('edits a sent message in the composer: later messages go, the draft survives, the agent answers again', async ({ page }, info) => {
+  const tag = `${info.project.name}-${Date.now()}`;
+  await page.goto('/chat?neu');
+  await send(page, `Erste Frage ${tag}`);
+  await expect(page.getByTestId('message-assistant')).toHaveCount(1);
+  await send(page, `Zweite Frage ${tag}`);
+  await expect(page.getByTestId('message-assistant')).toHaveCount(2);
+
+  const composer = page.getByLabel('Nachricht', { exact: true });
+  await composer.fill('Angefangener Text');
+  await page.getByRole('button', { name: 'Nachricht bearbeiten' }).first().click();
+  await expect(composer).toHaveValue(`Erste Frage ${tag}`);
+  await expect(composer).toBeFocused();
+  await expect(page.getByTestId('edit-bar')).toContainText('die 3 Nachrichten danach gelöscht');
+  await page.getByRole('button', { name: 'Bearbeiten abbrechen' }).click();
+  await expect(composer).toHaveValue('Angefangener Text');
+  await expect(page.getByTestId('message-user')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Nachricht bearbeiten' }).first().click();
+  await composer.fill(`Bessere Frage ${tag}`);
+  await page.getByRole('button', { name: 'Senden' }).click();
+  await expect(page.getByTestId('message-assistant')).toHaveCount(1);
+  await expect(page.getByTestId('message-assistant')).toContainText(`«Bessere Frage ${tag}»`);
+  await expect(page.getByTestId('message-user')).toHaveText([`Bessere Frage ${tag}`]);
+  await expect(composer).toHaveValue('Angefangener Text');
+  await page.reload();
+  await expect(page.getByTestId('message-user')).toHaveText([`Bessere Frage ${tag}`]);
+});
+
+test('copies a whole reply and a single code block', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/chat?neu');
+  await send(page, 'Code zeigen');
+  await expect(page.getByTestId('message-assistant')).toBeVisible();
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.getByRole('button', { name: 'Code kopieren' }).click();
+  expect(await clipboard()).toBe('ls -la\necho "<fertig>"');
+  await page.getByRole('button', { name: 'Antwort kopieren' }).click();
+  expect(await clipboard()).toContain('**Code vom Test-Agenten.**');
+
+  // Android WebViews may refuse the clipboard API; the fallback still copies.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+  });
+  await page.getByRole('button', { name: 'Code kopieren' }).click();
+  await expect.poll(clipboard).toBe('ls -la\necho "<fertig>"');
+});
+
+test('searches all chats and opens the found message', async ({ page }, info) => {
+  const tag = `${info.project.name}${Date.now()}`;
+  await page.goto('/chat?neu');
+  await send(page, `Überfällige Rechnung ${tag}`);
+  await expect(page.getByTestId('message-assistant')).toHaveCount(1);
+  await send(page, 'Lange Antwort bitte');
+  await expect(page.getByTestId('message-assistant')).toHaveCount(2);
+  await toChatList(page);
+
+  const field = page.getByRole('searchbox', { name: 'Chats durchsuchen' });
+  await field.fill(`überfällige rechnung ${tag}`);
+  const results = page.getByTestId('chat-search');
+  await expect(results.getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByText('1 Chat', { exact: true })).toBeVisible();
+  await results.getByRole('link', { name: /^Du:/ }).click();
+  await expect(page).toHaveURL(/nachricht=\d+/);
+  await expect(page.getByTestId('message-user').first()).toBeInViewport();
+
+  await toChatList(page);
+  await expect(field).toHaveValue(`überfällige rechnung ${tag}`);
+  await field.fill('gibtesnicht-xyz');
+  await expect(page.getByText('Nichts gefunden zu «gibtesnicht-xyz».')).toBeVisible();
+  await page.getByRole('button', { name: 'Suche leeren' }).click();
+  await expect(page.getByRole('heading', { name: 'Aktiv' })).toBeVisible();
 });
