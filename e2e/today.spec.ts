@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import { api, civilToday, fixturesForApp, removeAllSources } from './support.ts';
+import { api, civilToday, fixturesForApp, nav, removeAllSources } from './support.ts';
 
 interface CockpitTasks {
   tasks: { overdue: { id: number }[]; dueToday: { id: number }[] };
@@ -50,4 +50,42 @@ test('Heute shows only sections with open items and «Alles erledigt» when noth
   await expect(page.getByRole('heading', { name: 'Neu in deinen Feeds' })).toHaveCount(0);
 
   await removeAllSources(request);
+});
+
+test('Heute, Aufgaben and Chat show their last state while the current one loads', async ({ page, request }, info) => {
+  const title = `Letzter Stand ${info.project.name}-${Date.now()}`;
+  const client = api(request);
+  const task = await client.post<{ id: number }>('/tasks', { title, dueDate: civilToday() });
+  const thread = await client.post<{ id: number }>('/chat/threads', { title });
+  const { title: chatTitle } = await client.patch<{ title: string }>(`/chat/threads/${thread.id}`, { title });
+  const taskRow = page.getByTestId('task').filter({ hasText: title });
+  const chatRow = page.getByTestId('thread').filter({ hasText: chatTitle });
+
+  await page.goto('/');
+  await expect(taskRow).toBeVisible();
+  await nav(page, 'Aufgaben');
+  await expect(taskRow).toBeVisible();
+  await nav(page, 'Chat');
+  await expect(chatRow).toBeVisible();
+
+  // The server does not answer for now: every view still opens with what it showed before.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/v1/**', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await nav(page, 'Heute');
+  await expect(taskRow).toBeVisible();
+  await nav(page, 'Aufgaben');
+  await expect(taskRow).toBeVisible();
+  await nav(page, 'Chat');
+  await expect(chatRow).toBeVisible();
+
+  // Then the current state replaces it.
+  await client.patch(`/tasks/${task.id}`, { done: true });
+  release();
+  await nav(page, 'Aufgaben');
+  await expect(taskRow).toHaveCount(0);
+  await client.delete(`/chat/threads/${thread.id}`);
 });

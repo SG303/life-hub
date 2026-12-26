@@ -168,7 +168,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `AGENT_MAX_HISTORY_MESSAGES` / `AGENT_MAX_HISTORY_CHARS` | `20` / `24000` | History sent per request. |
 | `FEED_REFRESH_INTERVAL_MS` | `1800000` | Automatic feed refresh (overdue feeds are caught up at startup). |
 | `ALLOW_PRIVATE_FEED_URLS` | `false` | Allow feeds on loopback/LAN/Tailscale addresses (blocked by default against SSRF). |
-| `FEED_RETENTION_DAYS` | `30` | Read, non-bookmarked items older than this (since fetch) are pruned daily. |
+| `FEED_RETENTION_DAYS` | `30` | Read, non-bookmarked items older than this (since fetch) are pruned daily. Unread ones are pruned after 90 days (or after this period, if longer). |
 | `BACKUP_KEEP` | `7` | Number of daily and pre-migration backups to keep. |
 | `DATA_DIR` | `data` (`/data` in Docker) | SQLite database, backups, chat attachments (`chat-files`) and the feed picture cache (`feed-images`). |
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { acceptsEncoding } from './http.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -32,6 +33,12 @@ function resolveFile(root: string, pathname: string): string | undefined {
   }
 }
 
+/** Compressed copies the web build writes next to its text files (`web/vite.config.ts`), best first. */
+const PRECOMPRESSED = [
+  { encoding: 'br', suffix: '.br' },
+  { encoding: 'gzip', suffix: '.gz' },
+] as const;
+
 /**
  * Serves the built frontend from `root`. Unknown paths without a file
  * extension fall back to `index.html` (client-side routing).
@@ -50,11 +57,14 @@ export function serveStatic(root: string, req: IncomingMessage, res: ServerRespo
     return;
   }
   const immutable = url.pathname.startsWith('/assets/');
-  const body = fs.readFileSync(file);
+  const packed = PRECOMPRESSED.find(({ encoding, suffix }) => acceptsEncoding(req, encoding) && fs.existsSync(file + suffix));
+  const body = fs.readFileSync(packed ? file + packed.suffix : file);
   res.writeHead(200, {
     'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
     'Content-Length': body.length,
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    Vary: 'Accept-Encoding',
+    ...(packed && { 'Content-Encoding': packed.encoding }),
   });
   res.end(req.method === 'HEAD' ? undefined : body);
 }

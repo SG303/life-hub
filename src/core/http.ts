@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { gzipSync } from 'node:zlib';
 
 /** An error with an HTTP status and a stable machine-readable code. */
 export class HttpError extends Error {
@@ -139,19 +140,36 @@ export function requestUrl(req: IncomingMessage, base: string): URL | undefined 
   }
 }
 
+/** Whether the client accepts this content encoding (`Accept-Encoding`, honouring `q=0`). */
+export function acceptsEncoding(req: IncomingMessage, encoding: 'br' | 'gzip'): boolean {
+  return String(req.headers['accept-encoding'] ?? '')
+    .split(',')
+    .some((part) => {
+      const [name, ...params] = part.split(';').map((value) => value.trim().toLowerCase());
+      return name === encoding && !params.some((param) => /^q=0(\.0*)?$/.test(param));
+    });
+}
+
+/** Smaller JSON fits into one network packet anyway. */
+const GZIP_MIN_BYTES = 1400;
+
 export function sendJson(res: ServerResponse, status: number, body?: unknown): void {
   if (body === undefined) {
     res.writeHead(status, { 'Cache-Control': 'no-store' });
     res.end();
     return;
   }
-  const text = JSON.stringify(body);
+  const plain = Buffer.from(JSON.stringify(body));
+  const gzip = plain.length >= GZIP_MIN_BYTES && acceptsEncoding(res.req, 'gzip');
+  const bytes = gzip ? gzipSync(plain) : plain;
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(text),
+    'Content-Length': bytes.length,
     'Cache-Control': 'no-store',
+    Vary: 'Accept-Encoding',
+    ...(gzip && { 'Content-Encoding': 'gzip' }),
   });
-  res.end(text);
+  res.end(bytes);
 }
 
 export async function readBytes(req: IncomingMessage, limit: number, tooLarge = 'Request body too large'): Promise<Buffer> {

@@ -9,6 +9,8 @@
     children,
   }: { open?: boolean; title: string; children: Snippet } = $props();
 
+  /** Still in the page: from opening until the dialog has closed and given the focus back. */
+  let shown = $state(false);
   let dialog = $state<HTMLDialogElement>();
   let closeButton = $state<HTMLButtonElement>();
   const id = $props.id();
@@ -16,6 +18,7 @@
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) {
+      shown = true;
       dialog.showModal();
       // Without a field to type into, focus the sheet itself rather than ringing the close button.
       if (document.activeElement === closeButton) dialog.focus();
@@ -23,23 +26,31 @@
     if (!open && dialog.open) dialog.close();
   });
 
+  function closed() {
+    open = false;
+    shown = false;
+  }
+
   function backdrop(event: MouseEvent) {
     // A click on the dialog element itself (not its content) is a click on the backdrop.
     if (event.target === dialog) open = false;
   }
 </script>
 
-<dialog bind:this={dialog} tabindex="-1" aria-labelledby={id} onclose={() => (open = false)} onclick={backdrop}>
-  <div class="panel">
-    <header>
-      <h2 {id}>{title}</h2>
-      <button bind:this={closeButton} class="icon-button close" type="button" onclick={() => (open = false)} aria-label="Schliessen">
-        <Icon name="close" size={20} />
-      </button>
-    </header>
-    {#if open}{@render children()}{/if}
-  </div>
-</dialog>
+<!-- Long lists have a sheet per row, so a closed one costs nothing: it is not in the page at all. -->
+{#if open || shown}
+  <dialog bind:this={dialog} tabindex="-1" aria-labelledby={id} onclose={closed} onclick={backdrop}>
+    <div class="panel">
+      <header>
+        <h2 {id}>{title}</h2>
+        <button bind:this={closeButton} class="icon-button close" type="button" onclick={() => (open = false)} aria-label="Schliessen">
+          <Icon name="close" size={20} />
+        </button>
+      </header>
+      {#if open}{@render children()}{/if}
+    </div>
+  </dialog>
+{/if}
 
 <style>
   dialog {

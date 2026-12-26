@@ -308,6 +308,28 @@ describe('retention', () => {
     expect(feeds.listItems({ unread: true }).items.map((i) => i.title)).not.toContain(items[0]!.title);
   });
 
+  it('prunes unread items after 90 days, keeps bookmarks and never brings them back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'));
+    const { feeds } = service({ [NEWS]: newsRss(4) });
+    await feeds.addSource({ url: NEWS });
+    const [kept] = feeds.listItems({ unread: true }).items;
+    feeds.setItemState(kept!.id, { bookmarked: true, bookmarkExpiry: 'permanent' });
+
+    expect(feeds.pruneRetention(new Date('2026-03-31T10:00:00Z'))).toEqual({ items: 0 }); // 89 days
+    expect(feeds.pruneRetention(new Date('2026-04-02T10:00:00Z'))).toEqual({ items: 3 }); // 91 days
+    await feeds.refreshAll();
+    expect(feeds.listItems().items.map((item) => item.id)).toEqual([kept!.id]);
+  });
+
+  it('never prunes unread items sooner than read ones', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'));
+    const { feeds } = service({ [NEWS]: newsRss(4) }, { FEED_RETENTION_DAYS: '200' });
+    await feeds.addSource({ url: NEWS });
+    expect(feeds.pruneRetention(new Date('2026-06-01T10:00:00Z'))).toEqual({ items: 0 });
+  });
+
   it('keeps tombstones of pruned items even when the feed answered 304 for months', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-01-01T10:00:00Z'));
@@ -811,6 +833,29 @@ describe('cross-feed duplicate filtering', () => {
       db.close();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('feed lists with many entries', () => {
+  it('reads every newest-first list from an index instead of sorting all entries', () => {
+    const db = openMemoryDatabase();
+    const feeds = new FeedService(db, testConfig().feeds, fakeFetcher({}));
+    db.exec(`
+      INSERT INTO feed_sources (id, title, url, type, created_at) VALUES (1, 'A', 'https://a.example/feed', 'news', '2026-01-01');
+      INSERT INTO feed_items (source_id, dedup_key, title, fetched_at) VALUES (1, 'a', 'Eintrag', '2026-01-01');
+    `);
+    const prepare = vi.spyOn(db, 'prepare');
+    feeds.listItems();
+    feeds.listItems({ unread: true });
+    feeds.listItems({ type: 'news', unread: true });
+    const lists = prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes('ORDER BY'));
+    prepare.mockRestore();
+    expect(lists).toHaveLength(3);
+    for (const sql of lists) {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((row) => row.detail).join('\n');
+      expect(plan).toContain('USING INDEX feed_items_newest');
+      expect(plan).not.toContain('TEMP B-TREE');
     }
   });
 });

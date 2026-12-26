@@ -443,6 +443,30 @@ test('Feeds keeps its filter and place while visiting another view', async ({ pa
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(500);
 });
 
+test('Feeds comes back to the same entry deep in a long list', async ({ page, request }) => {
+  const client = api(request);
+  await client.post('/feeds/sources', { url: `${await fixturesForApp()}/feeds/news.xml?count=55` });
+  const { items } = await client.get<{ items: { id: number; read: boolean }[] }>('/feeds/items?type=news&limit=100');
+  await Promise.all(items.filter((item) => item.read).map((item) => client.patch(`/feeds/items/${item.id}`, { read: false })));
+  await page.goto('/feeds');
+  await page.getByRole('button', { name: 'Weitere laden (5)' }).click();
+  await expect(page.getByTestId('feed-item')).toHaveCount(55);
+
+  const entry = page.getByTestId('feed-item').nth(39);
+  const top = () => entry.evaluate((row) => Math.round(row.getBoundingClientRect().top));
+  await entry.scrollIntoViewIfNeeded();
+  await entry.evaluate((row) => window.scrollBy(0, row.getBoundingClientRect().top - 40));
+  await page.waitForTimeout(200);
+  const before = await top();
+  await expect(entry).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(2000);
+  await nav(page, 'Heute');
+  await nav(page, 'Feeds');
+  await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  await page.waitForTimeout(300);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+});
+
 test('bottom mark-all-read button works with pagination (> 50 unread items)', async ({ page, request }) => {
   const fixtures = await fixturesForApp();
   const client = api(request);

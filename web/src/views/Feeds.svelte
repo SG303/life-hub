@@ -26,7 +26,7 @@
   const startBookmarked = router.params.has('gemerkt');
   if (startBookmarked) {
     router.go('/feeds', { replace: true });
-    Object.assign(feedsView, { type: '', unread: false, bookmarked: true, items: [], total: 0, scrollY: 0 });
+    Object.assign(feedsView, { type: '', unread: false, bookmarked: true, items: [], total: 0, scrollY: 0, anchor: null });
   }
 
   let type = $state<FeedType | ''>(feedsView.type);
@@ -113,12 +113,31 @@
   });
 
   onMount(() => {
-    const top = feedsView.scrollY;
-    if (top > 0) void tick().then(() => window.scrollTo(0, top));
-    const remember = () => (feedsView.scrollY = window.scrollY);
+    const { scrollY: top, anchor } = feedsView;
+    if (top > 0) void tick().then(() => restorePlace(top, anchor));
+    const remember = () => {
+      feedsView.scrollY = window.scrollY;
+      const entry = document.elementFromPoint(window.innerWidth / 2, 80)?.closest<HTMLElement>('[data-entry]');
+      feedsView.anchor = entry ? { id: entry.dataset.entry!, top: entry.getBoundingClientRect().top } : null;
+    };
     window.addEventListener('scroll', remember, { passive: true });
     return () => window.removeEventListener('scroll', remember);
   });
+
+  /** Entries off screen have estimated heights until they are drawn, so the place is found by the entry itself. */
+  function restorePlace(top: number, anchor: typeof feedsView.anchor) {
+    window.scrollTo(0, top);
+    if (!anchor) return;
+    let frames = 6;
+    const settle = () => {
+      const entry = document.querySelector(`[data-entry="${anchor.id}"]`);
+      if (!entry) return;
+      window.scrollBy(0, entry.getBoundingClientRect().top - anchor.top);
+      // Drawing the entries around it corrects their heights, which can move it again for a few frames.
+      if (--frames > 0) requestAnimationFrame(settle);
+    };
+    settle();
+  }
 
   // A background refresh never moves the entries being read: at the top the new ones
   // appear right away, further down a button offers them.
@@ -429,7 +448,7 @@
 {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
 {#if items.length}
-  <ul class="list bleed">
+  <ul class="list bleed entries" class:cards={layout === 'cards'}>
     {#each items as item (item.id)}
       <FeedEntry
         {item}
@@ -479,6 +498,16 @@
 {/if}
 
 <style>
+  /* Entries off screen are not laid out or painted until scrolled near; the sizes are typical heights. */
+  .entries > :global(.swipe-row) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 11rem;
+  }
+
+  .entries.cards > :global(.swipe-row) {
+    contain-intrinsic-size: auto 26rem;
+  }
+
   .active-filters {
     margin-bottom: 0.85rem;
   }
