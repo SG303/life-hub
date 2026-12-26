@@ -183,17 +183,20 @@ function toItem(row: ItemRow, now: string): FeedItem {
   };
 }
 
+// CROSS JOIN makes SQLite walk the items (newest first, by index) and look up each source, never the reverse.
 const ITEM_SELECT = `
   SELECT i.id, i.source_id, s.title AS source_title, s.url AS source_url, s.type, i.title, i.url, i.summary,
          i.published_at, i.fetched_at, i.is_read, i.is_bookmarked, i.bookmark_expires_at,
          i.image_url, s.image_url AS source_image_url
-  FROM feed_items i JOIN feed_sources s ON s.id = i.source_id`;
+  FROM feed_items i CROSS JOIN feed_sources s ON s.id = i.source_id`;
 
 const SOURCE_SELECT = `
   SELECT s.*, COUNT(i.id) AS item_count, COALESCE(SUM(i.is_read = 0), 0) AS unread_count
   FROM feed_sources s LEFT JOIN feed_items i ON i.source_id = s.id`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Unread, non-bookmarked items are deleted this long after they were fetched. */
+export const UNREAD_RETENTION_DAYS = 90;
 
 type FetchedFeed =
   | { notModified: true }
@@ -600,14 +603,15 @@ export class FeedService {
   }
 
   /**
-   * Deletes read, non-bookmarked items fetched more than `retentionDays` ago.
+   * Deletes non-bookmarked items: read ones fetched more than `retentionDays` ago, unread ones after
+   * `UNREAD_RETENTION_DAYS` (never sooner than read ones).
    * Their tombstones stay until the source is deleted, so they are never re-inserted as unread.
    */
   pruneRetention(now: Date = new Date()): { items: number } {
-    const cutoff = new Date(now.getTime() - this.config.retentionDays * DAY_MS).toISOString();
+    const cutoff = (days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
     const items = this.db
-      .prepare('DELETE FROM feed_items WHERE is_read = 1 AND is_bookmarked = 0 AND fetched_at < ?')
-      .run(cutoff).changes;
+      .prepare('DELETE FROM feed_items WHERE is_bookmarked = 0 AND fetched_at < CASE is_read WHEN 1 THEN ? ELSE ? END')
+      .run(cutoff(this.config.retentionDays), cutoff(Math.max(UNREAD_RETENTION_DAYS, this.config.retentionDays))).changes;
     return { items: Number(items) };
   }
 
@@ -694,6 +698,7 @@ export class FeedService {
         n: number;
       }
     ).n;
+    if (total === 0) return { items: [], total };
     const expiredFirst = Boolean(filter.bookmarked || filter.expiredBookmarks);
     const orderSql = expiredFirst
       ? `ORDER BY

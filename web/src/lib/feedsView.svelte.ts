@@ -11,9 +11,11 @@ export const feedsView = $state<{
   items: FeedItem[];
   total: number;
   scrollY: number;
-}>({ type: '', unread: true, bookmarked: false, items: [], total: 0, scrollY: 0 });
+  /** The entry at the top of the screen and where it stood; more exact than `scrollY`, as heights off screen are estimates. */
+  anchor: { id: string; top: number } | null;
+}>({ type: '', unread: true, bookmarked: false, items: [], total: 0, scrollY: 0, anchor: null });
 
 /** Opens Feeds fresh with one type selected (from Heute). */
 export function showFeedType(type: FeedType): void {
-  Object.assign(feedsView, { type, unread: true, bookmarked: false, items: [], total: 0, scrollY: 0 });
+  Object.assign(feedsView, { type, unread: true, bookmarked: false, items: [], total: 0, scrollY: 0, anchor: null });
 }

@@ -22,6 +22,7 @@
   import { ago } from '../lib/format';
   import { charts } from '../lib/charts';
   import { renderMarkdown } from '../lib/markdown';
+  import { lastSeen } from '../lib/lastSeen';
   import { isHeadline, splitQuestion } from '../lib/question';
   import { streamMarkdown } from '../lib/streamWords';
   import { router } from '../lib/router.svelte';
@@ -33,10 +34,10 @@
   const SETTLED_PAGE = 20;
   const MIN_SEARCH = 2;
 
-  let threads = $state<ChatThread[]>([]);
+  let threads = $state<ChatThread[]>(lastSeen.threads ?? []);
   let thread = $state<ChatThread | undefined>();
   let messages = $state<ChatMessage[]>([]);
-  let status = $state<{ configured: boolean; model: string | null; reachable: boolean | null } | undefined>();
+  let status = $state<{ configured: boolean; model: string | null; reachable: boolean | null } | undefined>(lastSeen.agentStatus);
   let context = $state<(ChatContext & { title: string; text: string }) | undefined>();
   /** Files in the composer: uploading, or uploaded and waiting to be sent with the next message. */
   interface DraftFile {
@@ -161,7 +162,11 @@
   }
 
   $effect(() => {
-    api.agentStatus().then((s) => (status = s), () => (status = undefined));
+    api.agentStatus().then((s) => (status = lastSeen.agentStatus = s), () => (status = undefined));
+  });
+
+  $effect(() => {
+    lastSeen.threads = threads;
   });
 
   $effect(() => {

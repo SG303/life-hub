@@ -9,14 +9,15 @@
   import { showFeedType } from '../lib/feedsView.svelte';
   import { TYPE_LABEL } from '../lib/format';
   import { nextMonday } from '../lib/dates';
+  import { lastSeen } from '../lib/lastSeen';
   import { linkFor } from '../lib/linkApps.svelte';
   import { router } from '../lib/router.svelte';
   import { taskDraftFromFeedItem } from '../lib/swipe';
 
-  let cockpit = $state<Cockpit | undefined>();
-  let agent = $state<{ configured: boolean; reachable: boolean | null } | undefined>();
-  let scio = $state<ScioSummary | undefined>();
-  let scioLoaded = $state(false);
+  let cockpit = $state<Cockpit | undefined>(lastSeen.cockpit);
+  let agent = $state<{ configured: boolean; reachable: boolean | null } | undefined>(lastSeen.agentStatus);
+  let scio = $state<ScioSummary | undefined>(lastSeen.scio);
+  let scioLoaded = $state(lastSeen.scio !== undefined);
   let error = $state('');
   let undo = $state<{ id: number; message: string; onundo: () => Promise<void> } | undefined>();
   let undoSeq = 0;
@@ -28,7 +29,8 @@
 
   async function load() {
     try {
-      cockpit = await api.cockpit();
+      const next = await api.cockpit();
+      cockpit = lastSeen.cockpit = next;
       error = '';
     } catch (e) {
       error = (e as Error).message;
@@ -42,9 +44,9 @@
   });
 
   $effect(() => {
-    api.agentStatus().then((s) => (agent = s), () => (agent = undefined));
+    api.agentStatus().then((s) => (agent = lastSeen.agentStatus = s), () => (agent = undefined));
     api.scio().then(
-      (s) => (scio = s),
+      (s) => (scio = lastSeen.scio = s),
       () => (scio = undefined),
     ).finally(() => (scioLoaded = true));
   });

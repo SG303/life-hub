@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp, type App } from '../src/app.ts';
 import { openMemoryDatabase } from '../src/core/db.ts';
@@ -38,11 +39,13 @@ function port(server: http.Server): number {
 describe('UI/API hardening', () => {
   let app: App;
   let p: number;
+  let webDir: string;
   const json = { 'Content-Type': 'application/json' };
 
   beforeAll(async () => {
     const config = testConfig({ TRUSTED_PROXIES: '127.0.0.1', ALLOWED_HOSTS: 'hub.example,hub.tailnet.example' });
-    fs.writeFileSync(path.join(config.webDir, 'index.html'), '<!doctype html><title>Life Hub</title>');
+    webDir = config.webDir;
+    fs.writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>Life Hub</title>');
     app = createApp(config, { db: openMemoryDatabase() });
     await app.start();
     p = port(app.uiServer);
@@ -69,6 +72,29 @@ describe('UI/API hardening', () => {
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
     const api = await request(p, { path: '/api/v1/tasks', headers: { Host: 'hub.example', Origin: 'https://evil.example' } });
     expect(api.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('compresses JSON and static files only for clients that accept it', async () => {
+    const get = async (path: string, encoding: string) => {
+      const res = await fetch(`http://127.0.0.1:${p}${path}`, { headers: { 'Accept-Encoding': encoding } });
+      return { encoding: res.headers.get('content-encoding'), vary: res.headers.get('vary'), text: await res.text() };
+    };
+    for (let i = 0; i < 20; i++) app.tasks.service.create({ title: `Aufgabe ${i}`, note: 'Zürich '.repeat(10) });
+    const plain = await get('/api/v1/tasks', 'identity');
+    const packed = await get('/api/v1/tasks', 'gzip, br');
+    expect(plain.encoding).toBeNull();
+    expect(packed).toMatchObject({ encoding: 'gzip', vary: 'Accept-Encoding' });
+    expect(packed.text).toBe(plain.text);
+    expect((await get('/api/v1/tasks', 'gzip;q=0')).encoding).toBeNull();
+    expect((await get('/api/v1/health', 'gzip')).encoding).toBeNull(); // too small to be worth it
+
+    fs.writeFileSync(path.join(webDir, 'app.css'), 'body{}');
+    expect((await get('/app.css', 'br, gzip')).encoding).toBeNull(); // no compressed copy
+    fs.writeFileSync(path.join(webDir, 'app.css.br'), brotliCompressSync('body{}'));
+    fs.writeFileSync(path.join(webDir, 'app.css.gz'), gzipSync('body{}'));
+    expect(await get('/app.css', 'gzip, br')).toMatchObject({ encoding: 'br', text: 'body{}' });
+    expect(await get('/app.css', 'gzip')).toMatchObject({ encoding: 'gzip', text: 'body{}' });
+    expect((await get('/app.css', 'identity')).encoding).toBeNull();
   });
 
   it('serves the SPA fallback but 404s missing assets', async () => {

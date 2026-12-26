@@ -8,6 +8,7 @@
   import UndoToast from '../components/UndoToast.svelte';
   import { api, type AgentItem, type Task, type TaskPatch } from '../lib/api';
   import { nextMonday } from '../lib/dates';
+  import { lastSeen } from '../lib/lastSeen';
   import { router } from '../lib/router.svelte';
 
   type Status = 'open' | 'done' | 'all';
@@ -19,17 +20,17 @@
 
   let status = $state<Status>('open');
   let category = $state('');
-  let tasks = $state<Task[]>([]);
-  let categories = $state<string[]>([]);
-  let today = $state(new Date().toISOString().slice(0, 10));
-  let loaded = $state(false);
+  let tasks = $state<Task[]>(lastSeen.tasks?.items ?? []);
+  let categories = $state<string[]>(lastSeen.tasks?.categories ?? []);
+  let today = $state(lastSeen.tasks?.today ?? new Date().toISOString().slice(0, 10));
+  let loaded = $state(lastSeen.tasks !== undefined);
   let error = $state('');
   let creating = $state(false);
   let choosingList = $state(false);
   let openSwipeId = $state<number | null>(null);
   let undo = $state<{ id: number; message: string; onundo: () => Promise<void>; ondismiss?: () => void } | undefined>();
   let undoSeq = 0;
-  let agentItems = $state<AgentItem[]>([]);
+  let agentItems = $state<AgentItem[]>(lastSeen.tasks?.agentItems ?? []);
   let struck = $state<number[]>([]);
   let converting = $state<AgentItem | undefined>();
   let convertOpen = $state(false);
@@ -41,12 +42,14 @@
   const closedAgent = $derived(visibleAgent.filter((item) => item.status !== 'open'));
 
   async function load() {
+    const unfiltered = status === 'open' && !category;
     try {
       const [list, cats, agent] = await Promise.all([api.tasks({ status, category }), api.categories(), api.agentItems()]);
       tasks = list.items;
       categories = cats.items;
       agentItems = agent.items;
       today = list.today;
+      if (unfiltered) lastSeen.tasks = { items: list.items, categories: cats.items, agentItems: agent.items, today: list.today };
       if (category && !categories.includes(category)) category = '';
       error = '';
     } catch (e) {
@@ -71,6 +74,7 @@
     const pending = pendingStrike;
     pendingStrike = undefined;
     if (!pending || pending.cancelled) return;
+    if (lastSeen.tasks) lastSeen.tasks.agentItems = lastSeen.tasks.agentItems.filter((item) => item.id !== pending.itemId);
     try {
       await api.deleteAgentItem(pending.itemId);
     } catch (e) {

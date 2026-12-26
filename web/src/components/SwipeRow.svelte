@@ -201,14 +201,8 @@
     </div>
   {/if}
 
-  {#if left.length}
-    <div
-      class="swipe-left"
-      data-testid="swipe-actions"
-      aria-hidden={!revealed}
-      inert={!revealed}
-      style:visibility={revealed ? 'visible' : 'hidden'}
-    >
+  {#if left.length && revealed}
+    <div class="swipe-left" data-testid="swipe-actions">
       {#each left as action (action.label)}
         <button
           class="swipe-action tone-{action.tone ?? 'neutral'}"

@@ -225,7 +225,7 @@
       : []),
   ]}
 >
-  <div class="entry {variant} {layout}" class:read={item.read} data-expired={expired ? 'true' : undefined}>
+  <div class="entry {variant} {layout}" data-entry={item.id} class:read={item.read} data-expired={expired ? 'true' : undefined}>
     {@render inner()}
   </div>
 </SwipeRow>

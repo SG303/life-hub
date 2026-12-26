@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-26
+
+### Added
+
+- Unread feed entries are deleted 90 days after they were fetched; bookmarked entries stay. The first cleanup runs when this version starts, right after the backup made before the database update.
+
+### Changed
+
+- Feed lists and **Heute** stay fast with many entries: they are read straight from a database index instead of sorting every stored entry each time.
+- The app and its data are sent compressed, so Life Hub opens faster, especially away from home.
+- **Heute**, **Aufgaben** and **Chat** show their last state right away when you switch back to them and then update, instead of starting empty.
+- Long lists are lighter: menus and swipe buttons are created only when needed, and feed entries off screen are not drawn. **Feeds** still returns to the same entry.
+
 ## [0.29.0] - 2026-12-26
 
 ### Added
@@ -298,7 +311,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/SG303/life-hub/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/SG303/life-hub/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/SG303/life-hub/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/SG303/life-hub/compare/v0.26.1...v0.27.0

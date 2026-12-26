@@ -292,4 +292,16 @@ export const migrations: Migration[] = [
     version: 11,
     sql: `ALTER TABLE chat_messages ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0;`,
   },
+  {
+    // Feed lists read newest first straight from an index instead of sorting every stored entry; the
+    // per-source index answers the unread counts. `feed_items_listing` could do neither.
+    version: 12,
+    sql: `
+      DROP INDEX feed_items_listing;
+      CREATE INDEX feed_items_newest ON feed_items (COALESCE(published_at, fetched_at) DESC, id DESC, source_id);
+      CREATE INDEX feed_items_newest_unread ON feed_items (COALESCE(published_at, fetched_at) DESC, id DESC, source_id)
+        WHERE is_read = 0;
+      CREATE INDEX feed_items_source_read ON feed_items (source_id, is_read);
+    `,
+  },
 ];
