@@ -91,12 +91,11 @@ jobs:
           package-manager-cache: false
       - name: Check for a new version
         id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
         run: |
           version="$(node -p "require('./package.json').version")"
-          if gh api "repos/$REPO/git/ref/tags/v$version" --silent 2>/dev/null; then
+          # A failed query aborts the step; only a tag that is really missing is new.
+          tag="$(git ls-remote --tags origin "refs/tags/v$version")"
+          if [[ -n "$tag" ]]; then
             echo "v$version is already released"
             echo "new=false" >> "$GITHUB_OUTPUT"
           else
