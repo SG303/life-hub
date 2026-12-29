@@ -4,12 +4,13 @@
  *   npm run harness -- docker    # same, Life Hub from the `life-hub:test` image
  *   npm run harness -- none      # only fixtures, mock agent and proxy
  */
-import { PORTS, startHarness, type AppMode } from './harness.ts';
+import { ACCOUNT, PORTS, startHarness, type AppMode } from './harness.ts';
 
 const mode = (process.argv[2] ?? 'node') as AppMode;
 const harness = await startHarness(mode, process.env.IMAGE ?? 'life-hub:test');
 console.log(`Life Hub (HTTPS proxy): ${harness.appUrl}`);
 console.log(`Life Hub (direct):      http://<host>:${PORTS.app}  MCP: http://<host>:${PORTS.mcp}/mcp`);
+if (mode !== 'none') console.log(`Sign in with:           ${ACCOUNT.username} / ${ACCOUNT.password}`);
 console.log(`Fixtures for the app:   ${harness.fixturesForApp}/feeds/news.xml`);
 console.log(`YouTube handle:         ${harness.fixturesForApp}/@lifehub-test`);
 

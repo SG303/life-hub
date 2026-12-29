@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { api, ApiError, type ApiKey, type KeyAccess } from '../lib/api';
+  import { api, type ApiKey, type KeyAccess } from '../lib/api';
   import { copyText } from '../lib/clipboard';
   import { ago } from '../lib/format';
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
 
-  /** «Mehr → API-Schlüssel», shown only while signed in. */
+  /** «Mehr → API-Schlüssel». */
   let { onsignedout }: { onsignedout: () => void } = $props();
 
   let keys = $state<ApiKey[]>();
@@ -30,17 +30,11 @@
     return when === 'gerade eben' ? 'gerade benutzt' : /^\d/.test(when) ? `zuletzt am ${when} benutzt` : `${when} benutzt`;
   };
 
-  function failed(e: unknown): string {
-    // Signed out in the meantime, e.g. from another device.
-    if (e instanceof ApiError && e.status === 401) onsignedout();
-    return (e as Error).message;
-  }
-
   async function load() {
     try {
       keys = (await api.apiKeys()).items;
     } catch (e) {
-      error = failed(e);
+      error = (e as Error).message;
     }
   }
 
@@ -71,7 +65,7 @@
       showCreated = true;
       await load();
     } catch (e) {
-      createError = failed(e);
+      createError = (e as Error).message;
     } finally {
       busy = false;
     }
@@ -89,8 +83,10 @@
     try {
       await api.revokeApiKey(key.id);
       message = `«${key.name}» widerrufen.`;
+      // The key of this very device: its sign-in ended with it, as announced.
+      if (key.device && (await api.session()).state !== 'signed_in') return onsignedout();
     } catch (e) {
-      error = failed(e);
+      error = (e as Error).message;
     } finally {
       showSelected = false;
       busy = false;
@@ -105,7 +101,7 @@
     <button class="text-action" type="button" onclick={openCreate}>Neuer Schlüssel</button>
   </div>
   <p class="meta">
-    Damit greifen andere Programme auf Life Hub zu, ohne dein Passwort zu kennen. Vorerst geht das auch noch ohne Schlüssel.
+    Damit greifen andere Programme auf Life Hub zu, ohne dein Passwort zu kennen.
   </p>
   {#if keys?.length}
     <ul class="list">

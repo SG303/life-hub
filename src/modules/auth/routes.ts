@@ -10,25 +10,27 @@ function secret(value: unknown, field: string): string {
   return value;
 }
 
+/** The server lets only signed-in browsers through to routes without an access level. */
+function sessionOf(req: ApiRequest): Session {
+  if (!req.session) throw notSignedIn();
+  return req.session;
+}
+
 function keyAccess(value: unknown): KeyAccess {
   if (value === undefined) return 'read';
   if (value !== 'read' && value !== 'write') throw new HttpError(400, 'invalid_field', 'Feld «Zugriff» ist ungültig.');
   return value;
 }
 
-/** Account, sessions and keys. No route here has an access level, so a key never reaches any of them. */
+/** Account, sessions and keys. No key reaches any of them; without a session only what it takes to get one. */
 export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
-  const required = (req: ApiRequest): Session => {
-    if (!req.session) throw notSignedIn();
-    return req.session;
-  };
   /** Starts a session in this browser; one it already had ends. */
   const signedIn = (req: ApiRequest, status: number, token: string) => {
     if (req.session) auth.endSession(req.session);
     return reply(status, auth.info(auth.resolve(token)?.session), { 'Set-Cookie': sessionCookie(token, req.secure) });
   };
   return new Router()
-    .get('/session', (req) => auth.info(req.session))
+    .get('/session', (req) => auth.info(req.session), 'sign-in')
     .post('/setup', async (req) => {
       const data = input.object(req.body);
       const token = await auth.setup(req.client, {
@@ -37,7 +39,7 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
         password: secret(data.password, 'Passwort'),
       });
       return signedIn(req, 201, token);
-    })
+    }, 'sign-in')
     .post('/login', async (req) => {
       const data = input.object(req.body);
       const token = await auth.login(req.client, {
@@ -45,13 +47,17 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
         password: secret(data.password, 'Passwort'),
       });
       return signedIn(req, 200, token);
-    })
+    }, 'sign-in')
     .post('/logout', (req) => {
-      if (req.session) auth.endSession(req.session);
-      return reply(204, undefined, { 'Set-Cookie': clearedSessionCookie(req.secure) });
+      auth.endSession(sessionOf(req));
+      return reply(204, undefined, {
+        'Set-Cookie': clearedSessionCookie(req.secure),
+        // Feed pictures and attachments the browser keeps for a day.
+        'Clear-Site-Data': '"cache"',
+      });
     })
     .post('/password', async (req) => {
-      const session = required(req);
+      const session = sessionOf(req);
       const data = input.object(req.body);
       await auth.changePassword(req.client, session, {
         current: secret(data.current, 'Bisheriges Passwort'),
@@ -60,17 +66,14 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
       return auth.info(session);
     })
     .delete('/sessions/others', (req) => {
-      const session = required(req);
+      const session = sessionOf(req);
       auth.endOtherSessions(session);
       return auth.info(session);
     })
-    .get('/keys', (req) => {
-      required(req);
-      return { items: keys.list() };
-    })
+    .get('/keys', () => ({ items: keys.list() }))
     // `device: true` is for an app that signed in on this device and needs a key of its own.
     .post('/keys', (req) => {
-      const session = required(req);
+      const session = sessionOf(req);
       const data = input.object(req.body);
       return reply(
         201,
@@ -82,7 +85,6 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
       );
     })
     .delete('/keys/:id', (req) => {
-      required(req);
       keys.revoke(input.id(req.params.id));
       return reply(204);
     });

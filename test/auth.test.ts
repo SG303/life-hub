@@ -299,11 +299,48 @@ describe('secrets and openness', () => {
     }
   });
 
-  it('leaves the rest of the app open while signing in is optional', async () => {
-    await setup();
-    expect((await call('GET', '/tasks')).status).toBe(200);
-    expect((await call('POST', '/tasks', { body: { title: 'ohne Anmeldung' } })).status).toBe(201);
-    expect((await call('GET', '/tasks', { cookie: 'life_hub_session=unknown' })).status).toBe(200);
+  it('opens the app with a session, and closes it again at once when that ends', async () => {
+    const cookie = cookieOf(await setup());
+    expect((await call('POST', '/tasks', { cookie, body: { title: 'angemeldet' } })).status).toBe(201);
+    expect((await call('GET', '/tasks', { cookie })).status).toBe(200);
+    const out = await fetch(`${base}/api/v1/auth/logout`, { method: 'POST', headers: { Origin: base, Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}' });
+    expect(out.headers.get('clear-site-data')).toBe('"cache"');
+    expect((await call('GET', '/tasks', { cookie })).body.error?.code).toBe('not_signed_in');
+  });
+
+  it('leads a file opened in its own tab to the sign-in page and back, and nothing else', async () => {
+    const open = (target: string, headers = {}) => fetch(`${base}${target}`, { redirect: 'manual', headers: { 'Sec-Fetch-Dest': 'document', ...headers } });
+    const res = await open('/api/v1/chat/attachments/7?x=1');
+    expect([res.status, res.headers.get('location')]).toEqual([303, '/anmelden?ziel=%2Fapi%2Fv1%2Fchat%2Fattachments%2F7%3Fx%3D1']);
+    expect((await open('/api/v1/health')).status).toBe(200);
+    expect((await open('/api/v1/tasks', { 'Sec-Fetch-Dest': 'image' })).status).toBe(401);
+  });
+
+  it('ends a live answer soon after its session ended elsewhere', async () => {
+    await app.stop();
+    app = createApp({ ...config, agent: { ...config.agent, baseUrl: 'http://agent.example/v1', model: 'm' } }, {
+      sessionCheckMs: 20,
+      agentFetch: (async (_url: unknown, init?: RequestInit) =>
+        new Response(new ReadableStream({ start: (c) => init?.signal?.addEventListener('abort', () => c.error(init.signal!.reason)) }), {
+          headers: { 'Content-Type': 'text/event-stream' },
+        })) as typeof fetch,
+    });
+    await app.start();
+    base = `http://127.0.0.1:${(app.uiServer.address() as { port: number }).port}`;
+    const cookie = cookieOf(await setup());
+    const thread = app.chat.service.createThread();
+    app.chat.service.startSend(thread.id, { content: 'Los' });
+    const res = await fetch(`${base}/api/v1/chat/threads/${thread.id}/stream`, { headers: { Cookie: cookie } });
+    const reader = res.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('event: snapshot');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    app.db.exec('DELETE FROM sessions');
+    await expect(
+      (async () => {
+        while (!(await reader.read()).done);
+      })(),
+    ).rejects.toThrow();
+    await app.chat.service.cancel(thread.id);
   });
 });
 

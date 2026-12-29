@@ -1,6 +1,6 @@
 /**
  * Public interface of the auth module: the one account, its sessions, the first setup
- * and the keys of other programs. Signing in is optional for now: no other route asks for a session yet.
+ * and the keys of other programs. `src/app.ts` asks it who sends a request.
  */
 import type { Db } from '../../core/db.js';
 import type { Router, Session } from '../../core/http.js';
@@ -10,15 +10,15 @@ import { authRoutes } from './routes.js';
 import { AuthService } from './service.js';
 
 export { KEY_LIMITS, KEY_PREFIX, type ApiKey, type KeyAccess } from './keys.js';
-export { AuthService, SESSION_DAYS, type SessionInfo } from './service.js';
+export { AuthService, notSignedIn, SESSION_DAYS, type SessionInfo } from './service.js';
 export { SETUP_CODE_FILE } from './setupCode.js';
 
 export interface AuthModule {
   service: AuthService;
   keys: ApiKeyService;
   routes: Router;
-  /** Reads the session of a request; when that extends it, `setCookie` renews the browser's cookie. */
-  sessionFrom(cookieHeader: string | undefined, secure: boolean, setCookie: (value: string) => void): Session | undefined;
+  /** Reads the session of a request; `setCookie` renews the browser's cookie when that extends it, or always with `renew`. */
+  sessionFrom(cookieHeader: string | undefined, secure: boolean, setCookie: (value: string) => void, renew?: boolean): Session | undefined;
 }
 
 export function createAuthModule(db: Db, dataDir: string): AuthModule {
@@ -28,10 +28,10 @@ export function createAuthModule(db: Db, dataDir: string): AuthModule {
     service,
     keys,
     routes: authRoutes(service, keys),
-    sessionFrom(cookieHeader, secure, setCookie) {
+    sessionFrom(cookieHeader, secure, setCookie, renew = false) {
       const token = sessionToken(cookieHeader);
       const found = token ? service.resolve(token) : undefined;
-      if (token && found?.extended) setCookie(sessionCookie(token, secure));
+      if (token && found && (found.extended || renew)) setCookie(sessionCookie(token, secure));
       return found?.session;
     },
   };

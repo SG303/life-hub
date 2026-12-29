@@ -183,9 +183,9 @@ export class AuthService {
     return this.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ? AND expires_at < ?').run(sessionEnd(now), id, nextDue).changes > 0;
   }
 
-  /** Whether the session still exists; it may have ended since the request was read. */
-  isActive(session: Session): boolean {
-    return this.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(session.id) !== undefined;
+  /** Whether the session still counts; it may have ended since the request was read. */
+  isActive(session: Session, now = new Date()): boolean {
+    return this.db.prepare('SELECT 1 FROM sessions WHERE id = ? AND expires_at > ?').get(session.id, now.toISOString()) !== undefined;
   }
 
   endSession(session: Session): void {

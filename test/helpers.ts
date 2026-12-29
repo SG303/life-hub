@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig, type Config } from '../src/config.ts';
+import { SETUP_CODE_FILE, type AuthModule } from '../src/modules/auth/index.ts';
 import type { FetchResult, Fetcher } from '../src/modules/feeds/index.ts';
 
 export function testConfig(env: Record<string, string> = {}): Config {
@@ -17,6 +18,12 @@ export function testConfig(env: Record<string, string> = {}): Config {
     YOUTUBE_BASE_URL: 'https://www.youtube.com',
     ...env,
   });
+}
+
+/** Creates the account of a started app and returns the `Cookie` header of its first session. */
+export async function signIn(app: { auth: AuthModule }, config: Config): Promise<string> {
+  const code = fs.readFileSync(path.join(config.dataDir, SETUP_CODE_FILE), 'utf8').trim();
+  return `life_hub_session=${await app.auth.service.setup('test', { code, username: 'alex', password: 'ein gutes Passwort' })}`;
 }
 
 export function tempDir(): string {

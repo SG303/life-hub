@@ -1,8 +1,12 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ACCOUNT, control, nav } from './support.ts';
+import { ACCOUNT, control, nav, saveSignedIn } from './support.ts';
 
 const DIRECT = 'http://127.0.0.1:4600';
 const account = (page: Page) => page.getByTestId('account');
+
+// These tests sign in themselves and end sessions, so the others get a new one afterwards.
+test.use({ storageState: { cookies: [], origins: [] } });
+test.afterAll(() => saveSignedIn());
 
 async function signIn(page: Page, password = ACCOUNT.password) {
   await page.getByLabel('Benutzername').fill(ACCOUNT.username);
@@ -14,25 +18,28 @@ async function cookieOf(page: Page) {
   return (await page.context().cookies()).find((cookie) => cookie.name === 'life_hub_session');
 }
 
+async function openAccount(page: Page) {
+  await nav(page, 'Mehr');
+  await expect(account(page)).toContainText(ACCOUNT.username);
+}
+
 /** Another browser, straight on the HTTP port without the proxy. */
 async function otherDevice(browser: Browser): Promise<Page> {
   const context = await browser.newContext({ baseURL: DIRECT, locale: 'de-CH' });
   const page = await context.newPage();
   await page.goto('/anmelden');
   await signIn(page);
-  await expect(account(page)).toContainText(ACCOUNT.username);
+  await openAccount(page);
   return page;
 }
 
-// The harness serves one app to all projects, so only the first one meets the empty state.
-test('creates the account with the code from the server', async ({ page }) => {
-  await page.goto('/mehr');
-  await expect(account(page)).toContainText('Life Hub ist');
-  test.skip(await account(page).getByRole('link', { name: 'Anmelden' }).isVisible(), 'the account exists already');
-
-  await account(page).getByRole('link', { name: 'Konto einrichten' }).click();
+test('a new installation offers nothing but the setup with the code from the server', async ({ page }) => {
+  await control('/app/fresh');
+  await page.goto('/aufgaben');
+  await expect(page).toHaveURL(/\/einrichten$/);
   await expect(page).toHaveTitle('Konto einrichten – Life Hub');
   await expect(page.getByRole('navigation', { name: 'Hauptnavigation' })).toHaveCount(0);
+  expect((await page.request.get('/api/v1/tasks')).status()).toBe(401);
   await page.getByLabel('Einrichtungscode').fill('AAAA-AAAA');
   await page.getByLabel('Benutzername').fill(ACCOUNT.username);
   await page.getByLabel('Passwort', { exact: true }).fill(ACCOUNT.password);
@@ -48,12 +55,11 @@ test('creates the account with the code from the server', async ({ page }) => {
   const { code } = (await control('/app/setup-code')) as { code: string };
   await page.getByLabel('Einrichtungscode').fill(code.toLowerCase());
   await submit.click();
-  await expect(page).toHaveURL(/\/mehr$/);
-  await expect(account(page).getByRole('heading', { name: 'Konto' })).toBeInViewport();
-  await expect(account(page)).toContainText(ACCOUNT.username);
+  await expect(page.getByRole('heading', { name: 'Heute', level: 1 })).toBeVisible();
+  await openAccount(page);
 });
 
-test('signs in and out; the session survives a reload and the app stays open without it', async ({ page }) => {
+test('signs in and out; the session survives a reload', async ({ page }) => {
   await page.goto('/einrichten'); // the account exists: leads to signing in
   await expect(page).toHaveURL(/\/anmelden$/);
   await signIn(page, 'falsches Passwort');
@@ -61,17 +67,24 @@ test('signs in and out; the session survives a reload and the app stays open wit
   await expect(page.getByLabel('Passwort')).toHaveValue('');
   await expect(page.getByLabel('Passwort')).toBeFocused();
   await signIn(page);
-  await expect(account(page)).toContainText(ACCOUNT.username);
+  await expect(page).toHaveURL(/\/$/);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Heute', level: 1 })).toBeVisible();
   expect(await cookieOf(page)).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax' });
   expect(await page.evaluate(() => document.cookie)).toBe('');
 
-  await page.reload();
-  await expect(account(page)).toContainText(ACCOUNT.username);
+  // Unsent text is private: signing out says that it goes, and removes it.
+  await page.goto('/chat?neu');
+  await page.locator('#chat-input').fill('Entwurf');
+  await page.goto('/mehr');
   await account(page).getByRole('button', { name: 'Abmelden', exact: true }).click();
-  await expect(account(page).getByRole('link', { name: 'Anmelden' })).toBeVisible();
+  await expect(account(page)).toContainText('Chat-Entwürfe auf diesem Gerät werden gelöscht');
+  await account(page).getByRole('button', { name: 'Abmelden', exact: true }).click();
+  await expect(page).toHaveURL(/\/anmelden$/);
   expect(await cookieOf(page)).toBeUndefined();
-  await nav(page, 'Aufgaben');
-  await expect(page.getByRole('heading', { name: 'Aufgaben', level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('life-hub.chat-drafts'))).toBeNull();
+  await page.goBack();
+  await expect(page.getByLabel('Passwort')).toBeVisible();
 });
 
 test('signs out other devices and changes the password', async ({ page, browser }) => {
@@ -79,11 +92,12 @@ test('signs out other devices and changes the password', async ({ page, browser 
   expect(await cookieOf(other)).toMatchObject({ httpOnly: true, secure: false });
   await page.goto('/anmelden');
   await signIn(page);
+  await openAccount(page);
   await account(page).getByRole('button', { name: /^Andere Geräte abmelden/ }).click();
   await account(page).getByRole('button', { name: 'Abmelden', exact: true }).first().click();
   await expect(account(page)).toContainText('Die anderen Geräte sind abgemeldet.');
   await other.reload();
-  await expect(account(other).getByRole('link', { name: 'Anmelden' })).toBeVisible();
+  await expect(other).toHaveURL(/\/anmelden\?ziel=%2Fmehr$/);
   await other.context().close();
 
   const change = async (current: string, next: string) => {
@@ -108,6 +122,7 @@ test('creates an API key that other programs can use, and revokes it', async ({ 
   const name = `Lern-App ${info.project.name}`;
   await page.goto('/anmelden');
   await signIn(page);
+  await openAccount(page);
   const section = page.getByTestId('api-keys');
   await section.getByRole('button', { name: 'Neuer Schlüssel' }).click();
   const sheet = page.getByRole('dialog', { name: 'Neuer Schlüssel' });

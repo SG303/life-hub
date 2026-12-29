@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Icon from './components/Icon.svelte';
   import { refreshFeedsOnOpen } from './lib/feedRefresh.svelte';
   import { NAV, router } from './lib/router.svelte';
+  import { session } from './lib/session.svelte';
   import { refreshUnreadChats, unreadChats } from './lib/unreadChats.svelte';
   import Chat from './views/Chat.svelte';
   import Feeds from './views/Feeds.svelte';
@@ -22,7 +23,13 @@
   // The feeds are fetched when the app opens and when it comes back.
   $effect(() => {
     void router.path;
-    void refreshUnreadChats();
+    void session.resumed;
+    // What the requests read and write is no reason to run again.
+    untrack(() => void refreshUnreadChats());
+  });
+  // What stopped when the sign-in expired goes on after signing in again.
+  $effect(() => {
+    if (session.resumed > 0) untrack(() => void refreshFeedsOnOpen());
   });
   onMount(() => {
     const onVisible = () => {

@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import AuthPage from '../components/AuthPage.svelte';
   import FormField from '../components/FormField.svelte';
   import { api, ApiError } from '../lib/api';
-  import { router } from '../lib/router.svelte';
 
   let code = $state('');
   let username = $state('');
@@ -19,15 +17,6 @@
   };
   const errorOf = (field: string) => (error?.field === field ? error.message : undefined);
 
-  onMount(() => {
-    api.session().then(
-      ({ state }) => {
-        if (state !== 'setup') router.go('/anmelden', { replace: true });
-      },
-      () => undefined,
-    );
-  });
-
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (busy) return;
@@ -39,7 +28,7 @@
     busy = true;
     try {
       await api.setup({ code, username, password });
-      router.go('/mehr?konto', { replace: true });
+      // `Root` leaves this page once the browser is signed in.
     } catch (e) {
       const known = e instanceof ApiError && e.code ? FIELD_OF[e.code] : undefined;
       error = { field: known ?? 'form', message: (e as Error).message };

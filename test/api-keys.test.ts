@@ -12,9 +12,14 @@ import { testConfig } from './helpers.ts';
 const PASSWORD = 'ein gutes Passwort';
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Every route and who may use it with a key. A new route has to be added here on purpose. */
+/**
+ * Every route and who may use it: `public` and `sign-in` are the only ones open without a session or
+ * key, `read` and `write` also take a key, `session` only a signed-in browser. A new route has to be
+ * added here on purpose.
+ */
 const ACCESS = {
   public: ['GET /api/v1/health'],
+  'sign-in': ['GET /api/v1/auth/session', 'POST /api/v1/auth/setup', 'POST /api/v1/auth/login'],
   read: [
     'GET /api/v1/openapi.json',
     'GET /api/v1/cockpit',
@@ -47,9 +52,6 @@ const ACCESS = {
     'PATCH /api/v1/feeds/items/:id',
   ],
   session: [
-    'GET /api/v1/auth/session',
-    'POST /api/v1/auth/setup',
-    'POST /api/v1/auth/login',
     'POST /api/v1/auth/logout',
     'POST /api/v1/auth/password',
     'DELETE /api/v1/auth/sessions/others',
@@ -139,7 +141,7 @@ afterEach(async () => {
 
 describe('access levels', () => {
   it('classifies every route on purpose', () => {
-    const actual = { public: [], read: [], write: [], session: [] } as Record<string, string[]>;
+    const actual = { public: [], 'sign-in': [], read: [], write: [], session: [] } as Record<string, string[]>;
     for (const { route, access } of app.api.list()) actual[access ?? 'session']!.push(route);
     for (const [level, routes] of Object.entries(ACCESS)) expect(actual[level]!.sort(), level).toEqual([...routes].sort());
   });
@@ -153,7 +155,7 @@ describe('access levels', () => {
       const res = await call(method, target, { key, body: method === 'GET' || method === 'DELETE' ? undefined : {} });
       return `${res.status} ${res.body.error?.code ?? ''}`;
     };
-    for (const route of ACCESS.session) {
+    for (const route of [...ACCESS.session, ...ACCESS['sign-in']]) {
       expect(await run(route, read), route).toBe('403 session_required');
       expect(await run(route, write), route).toBe('403 session_required');
     }
@@ -164,9 +166,38 @@ describe('access levels', () => {
     for (const route of ACCESS.read) expect(await run(route, read), route).not.toMatch(/^40[13]/);
   });
 
+  it('closes every other route without a session or key, before and after the setup', async () => {
+    const closed = [...ACCESS.read, ...ACCESS.write, ...ACCESS.session, 'GET /api/v1/nowhere', 'POST /api/v1/tasks/1/nowhere', 'HEAD /api/v1/tasks'];
+    const check = async (where: string) => {
+      for (const route of closed) {
+        const [method, pattern] = route.split(' ') as [string, string];
+        const target = pattern.replace(/:\w+/g, '1');
+        for (const cookie of [undefined, 'life_hub_session=', `life_hub_session=${'x'.repeat(43)}`]) {
+          const res = await fetch(`${base}${target}`, {
+            method,
+            headers: { Origin: base, 'Content-Type': 'application/json', ...(cookie && { Cookie: cookie }) },
+            body: method === 'GET' || method === 'HEAD' ? undefined : '{}',
+          });
+          expect(res.status, `${route} ${where}`).toBe(401);
+          if (method !== 'HEAD') expect(((await res.json()) as Res['body']).error?.code, `${route} ${where}`).toBe('not_signed_in');
+        }
+      }
+    };
+    await check('with an account');
+    expect((await call('GET', '/health')).status).toBe(200);
+    expect((await call('GET', '/auth/session')).body).toEqual({ state: 'signed_out' });
+
+    // A new installation: nothing but the setup, although the server is reachable.
+    app.db.exec('DELETE FROM users');
+    await check('without an account');
+    expect((await call('GET', '/auth/session')).body).toEqual({ state: 'setup' });
+    expect((await call('POST', '/auth/login', { body: { username: 'alex', password: PASSWORD } })).status).toBe(400);
+  });
+
   it('closes a route without a level to keys', async () => {
     app.api.get('/api/v1/new-feature', () => ({ secret: true }));
-    expect((await call('GET', '/new-feature')).status).toBe(200);
+    expect((await call('GET', '/new-feature')).status).toBe(401);
+    expect((await call('GET', '/new-feature', { cookie })).status).toBe(200);
     expect((await call('GET', '/new-feature', { key: (await create({ access: 'write' })).key })).body.error?.code).toBe('session_required');
   });
 
@@ -188,22 +219,22 @@ describe('using a key', () => {
     expect((await call('POST', '/tasks', { key, body: { title: 'x' }, origin: base })).status).toBe(201);
     expect((await call('POST', '/tasks', { key, body: { title: 'x' }, origin: 'http://evil.example' })).body.error?.code).toBe('cross_origin');
     // Without a key the Origin is needed as before.
-    expect((await call('POST', '/tasks', { body: { title: 'x' }, origin: null })).status).toBe(403);
+    expect((await call('POST', '/tasks', { cookie, body: { title: 'x' }, origin: null })).status).toBe(403);
   });
 
-  it('refuses a wrong or empty key although the app is open otherwise', async () => {
+  it('refuses a wrong or empty key and a request without one', async () => {
     const { key } = await create();
     for (const wrong of ['lifehub_wrong', key.slice(0, -1), `${key}x`, key.replace('lifehub_', ''), '']) {
       const res = await call('GET', '/tasks', { key: wrong });
       expect([res.status, res.body.error?.code], wrong).toEqual([401, 'invalid_key']);
     }
     expect((await call('GET', '/nowhere', { key: 'lifehub_wrong' })).status).toBe(401);
-    expect((await call('GET', '/tasks')).status).toBe(200);
+    expect((await call('GET', '/tasks')).body.error?.code).toBe('not_signed_in');
     expect((await call('GET', '/health', { key: 'lifehub_wrong' })).status).toBe(200);
     const status = async (header: string) => (await fetch(`${base}/api/v1/tasks`, { headers: { Authorization: header } })).status;
     expect([await status(`bearer   ${key}`), await status('Bearer'), await status(`Bearer ${' '.repeat(8000)}x`)]).toEqual([200, 401, 401]);
     // Another scheme is not a key: a reverse proxy may use it for its own sign-in.
-    expect((await fetch(`${base}/api/v1/tasks`, { headers: { Authorization: 'Basic eDp5' } })).status).toBe(200);
+    expect((await fetch(`${base}/api/v1/tasks`, { headers: { Authorization: 'Basic eDp5', Cookie: cookie } })).status).toBe(200);
   });
 
   it('counts only the key, even when a session cookie comes along', async () => {
@@ -293,6 +324,27 @@ describe('the key of a signed-in device', () => {
     const manual = await create({}, phone);
     await act(phone);
     expect([await works(own.key), await works(manual.key)]).toEqual([false, true]);
+  });
+
+  it('keeps the phone signed in for months while only its widget is used, also for the web page in the app', async () => {
+    const phone = await login();
+    const { key } = await device(phone);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    for (let day = 0; day < 200; day += 5) {
+      now += 5 * DAY;
+      vi.setSystemTime(now);
+      expect(await works(key), `day ${day}`).toBe(true);
+    }
+    // The browser of the same account was not used and is signed out; the phone opens as before.
+    expect((await call('GET', '/tasks', { cookie })).status).toBe(401);
+    expect((await call('GET', '/tasks', { cookie: phone })).status).toBe(200);
+    // Opening the app renews its cookie, which the key alone cannot do.
+    const opened = await call('GET', '/auth/session', { cookie: phone });
+    expect(opened.body.state).toBe('signed_in');
+    expect(opened.setCookie).toContain(`${phone}; Path=/; Max-Age=34560000`);
+    clock.mockRestore();
+    vi.useRealTimers();
   });
 
   it('keeps the session alive while only the key is used, and ends with it otherwise', async () => {

@@ -1,5 +1,5 @@
 # Life Hub on a private LAN / Tailscale host. Copy .env.example to .env first.
-# PORT (3000) serves the web app and /api/v1, open without signing in: never expose it publicly.
+# PORT (3000) serves the web app and /api/v1 (sign-in required): never expose it publicly all the same.
 # MCP_PORT (3001) serves /mcp for the agent VM; restrict who can reach which port
 # with Tailscale ACLs, the Proxmox firewall or DOCKER-USER (published Docker ports bypass ufw).
 services:

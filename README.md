@@ -46,13 +46,13 @@ docker compose up -d
 
 Every release publishes its image to `ghcr.io/sg303/life-hub` (tags `X.Y.Z` and `X.Y`). To build from source instead, run `docker compose up -d --build`.
 
-- Web app and `/api/v1`: `http://<host>:3000` (open without signing in: keep it on the private network).
+- Web app and `/api/v1`: `http://<host>:3000`. The first visit creates the account (see [Account](#account)). Signing in does not make the app fit for the open internet: keep it on the private network.
 - MCP endpoint for the agent: `http://<host>:3001/mcp` with `Authorization: Bearer <MCP_AUTH_TOKEN>`.
 - Data, including daily backups in `/data/backups`, chat attachments in `/data/chat-files` and the feed picture cache in `/data/feed-images`, lives in the `life-hub-data` volume.
 
 ### Account
 
-Under **Mehr → Konto** you can create the one account of this app and sign in with it. **Signing in is optional for now and protects nothing yet:** the web app and `/api/v1` stay open to every device that reaches the port. A later version will require it.
+Life Hub has one account, and every device signs in with it once. Without signing in or an [API key](#api-keys) nothing is readable: only the sign-in page with its static files, the setup of a new installation and `/api/v1/health` answer.
 
 1. Life Hub writes a one-time setup code to a file that only its own user can read, so nobody else can create the account first. Read it on the server:
 
@@ -60,9 +60,10 @@ Under **Mehr → Konto** you can create the one account of this app and sign in 
    docker compose exec life-hub cat /data/setup-code
    ```
 
-2. Open **Mehr → Konto → Konto einrichten** and enter the code, a user name and a password (at least 10 characters). The file is deleted afterwards. Until then, every start writes a new code.
+2. Open Life Hub, which shows **Konto einrichten** until the account exists, and enter the code, a user name and a password (at least 10 characters). The file is deleted afterwards. Until then, every start writes a new code.
 
-- A device stays signed in until it has not used Life Hub for 90 days. **Andere Geräte abmelden** and changing the password end the sessions of all other devices.
+- A device stays signed in until it has not used Life Hub for 90 days. **Mehr → Konto** changes the password and signs out this device or all others; changing the password signs out all others, too.
+- When the sign-in expires while a page is open, a sheet asks to sign in again over it. What was typed stays, and what was being saved is saved then. With **Später** the page stays open and a bar offers to sign in.
 - After five wrong attempts, signing in pauses for a minute. Behind a reverse proxy this counts for all devices together; devices that are signed in are not affected.
 - Forgotten password: this sets a new random one, prints it and signs out every device:
 
@@ -81,7 +82,7 @@ curl -H "Authorization: Bearer lifehub_…" https://life-hub.example.ts.net/api/
 - **Nur lesen** (default) reads tasks, the agent's list, feeds, the **Heute** summary and Scio's due cards. **Lesen, schreiben** also changes tasks, feed sources and entries.
 - Of chats a key sees only the titles and which ones are new, never messages. It cannot write in chats, answer approvals, change settings or manage the account and keys.
 - Each key can be revoked on its own, which takes effect at once. The list shows when it was last used. Keys keep working after a password change or reset.
-- A request with a key is judged by the key alone: a wrong or revoked one gets `401 invalid_key`, a missing right `403 key_read_only` or `403 session_required`. **Requests without a key still work while signing in is optional.**
+- A request with a key is judged by the key alone: a wrong or revoked one gets `401 invalid_key`, a missing right `403 key_read_only` or `403 session_required`. Without a key the answer is `401 not_signed_in`.
 - What programs can call is described in [`docs/openapi.json`](docs/openapi.json) (OpenAPI 3.1), which many tools can import. A running Life Hub returns the same description at `GET /api/v1/openapi.json` for any valid key. It covers only the routes a key can use, each with the right it needs (`x-access`). Within `v1` fields are only added, so ignore those you do not know.
 - Keys do not work on the MCP endpoint, and the `MCP_*` tokens do not work on `/api/v1`.
 - An app that signed in can ask for a key of its own with `POST /api/v1/auth/keys` and `{"name": "…", "access": "write", "device": true}` (meant for the Android app). It ends together with that session: when you sign out there or sign out other devices, change the password elsewhere or reset it. Revoking it signs that device out.
@@ -105,7 +106,7 @@ With Docker port publishing every client, not only the proxy, reaches the contai
 | Life Hub → agent chat | `AGENT_BASE_URL` (OpenAI-compatible base URL including `/v1`), `AGENT_API_KEY`, `AGENT_MODEL`, `AGENT_TIMEOUT_MS` (default 120000), `AGENT_MAX_TURN_MS` (default 1800000) |
 | Agent → Life Hub data | MCP server URL `http://<life-hub-host>:3001/mcp`, header `Authorization: Bearer <MCP_AUTH_TOKEN>` |
 
-Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Proxmox firewall or `DOCKER-USER`; published Docker ports bypass `ufw`). The MCP tools are read-only (except the writing tools behind their own token), but the UI API on `3000` is open without signing in.
+Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Proxmox firewall or `DOCKER-USER`; published Docker ports bypass `ufw`). The MCP tools are read-only (except the writing tools behind their own token), and the UI API on `3000` needs a sign-in or an API key.
 
 Privacy: tasks and feed items the agent reads may be sent to the LLM provider the agent uses. Set `MCP_EXPOSE_TASK_NOTES=false` to hide task notes from the agent.
 
@@ -113,7 +114,7 @@ Privacy: tasks and feed items the agent reads may be sent to the LLM provider th
 
 Hermes Agent asks before it runs a dangerous command (for example `rm -r`, `sudo …`). With `AGENT_APPROVALS=true` that question shows up in the Life Hub chat as a card above the composer: what Hermes wants to run and why, with **Ablehnen**, **Einmal erlauben** and **Für diese Sitzung erlauben**. Life Hub forwards the answer server-side to `POST /v1/runs/{run_id}/approval`; the agent key and Hermes' ids never reach the browser.
 
-- Off by default. The UI API on `3000` is open without signing in: whatever can reach it can approve commands, including the agent itself if its host can reach the port. Turn it on only when `3000` is reachable from your own devices alone, never from the agent's host.
+- Off by default. Only a signed-in browser can answer, never an API key or the agent itself. Whoever is signed in can approve commands, so keep `3000` unreachable from the agent's host all the same.
 - **Für diese Sitzung** approves this kind of command (Hermes' pattern, for example «delete in root path»), not just this one command, for as long as Hermes keeps the session. Hermes derives the session from the first messages it receives, so it can end earlier than the Life Hub chat. Hermes' **always** is not offered; add permanent rules in Hermes' own config.
 - A command too long to show in full (over 4000 characters) can only be denied. Invisible and control characters are shown as `⟨U+…⟩`.
 - Hermes denies on its own after `approvals.timeout` (Hermes config, default 300 s). Life Hub checks every 15 s which approvals are still open and closes the others. The chat's tool trace records every decision with Hermes' description, never the command.
@@ -200,7 +201,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `AGENT_BASE_URL`, `AGENT_API_KEY`, `AGENT_MODEL` | – | OpenAI-compatible chat endpoint. Never stored in the database or sent to the browser. |
 | `AGENT_TIMEOUT_MS` | `120000` | Idle timeout per chat turn: the turn fails only when the agent sends nothing at all (no text, tool event or SSE keepalive) for this long. |
 | `AGENT_MAX_TURN_MS` | `1800000` | Maximum duration of one chat turn, even while the agent keeps sending (30 minutes). |
-| `AGENT_APPROVALS` | `false` | Show Hermes Agent's approval requests in the chat and let the user answer them (see "Approvals for dangerous commands"). Anyone who can reach the UI port can then approve commands. |
+| `AGENT_APPROVALS` | `false` | Show Hermes Agent's approval requests in the chat and let the user answer them (see "Approvals for dangerous commands"). Everyone who is signed in can then approve commands. |
 | `AGENT_MAX_HISTORY_MESSAGES` / `AGENT_MAX_HISTORY_CHARS` | `20` / `24000` | History sent per request. |
 | `FEED_REFRESH_INTERVAL_MS` | `1800000` | Automatic feed refresh (overdue feeds are caught up at startup). |
 | `ALLOW_PRIVATE_FEED_URLS` | `false` | Allow feeds on loopback/LAN/Tailscale addresses (blocked by default against SSRF). |

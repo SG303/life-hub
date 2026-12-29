@@ -17,7 +17,7 @@ import {
 } from '../src/modules/chat/index.ts';
 import { CHART_LIMITS } from '../web/src/lib/charts/spec.ts';
 import { TaskService } from '../src/modules/tasks/index.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, signIn } from './helpers.ts';
 
 interface Call {
   url: string;
@@ -604,23 +604,24 @@ describe('SSE streaming and live tool trace', () => {
     await app.start();
     const port = (app.uiServer.address() as { port: number }).port;
     const base = `http://127.0.0.1:${port}`;
+    const Cookie = await signIn(app, config);
     try {
       const created = (await (
         await fetch(`${base}/api/v1/chat/threads`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Origin: base },
+          headers: { 'Content-Type': 'application/json', Origin: base, Cookie },
           body: '{}',
         })
       ).json()) as { id: number };
       const started = await fetch(`${base}/api/v1/chat/threads/${created.id}/messages`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: base },
+        headers: { 'Content-Type': 'application/json', Origin: base, Cookie },
         body: JSON.stringify({ content: 'Ping', async: true }),
       });
       expect(started.status).toBe(202);
 
       const sse = await new Promise<{ headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
-        const req = http.get(`${base}/api/v1/chat/threads/${created.id}/stream`, (res) => {
+        const req = http.get(`${base}/api/v1/chat/threads/${created.id}/stream`, { headers: { Cookie } }, (res) => {
           let body = '';
           res.setEncoding('utf8');
           res.on('data', (chunk: string) => {

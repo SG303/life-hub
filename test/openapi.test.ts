@@ -75,7 +75,7 @@ const operations = () =>
 
 describe('API description', () => {
   it('contains exactly the routes that other programs may use, with the level the server enforces', () => {
-    const enforced = app.api.list().filter(({ access }) => access !== undefined);
+    const enforced = app.api.list().filter(({ access }) => access !== undefined && access !== 'sign-in');
     const described = operations().map(({ route, operation }) => ({ route, access: operation['x-access'] }));
     const byRoute = (a: { route: string }, b: { route: string }) => a.route.localeCompare(b.route);
     expect(described.sort(byRoute)).toEqual(enforced.sort(byRoute));

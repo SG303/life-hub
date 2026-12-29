@@ -5,7 +5,7 @@ import { createApp } from '../src/app.ts';
 import { openMemoryDatabase } from '../src/core/db.ts';
 import { ATTACHMENT_LIMITS, AgentClient, AttachmentStore, ChatService, type AgentContentPart } from '../src/modules/chat/index.ts';
 import { PROBE_PDF_BASE64, PROBE_SENTENCE } from '../src/tools/probe-files.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, signIn } from './helpers.ts';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
@@ -213,10 +213,11 @@ describe('attachment API', () => {
     });
     await app.start();
     const base = `http://127.0.0.1:${(app.uiServer.address() as { port: number }).port}`;
+    const Cookie = await signIn(app, config);
     const upload = (bytes: Buffer, name: string, origin = base) =>
       fetch(`${base}/api/v1/chat/attachments?name=${encodeURIComponent(name)}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', Origin: origin },
+        headers: { 'Content-Type': 'application/octet-stream', Origin: origin, Cookie },
         body: bytes,
       });
     try {
@@ -229,21 +230,21 @@ describe('attachment API', () => {
       expect(created.status).toBe(201);
       const file = (await created.json()) as { id: number; url: string; name: string };
       expect(file.name).toBe('Rechnung März.pdf');
-      const served = await fetch(`${base}${file.url}`);
+      const served = await fetch(`${base}${file.url}`, { headers: { Cookie } });
       expect(served.headers.get('content-type')).toBe('application/pdf');
       expect(served.headers.get('content-disposition')).toContain("filename*=UTF-8''Rechnung%20M%C3%A4rz.pdf");
       expect(Buffer.from(await served.arrayBuffer()).equals(pdf())).toBe(true);
 
       const extra = (await (await upload(JPEG, 'weg.jpg')).json()) as { id: number };
-      expect((await fetch(`${base}/api/v1/chat/attachments/${extra.id}`, { method: 'DELETE', headers: { Origin: base } })).status).toBe(204);
-      expect((await fetch(`${base}/api/v1/chat/attachments/${extra.id}`)).status).toBe(404);
+      expect((await fetch(`${base}/api/v1/chat/attachments/${extra.id}`, { method: 'DELETE', headers: { Origin: base, Cookie } })).status).toBe(204);
+      expect((await fetch(`${base}/api/v1/chat/attachments/${extra.id}`, { headers: { Cookie } })).status).toBe(404);
 
       const thread = (await (
-        await fetch(`${base}/api/v1/chat/threads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: '{}' })
+        await fetch(`${base}/api/v1/chat/threads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, Cookie }, body: '{}' })
       ).json()) as { id: number };
       const sent = await fetch(`${base}/api/v1/chat/threads/${thread.id}/messages`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: base },
+        headers: { 'Content-Type': 'application/json', Origin: base, Cookie },
         body: JSON.stringify({ attachmentIds: [file.id] }),
       });
       expect(sent.status).toBe(200);
