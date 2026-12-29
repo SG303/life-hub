@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-29
+
+### Fixed
+
+- Text typed in a chat while the previous message was still being sent is no longer lost after a reload or when leaving the chat.
+
 ## [0.36.0] - 2026-12-29
 
 ### Added
@@ -386,7 +392,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.36.1...HEAD
+[0.36.1]: https://github.com/SG303/life-hub/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/SG303/life-hub/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/SG303/life-hub/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/SG303/life-hub/compare/v0.33.0...v0.34.0

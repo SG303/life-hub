@@ -699,6 +699,133 @@ test('edits a sent message in the composer: later messages go, the draft survive
   await expect(page.getByTestId('message-user')).toHaveText([`Bessere Frage ${tag}`]);
 });
 
+test.describe('text typed while the confirmation of a sent message is still on its way', () => {
+  const storedDrafts = (page: Page) => page.evaluate(() => localStorage.getItem('life-hub.chat-drafts') ?? '');
+
+  /** The server takes the next message at once, but its answer to the browser waits for the returned function. */
+  async function holdConfirmation(page: Page, fail = false): Promise<() => Promise<void>> {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    await page.route(
+      /\/chat\/threads\/\d+\/messages$/,
+      async (route) => {
+        const response = fail ? undefined : await route.fetch();
+        await gate;
+        await (response ? route.fulfill({ response }) : route.abort());
+      },
+      { times: 1 },
+    );
+    return async () => {
+      // The list is loaded again once the confirmation has been handled.
+      const handled = page.waitForResponse((r) => r.request().method() === 'GET' && r.url().endsWith('/chat/threads'));
+      open();
+      await handled;
+    };
+  }
+
+  /** A chat with one finished turn. */
+  async function startChat(page: Page, text: string): Promise<string> {
+    await page.goto('/chat?neu');
+    await send(page, text);
+    await expect(page.getByTestId('message-assistant')).toHaveCount(1);
+    return page.url();
+  }
+
+  test('stays in the same chat after a reload; without new text the sent one is gone', async ({ page }) => {
+    await startChat(page, 'Erste Frage');
+    const composer = page.getByLabel('Nachricht', { exact: true });
+
+    let confirm = await holdConfirmation(page);
+    await composer.pressSequentially('Zweite Frage');
+    expect(await storedDrafts(page)).toContain('"Zweite Frage"'); // to the last letter
+    await page.getByRole('button', { name: 'Senden' }).click();
+    await expect(composer).toHaveValue('');
+    expect(await storedDrafts(page)).toContain('"Zweite Frage"');
+    await confirm();
+    expect(await storedDrafts(page)).toBe('');
+    await expect(page.getByTestId('message-assistant')).toHaveCount(2);
+
+    confirm = await holdConfirmation(page);
+    await send(page, 'Dritte Frage');
+    await expect(composer).toHaveValue('');
+    await composer.pressSequentially('Schon weiter getippt');
+    await confirm();
+    await expect(composer).toHaveValue('Schon weiter getippt');
+    await page.reload();
+    await expect(page.getByTestId('message-assistant')).toHaveCount(3);
+    await expect(composer).toHaveValue('Schon weiter getippt');
+  });
+
+  test('keeps a newly typed draft even when it repeats the sent text', async ({ page }) => {
+    await startChat(page, 'Erste Frage');
+    const composer = page.getByLabel('Nachricht', { exact: true });
+    const confirm = await holdConfirmation(page);
+    await send(page, 'Noch einmal');
+    await expect(composer).toHaveValue('');
+    await composer.pressSequentially('Noch einmal');
+    await confirm();
+    await page.reload();
+    await expect(composer).toHaveValue('Noch einmal');
+  });
+
+  test('stays when the view or the chat was changed meanwhile', async ({ page }) => {
+    const other = await startChat(page, 'Anderer Chat');
+    const chat = await startChat(page, 'Dieser Chat');
+    const composer = page.getByLabel('Nachricht', { exact: true });
+    const openChat = async (url: string) => {
+      await toChatList(page);
+      await page.locator(`a[href$="thread=${new URL(url).searchParams.get('thread')}"]`).first().click();
+      await expect(page).toHaveURL(url);
+    };
+
+    // Left for another chat: the sent text goes, what was typed there stays.
+    let confirm = await holdConfirmation(page);
+    await send(page, 'Gesendet und gewechselt');
+    await openChat(other);
+    await composer.fill('Entwurf im anderen Chat');
+    await confirm();
+    const stored = await storedDrafts(page);
+    expect(stored).toContain('Entwurf im anderen Chat');
+    expect(stored).not.toContain('Gesendet und gewechselt');
+
+    // Left for another chat and back again, with new text in the first one.
+    await openChat(chat);
+    await expect(page.getByTestId('message-assistant')).toHaveCount(2);
+    confirm = await holdConfirmation(page);
+    await send(page, 'Gesendet und zurück');
+    await openChat(other);
+    await openChat(chat);
+    await composer.fill('Neu nach der Rückkehr');
+    await confirm();
+    await page.reload();
+    await expect(composer).toHaveValue('Neu nach der Rückkehr');
+    await page.goto(other);
+    await expect(composer).toHaveValue('Entwurf im anderen Chat');
+  });
+
+  test('stays when sending fails; without new text the sent one comes back', async ({ page }) => {
+    await startChat(page, 'Erste Frage');
+    const composer = page.getByLabel('Nachricht', { exact: true });
+
+    let confirm = await holdConfirmation(page, true);
+    await send(page, 'Kommt nicht an');
+    await expect(composer).toHaveValue('');
+    await confirm();
+    await expect(composer).toHaveValue('Kommt nicht an');
+    await page.reload();
+    await expect(composer).toHaveValue('Kommt nicht an');
+
+    confirm = await holdConfirmation(page, true);
+    await page.getByRole('button', { name: 'Senden' }).click();
+    await expect(composer).toHaveValue('');
+    await composer.pressSequentially('Neuer Text');
+    await confirm();
+    await expect(composer).toHaveValue('Neuer Text');
+    await page.reload();
+    await expect(composer).toHaveValue('Neuer Text');
+  });
+});
+
 test('copies a whole reply and a single code block', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/chat?neu');
