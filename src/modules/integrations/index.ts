@@ -7,7 +7,7 @@ import { HttpError, input, Router } from '../../core/http.js';
 import { safeFetch, type Fetcher } from '../feeds/index.js';
 import { ScioService } from './scio.js';
 
-export type { ScioData, ScioDeck, ScioKeyProblem, ScioSettings, ScioSummary } from './scio.js';
+export type { ScioData, ScioDeck, ScioSummary } from './scio.js';
 export { ScioService } from './scio.js';
 
 export interface IntegrationsModule {
