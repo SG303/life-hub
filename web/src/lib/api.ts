@@ -182,7 +182,8 @@ export interface ApiKey {
   lastUsedAt: string | null;
 }
 
-export interface ScioSettings {
+/** Address and key of a connected app. */
+export interface AppSettings {
   enabled: boolean;
   url: string | null;
   /** Whether a key is stored; the key itself never comes back. */
@@ -190,7 +191,7 @@ export interface ScioSettings {
 }
 
 /** `key`: a string stores it, null removes it, left out keeps it (unless the address changes). */
-export type ScioSettingsPatch = { enabled?: boolean; url?: string | null; key?: string | null };
+export type AppSettingsPatch = { enabled?: boolean; url?: string | null; key?: string | null };
 
 export interface ScioDeck {
   id: number;
@@ -212,9 +213,21 @@ export interface ScioData {
   decksUrl: string;
 }
 
-export type ScioSummary =
+type AppSummary<Data> =
   | { enabled: false }
-  | { enabled: true; state: 'ok' | 'error'; error: string | null; code: 'key_rejected' | 'key_required' | null; updatedAt: string | null; data: ScioData | null };
+  | { enabled: true; state: 'ok' | 'error'; error: string | null; code: 'key_rejected' | 'key_required' | null; updatedAt: string | null; data: Data | null };
+
+export type ScioSummary = AppSummary<ScioData>;
+
+export interface BatzenData {
+  /** Names without amounts, only on the first days of the month. */
+  due: { month: string; names: string[]; more: number } | null;
+  checkInDue: boolean;
+  url: string;
+  checkInUrl: string;
+}
+
+export type BatzenSummary = AppSummary<BatzenData>;
 
 export interface ChatContext {
   type: 'task' | 'feed_item';
@@ -366,9 +379,13 @@ export const api = {
   markAllRead: (type?: FeedType) => request<{ updated: number }>('POST', '/feeds/items/mark-read', { type }),
 
   scio: () => request<ScioSummary>('GET', '/integrations/scio'),
-  scioSettings: () => request<ScioSettings>('GET', '/integrations/scio/settings'),
-  updateScioSettings: (patch: ScioSettingsPatch) => request<ScioSettings>('PATCH', '/integrations/scio/settings', patch),
+  scioSettings: () => request<AppSettings>('GET', '/integrations/scio/settings'),
+  updateScioSettings: (patch: AppSettingsPatch) => request<AppSettings>('PATCH', '/integrations/scio/settings', patch),
   checkScio: (url: string, key?: string) => request<{ deckCount: number }>('POST', '/integrations/scio/check', { url, key }),
+  batzen: () => request<BatzenSummary>('GET', '/integrations/batzen'),
+  batzenSettings: () => request<AppSettings>('GET', '/integrations/batzen/settings'),
+  updateBatzenSettings: (patch: AppSettingsPatch) => request<AppSettings>('PATCH', '/integrations/batzen/settings', patch),
+  checkBatzen: (url: string, key?: string) => request<{ ok: true }>('POST', '/integrations/batzen/check', { url, key }),
   agentStatus: () => request<{ configured: boolean; model: string | null; reachable: boolean | null }>('GET', '/chat/status'),
   context: (ctx: ChatContext) => request<{ title: string; text: string }>('GET', `/chat/context${query({ type: ctx.type, id: ctx.id })}`),
   threads: (kind?: RequestKind) => request<{ items: ChatThread[] }>('GET', '/chat/threads', undefined, kind),

@@ -17,6 +17,7 @@ import {
 const WIDE_PNG = solidPng(960, 540);
 const SMALL_PNG = solidPng(200, 200, [217, 154, 94]);
 
+export const BATZEN_KEY = 'batzen_fixture-key';
 export const SCIO_KEY = 'scio_fixture-key';
 const scioStreak = { current_streak: 6, longest_streak: 9, reviews_today: 12, daily_goal: 20, due_today: 23 };
 const scioSubjects = [
@@ -47,6 +48,18 @@ export function createFixtureHandler(origin: () => string) {
         return true;
       }
       url.pathname = url.pathname.replace('/scio-locked/', '/scio/');
+    }
+    // A fake Batzen instance (github.com/SG303/batzen) under `/batzen`, with a check-in due.
+    if (url.pathname.startsWith('/batzen/api/v1/')) {
+      const valid = req.headers.authorization === `Bearer ${BATZEN_KEY}`;
+      const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit' }).format(new Date());
+      const answers: Record<string, unknown> = {
+        '/batzen/api/v1/bills': { currency: 'CHF', bills: [{ name: 'Haftpflicht', month, amount: 31234 }] },
+        '/batzen/api/v1/check-in': { due: true },
+      };
+      res.writeHead(valid ? 200 : 401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(valid ? answers[url.pathname] : { error: { code: 'invalid_key', message: 'x' } }));
+      return true;
     }
     const send = (status: number, type: string, body: string | Buffer, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': type, ...headers });

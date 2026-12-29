@@ -1,10 +1,11 @@
 <script lang="ts">
   import FeedEntry from '../components/FeedEntry.svelte';
+  import BatzenHint from '../components/BatzenHint.svelte';
   import ScioShelf from '../components/ScioShelf.svelte';
   import TaskCreateSheet from '../components/TaskCreateSheet.svelte';
   import TaskItem from '../components/TaskItem.svelte';
   import UndoToast from '../components/UndoToast.svelte';
-  import { api, type Cockpit, type FeedItem, type FeedType, type ScioSummary, type Task } from '../lib/api';
+  import { api, type BatzenSummary, type Cockpit, type FeedItem, type FeedType, type ScioSummary, type Task } from '../lib/api';
   import { feedRefresh } from '../lib/feedRefresh.svelte';
   import { showFeedType } from '../lib/feedsView.svelte';
   import { TYPE_LABEL } from '../lib/format';
@@ -18,6 +19,8 @@
   let agent = $state<{ configured: boolean; reachable: boolean | null } | undefined>(lastSeen.agentStatus);
   let scio = $state<ScioSummary | undefined>(lastSeen.scio);
   let scioLoaded = $state(lastSeen.scio !== undefined);
+  let batzen = $state<BatzenSummary | undefined>(lastSeen.batzen);
+  let batzenLoaded = $state(lastSeen.batzen !== undefined);
   let error = $state('');
   let undo = $state<{ id: number; message: string; onundo: () => Promise<void> } | undefined>();
   let undoSeq = 0;
@@ -49,6 +52,10 @@
       (s) => (scio = lastSeen.scio = s),
       () => (scio = undefined),
     ).finally(() => (scioLoaded = true));
+    api.batzen().then(
+      (s) => (batzen = lastSeen.batzen = s),
+      () => (batzen = undefined),
+    ).finally(() => (batzenLoaded = true));
   });
 
   const due = $derived(cockpit ? [...cockpit.tasks.overdue, ...cockpit.tasks.dueToday] : []);
@@ -59,6 +66,8 @@
   const showScio = $derived(
     scio?.enabled === true && (scio.state === 'error' || (scio.data?.decks.length ?? 0) > 0) ? scio : undefined,
   );
+  // Unreachable without anything to show is no news here; «Mehr» tells when checking the connection.
+  const showBatzen = $derived(batzen?.enabled === true && (batzen.code || batzen.data?.due || batzen.data?.checkInDue) ? batzen : undefined);
   const showReview = $derived(Boolean(expiredBookmarks && expiredBookmarks.total > 0));
   const STATE_LABEL = { up: 'erreichbar', down: 'nicht erreichbar', off: 'nicht konfiguriert' } as const;
   const types: FeedType[] = ['news', 'video', 'podcast'];
@@ -75,7 +84,7 @@
         return { type, lead, rows: items.filter((item) => item !== lead), unreadCount, more: unreadCount > items.length };
       });
   });
-  const showAnything = $derived(due.length > 0 || Boolean(showScio) || showReview || sections.length > 0);
+  const showAnything = $derived(due.length > 0 || Boolean(showBatzen) || Boolean(showScio) || showReview || sections.length > 0);
 
   function go(event: MouseEvent, path: string) {
     event.preventDefault();
@@ -204,12 +213,16 @@
 {/if}
 
 {#if cockpit && showAnything}
-  <div class={['layout', { single: !sections.length || !(due.length || showScio || showReview) }]}>
+  <div class={['layout', { single: !sections.length || !(due.length || showBatzen || showScio || showReview) }]}>
     {#if due.length}
       <section class="tasks" aria-labelledby="h-tasks">
         <h2 id="h-tasks" class="visually-hidden">Aufgaben</h2>
         {@render taskList(due, cockpit.tasks.today)}
       </section>
+    {/if}
+
+    {#if showBatzen}
+      <div><BatzenHint summary={showBatzen} /></div>
     {/if}
 
     {#if showScio}
@@ -301,7 +314,7 @@
       </section>
     {/if}
   </div>
-{:else if cockpit && scioLoaded}
+{:else if cockpit && scioLoaded && batzenLoaded}
   <p class="all-clear" data-testid="all-clear">Alles erledigt</p>
 {/if}
 
@@ -416,7 +429,7 @@
     .layout {
       display: grid;
       grid-template-columns: 25rem minmax(0, 1fr);
-      grid-template-rows: auto auto auto 1fr;
+      grid-template-rows: auto auto auto auto 1fr;
       column-gap: 4rem;
       align-items: start;
     }
@@ -428,7 +441,7 @@
 
     .layout > .feeds {
       grid-column: 2;
-      grid-row: 1 / 5;
+      grid-row: 1 / 6;
       max-width: 44rem;
       margin-top: 0;
     }

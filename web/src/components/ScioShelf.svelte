@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ScioSummary } from '../lib/api';
+  import { sinceLabel } from '../lib/dates';
   import { router } from '../lib/router.svelte';
 
   let { summary }: { summary: Extract<ScioSummary, { enabled: true }> } = $props();
@@ -11,13 +12,6 @@
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
     router.go('/mehr?scio');
-  }
-
-  function since(iso: string): string {
-    const date = new Date(iso);
-    const time = new Intl.DateTimeFormat('de-CH', { hour: '2-digit', minute: '2-digit' }).format(date);
-    if (Date.now() - date.getTime() < 20 * 60 * 60_000) return `Stand von ${time}.`;
-    return `Stand vom ${new Intl.DateTimeFormat('de-CH', { day: 'numeric', month: 'numeric' }).format(date)}, ${time}.`;
   }
 
   const countLabel = $derived.by(() => {
@@ -35,7 +29,7 @@
 
   {#if stale}
     <p class="notice error" role="status">
-      {summary.updatedAt ? `${summary.error} ${since(summary.updatedAt)}` : summary.error}
+      {summary.updatedAt ? `${summary.error} ${sinceLabel(summary.updatedAt)}` : summary.error}
       {#if summary.code}
         <a href="/mehr?scio" onclick={openSettings}>{summary.code === 'key_rejected' ? 'Neuen Schlüssel eintragen' : 'Schlüssel eintragen'}</a>
       {/if}

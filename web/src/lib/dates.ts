@@ -28,3 +28,11 @@ export function dueChoices(today: string): { label: string; date: string }[] {
     ...(monday === tomorrow ? [] : [{ label: 'Montag', date: monday }]),
   ];
 }
+
+/** How old the last answer of a connected app is: «Stand von 09:12.», with the date when it is from another day. */
+export function sinceLabel(iso: string): string {
+  const date = new Date(iso);
+  const time = new Intl.DateTimeFormat('de-CH', { hour: '2-digit', minute: '2-digit' }).format(date);
+  if (Date.now() - date.getTime() < 20 * 60 * 60_000) return `Stand von ${time}.`;
+  return `Stand vom ${new Intl.DateTimeFormat('de-CH', { day: 'numeric', month: 'numeric' }).format(date)}, ${time}.`;
+}

@@ -97,7 +97,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     overrides.agentFetch,
   );
   const cockpit = createCockpitModule([tasks.cockpit, feeds.cockpit]);
-  const integrations = createIntegrationsModule(db, overrides.fetcher);
+  const integrations = createIntegrationsModule(db, overrides.fetcher, config.timeZone);
 
   let description: ReturnType<typeof describeApi> | undefined;
   const api: Router = new Router()

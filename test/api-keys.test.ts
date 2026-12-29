@@ -77,6 +77,10 @@ const ACCESS = {
     'GET /api/v1/integrations/scio/settings',
     'PATCH /api/v1/integrations/scio/settings',
     'POST /api/v1/integrations/scio/check',
+    'GET /api/v1/integrations/batzen',
+    'GET /api/v1/integrations/batzen/settings',
+    'PATCH /api/v1/integrations/batzen/settings',
+    'POST /api/v1/integrations/batzen/check',
   ],
 };
 
