@@ -8,7 +8,7 @@ import { openMemoryDatabase } from '../src/core/db.ts';
 import { ipMatcher } from '../src/core/security.ts';
 import { blockedAddressReason, FetchError, safeFetch } from '../src/modules/feeds/net.ts';
 import { htmlToText, safeHttpUrl } from '../src/modules/feeds/sanitize.ts';
-import { testConfig } from './helpers.ts';
+import { testConfig, signIn } from './helpers.ts';
 
 interface Res {
   status: number;
@@ -40,6 +40,7 @@ describe('UI/API hardening', () => {
   let app: App;
   let p: number;
   let webDir: string;
+  let Cookie: string;
   const json = { 'Content-Type': 'application/json' };
 
   beforeAll(async () => {
@@ -49,6 +50,7 @@ describe('UI/API hardening', () => {
     app = createApp(config, { db: openMemoryDatabase() });
     await app.start();
     p = port(app.uiServer);
+    Cookie = await signIn(app, config);
   });
 
   afterAll(async () => {
@@ -61,6 +63,9 @@ describe('UI/API hardening', () => {
     expect((await request(p, { path: '/api/v1/health', headers: { Host: 'hub.example:3000' } })).status).toBe(200);
     expect((await request(p, { path: '/api/v1/health', headers: { Host: 'localhost:3000' } })).status).toBe(200);
   });
+
+  /** What a signed-in browser on http://hub.example sends. */
+  const signedIn = () => ({ Host: 'hub.example', Origin: 'http://hub.example', Cookie });
 
   it('sends a strict CSP and no CORS headers', async () => {
     const res = await request(p, { path: '/', headers: { Host: 'hub.example', Origin: 'https://evil.example' } });
@@ -76,7 +81,7 @@ describe('UI/API hardening', () => {
 
   it('compresses JSON and static files only for clients that accept it', async () => {
     const get = async (path: string, encoding: string) => {
-      const res = await fetch(`http://127.0.0.1:${p}${path}`, { headers: { 'Accept-Encoding': encoding } });
+      const res = await fetch(`http://127.0.0.1:${p}${path}`, { headers: { 'Accept-Encoding': encoding, Cookie } });
       return { encoding: res.headers.get('content-encoding'), vary: res.headers.get('vary'), text: await res.text() };
     };
     for (let i = 0; i < 20; i++) app.tasks.service.create({ title: `Aufgabe ${i}`, note: 'Zürich '.repeat(10) });
@@ -111,11 +116,11 @@ describe('UI/API hardening', () => {
     expect((await request(p, { ...base, headers: { ...json, Host: 'hub.example' } })).status).toBe(403);
     expect((await request(p, { ...base, headers: { ...json, Host: 'hub.example', Origin: 'http://evil.example' } })).status).toBe(403);
     expect((await request(p, { ...base, headers: { ...json, Host: 'hub.example', Origin: 'https://hub.example' } })).status).toBe(403);
-    expect((await request(p, { ...base, headers: { ...json, Host: 'hub.example', Origin: 'http://hub.example' } })).status).toBe(201);
+    expect((await request(p, { ...base, headers: { ...json, ...signedIn() } })).status).toBe(201);
   });
 
   it('rejects non-JSON writes', async () => {
-    const headers = { Host: 'hub.example', Origin: 'http://hub.example' };
+    const headers = signedIn();
     const form = await request(p, {
       method: 'POST',
       path: '/api/v1/tasks',
@@ -140,6 +145,7 @@ describe('UI/API hardening', () => {
         'X-Forwarded-Host': 'hub.tailnet.example',
         'X-Forwarded-Proto': 'https',
         Origin: 'https://hub.tailnet.example',
+        Cookie,
       },
       body: JSON.stringify({ title: 'Über Proxy' }),
     });
@@ -198,12 +204,12 @@ describe('UI/API hardening', () => {
   });
 
   it('returns German JSON errors for unknown routes and invalid input', async () => {
-    const res = await request(p, { path: '/api/v1/nope', headers: { Host: 'hub.example' } });
+    const res = await request(p, { path: '/api/v1/nope', headers: signedIn() });
     expect(res.status).toBe(404);
     const invalid = await request(p, {
       method: 'POST',
       path: '/api/v1/tasks',
-      headers: { ...json, Host: 'hub.example', Origin: 'http://hub.example' },
+      headers: { ...json, ...signedIn() },
       body: JSON.stringify({ title: 'x', dueDate: 'morgen' }),
     });
     expect(invalid.status).toBe(400);

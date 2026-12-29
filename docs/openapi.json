@@ -1112,7 +1112,7 @@
         }
       },
       "InvalidKey": {
-        "description": "`invalid_key`: the key is wrong or revoked",
+        "description": "`invalid_key`: the key is wrong or revoked; `not_signed_in`: there is none",
         "content": {
           "application/json": {
             "schema": {

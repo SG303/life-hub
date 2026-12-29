@@ -1,9 +1,23 @@
-import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, request as playwrightRequest, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { ACCOUNT } from '../test/harness/harness.ts';
+
+export { ACCOUNT };
+
+/** Cookies of a signed-in browser; every test starts with them (see playwright.config.ts). */
+export const SIGNED_IN = path.join(os.tmpdir(), 'life-hub-e2e-session.json');
+
+/** Signs in as a new device and keeps its cookies for the tests that follow. */
+export async function saveSignedIn(): Promise<void> {
+  const context = await playwrightRequest.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, storageState: { cookies: [], origins: [] } });
+  await api(context).post('/auth/login', ACCOUNT);
+  await context.storageState({ path: SIGNED_IN });
+  await context.dispose();
+}
 
 export const BASE = 'https://127.0.0.1:4643';
 export const CONTROL = 'http://127.0.0.1:4610/__control';
-
-export const ACCOUNT = { username: 'alex', password: 'ein Test-Passwort' };
 
 /** Base URL of the fixture server as Life Hub sees it (differs in Docker mode). */
 export async function fixturesForApp(): Promise<string> {

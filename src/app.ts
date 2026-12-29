@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Config } from './config.js';
 import { backupDatabase, openDatabase, type Db } from './core/db.js';
-import { type Access, type ApiCaller, handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson } from './core/http.js';
+import { type Access, type ApiCaller, handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson, type Session } from './core/http.js';
 import { log } from './core/log.js';
 import {
   bearerToken,
@@ -18,7 +18,7 @@ import {
 } from './core/security.js';
 import { serveStatic } from './core/static.js';
 import { createMcpHandler, MIN_TOKEN_LENGTH, postTokenUsable } from './mcp/server.js';
-import { createAuthModule, type AuthModule, type KeyAccess } from './modules/auth/index.js';
+import { createAuthModule, notSignedIn, type AuthModule, type KeyAccess } from './modules/auth/index.js';
 import { createChatModule, type ChatModule } from './modules/chat/index.js';
 import { createCockpitModule } from './modules/cockpit/index.js';
 import { createFeedsModule, type BytesFetcher, type FeedsModule, type Fetcher } from './modules/feeds/index.js';
@@ -29,6 +29,9 @@ import { describeApi } from './openapi/index.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const API_BODY_LIMIT = 2 * 1024 * 1024;
 const HEALTH = '/api/v1/health';
+const SESSION = '/api/v1/auth/session';
+/** An answer that stays open (the live reply in a chat) ends this soon after its session. */
+const SESSION_CHECK_MS = 15_000;
 
 export function readVersion(): string {
   try {
@@ -49,7 +52,7 @@ function failRequest(res: http.ServerResponse, error: unknown): void {
 /** Refuses a request whose key is not valid or does not have the right the route asks for. */
 function checkKey(granted: KeyAccess | undefined, needed: Access | undefined): void {
   if (!granted) throw new HttpError(401, 'invalid_key', 'Der API-Schlüssel ist ungültig oder widerrufen.');
-  if (!needed) throw new HttpError(403, 'session_required', 'Das geht nur angemeldet, nicht mit einem API-Schlüssel.');
+  if (!needed || needed === 'sign-in') throw new HttpError(403, 'session_required', 'Das geht nur angemeldet, nicht mit einem API-Schlüssel.');
   if (needed === 'write' && granted !== 'write') throw new HttpError(403, 'key_read_only', 'Dieser API-Schlüssel darf nur lesen.');
 }
 
@@ -58,6 +61,7 @@ export interface AppOverrides {
   fetcher?: Fetcher;
   imageFetcher?: BytesFetcher;
   agentFetch?: typeof fetch;
+  sessionCheckMs?: number;
 }
 
 export interface App {
@@ -109,6 +113,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const isTrustedProxy = ipMatcher(config.trustedProxies);
 
+  /** Closes an answer that is still open once its session has ended, e.g. on another device. */
+  const endWithSession = (res: http.ServerResponse, session: Session) => {
+    const timer = setInterval(() => {
+      if (!auth.service.isActive(session)) res.destroy();
+    }, overrides.sessionCheckMs ?? SESSION_CHECK_MS);
+    timer.unref();
+    res.on('close', () => clearInterval(timer));
+  };
+
   const uiServer = http.createServer((req, res) => {
     void (async () => {
       setSecurityHeaders(res);
@@ -132,21 +145,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
       const secure = origin.proto === 'https';
       const route = api.match(req.method ?? 'GET', url.pathname);
+      const access = typeof route === 'object' ? route.access : undefined;
       // Public routes look at neither key nor session, so health answers without the database.
-      const open = typeof route === 'object' && route.access === 'public';
+      const open = access === 'public';
       const key = open ? undefined : bearerToken(req);
-      const caller = (): ApiCaller => ({
-        client: req.socket.remoteAddress ?? '',
-        secure,
-        // With a key only the key counts, even when a cookie comes along.
-        session:
-          open || key !== undefined
-            ? undefined
-            : auth.sessionFrom(req.headers.cookie, secure, (cookie) => res.setHeader('Set-Cookie', cookie)),
-      });
+      const caller: ApiCaller = { client: req.socket.remoteAddress ?? '', secure };
       try {
-        // Before the body is read, so nobody can make the server take a large upload without the right to it.
-        if (key !== undefined) checkKey(auth.keys.use(key), typeof route === 'object' ? route.access : 'read');
+        // Who asks is settled before the body is read, so nobody can make the server take a large
+        // upload without the right to it. With a key only the key counts, even when a cookie comes along.
+        if (key !== undefined) checkKey(auth.keys.use(key), typeof route === 'object' ? access : 'read');
         let body: unknown;
         if (isMutating(req.method)) {
           // A program with a key sends no Origin, and another site cannot make a browser send the key.
@@ -154,10 +161,28 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
           if ((key === undefined || req.headers.origin !== undefined) && !isSameOrigin(req, origin)) {
             throw new HttpError(403, 'cross_origin', 'Anfrage von fremder Herkunft abgelehnt.');
           }
+        }
+        if (!open && key === undefined) {
+          const setCookie = (cookie: string) => void res.setHeader('Set-Cookie', cookie);
+          // The app asks for its session whenever it opens: the moment to renew the cookie, which the
+          // key of a device cannot do when it extends the session.
+          caller.session = auth.sessionFrom(req.headers.cookie, secure, setCookie, url.pathname === SESSION);
+          // Closed unless the route says otherwise, also for addresses that do not exist.
+          if (!caller.session && access !== 'sign-in') {
+            if (req.headers['sec-fetch-dest'] === 'document') {
+              // An attachment opened in its own tab: to the sign-in page and back.
+              res.writeHead(303, { Location: `/anmelden?ziel=${encodeURIComponent(url.pathname + url.search)}`, 'Cache-Control': 'no-store' });
+              res.end();
+              return;
+            }
+            throw notSignedIn();
+          }
+        }
+        if (isMutating(req.method)) {
           if (typeof route === 'object' && route.rawLimit !== undefined) {
             // Upload routes take the file itself as the body; the route checks its content.
             body = await readBytes(req, route.rawLimit, 'Datei zu gross.');
-            await handleApi(api, req, res, url, body, caller());
+            await handleApi(api, req, res, url, body, caller);
             return;
           }
           const text = await readBody(req, API_BODY_LIMIT);
@@ -169,7 +194,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
           }
           body = parseJson(text);
         }
-        await handleApi(api, req, res, url, body, caller());
+        await handleApi(api, req, res, url, body, caller);
+        if (caller.session && !res.writableEnded) endWithSession(res, caller.session);
       } catch (error) {
         if (error instanceof HttpError) {
           sendJson(res, error.status, { error: { code: error.code, message: error.message } });

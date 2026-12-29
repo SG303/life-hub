@@ -12,7 +12,7 @@ import {
   type ChatApproval,
   type TurnEvent,
 } from '../src/modules/chat/index.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, signIn } from './helpers.ts';
 
 const encoder = new TextEncoder();
 const RUN = 'chatcmpl-abc123';
@@ -427,8 +427,9 @@ describe('approval route', () => {
     });
     await app.start();
     const base = `http://127.0.0.1:${(app.uiServer.address() as { port: number }).port}`;
-    const post = (path: string, body: unknown, origin = base) =>
-      fetch(`${base}/api/v1${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) });
+    const cookie = await signIn(app, config);
+    const post = (path: string, body: unknown, origin = base, Cookie = cookie) =>
+      fetch(`${base}/api/v1${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie }, body: JSON.stringify(body) });
     try {
       const created = (await (await post('/chat/threads', {})).json()) as { id: number };
       await post(`/chat/threads/${created.id}/messages`, { content: 'Los', async: true });
@@ -440,6 +441,7 @@ describe('approval route', () => {
       await vi.waitFor(() => expect(approvalId).not.toBe(''));
 
       expect((await post(`/chat/threads/${created.id}/approvals/${approvalId}`, { choice: 'once' }, 'https://evil.example')).status).toBe(403);
+      expect((await post(`/chat/threads/${created.id}/approvals/${approvalId}`, { choice: 'once' }, base, '')).status).toBe(401);
       expect((await post(`/chat/threads/${created.id}/approvals/${approvalId}`, { choice: 'always' })).status).toBe(400);
       expect((await post(`/chat/threads/${created.id}/approvals/not-a-uuid`, { choice: 'once' })).status).toBe(404);
       const ok = await post(`/chat/threads/${created.id}/approvals/${approvalId}`, { choice: 'deny' });

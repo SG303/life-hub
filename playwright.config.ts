@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { SIGNED_IN } from './e2e/support.ts';
 
 /**
  * End-to-end tests against Life Hub behind a local TLS proxy (like Tailscale Serve).
@@ -17,6 +18,8 @@ export default defineConfig({
   use: {
     baseURL: 'https://127.0.0.1:4643',
     ignoreHTTPSErrors: true,
+    // Written by the global setup.
+    storageState: SIGNED_IN,
     locale: 'de-CH',
     timezoneId: 'Europe/Zurich',
     trace: 'retain-on-failure',

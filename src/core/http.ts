@@ -70,9 +70,10 @@ function isStreamReply(value: unknown): value is ApiStreamReply {
 
 /**
  * Who may use a route besides a signed-in browser: `read` and `write` name the API key that is
- * needed, `public` needs nothing. Without a level a route is closed to every key.
+ * needed, `public` needs nothing, `sign-in` is for a browser that is not signed in yet (never for
+ * keys). Without a level only a signed-in browser may use it.
  */
-export type Access = 'public' | 'read' | 'write';
+export type Access = 'public' | 'sign-in' | 'read' | 'write';
 
 interface Route {
   method: string;

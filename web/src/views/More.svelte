@@ -144,12 +144,11 @@
     api.agentStatus().then((s) => (agent = s), () => undefined);
   });
 
-  // `?konto` after signing in, `?scio` from the shelf in Heute: to that section, once the sources above it have their height.
+  // `?scio` from the shelf in Heute: to that section, once the sources above it have their height.
   $effect(() => {
-    const target = router.params.has('konto') ? 'h-account' : router.params.has('scio') ? 'h-apps' : undefined;
-    if (!loaded || !target) return;
+    if (!loaded || !router.params.has('scio')) return;
     void tick().then(() => {
-      document.getElementById(target)?.scrollIntoView({ block: 'start' });
+      document.getElementById('h-apps')?.scrollIntoView({ block: 'start' });
       router.go('/mehr', { replace: true });
     });
   });

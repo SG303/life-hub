@@ -38,6 +38,23 @@ export function readDraft(key: string, storage = store()): string {
   }
 }
 
+export function hasDrafts(storage = store()): boolean {
+  try {
+    return parseDrafts(storage?.getItem(KEY) ?? null).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** When signing out: what was typed is private. */
+export function clearDrafts(storage = store()): void {
+  try {
+    storage?.removeItem(KEY);
+  } catch {
+    // Nothing was stored then.
+  }
+}
+
 /** An empty text removes the draft; the oldest ones go first when there are too many. */
 export function writeDraft(key: string, text: string, storage = store()): void {
   try {

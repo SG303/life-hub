@@ -1,17 +1,19 @@
 <script lang="ts">
   import { api, ApiError, type SessionInfo } from '../lib/api';
-  import { router } from '../lib/router.svelte';
+  import { clearDrafts, hasDrafts } from '../lib/chatDrafts';
+  import { gate, session as browser } from '../lib/session.svelte';
   import ApiKeys from './ApiKeys.svelte';
   import FormField from './FormField.svelte';
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
 
-  /** «Mehr → Konto». Signing in is optional for now, and this section says so. */
+  /** «Mehr → Konto». */
   let session = $state<SessionInfo>();
   let busy = $state(false);
   let message = $state('');
   let error = $state('');
   let confirmOthers = $state(false);
+  let confirmSignOut = $state(false);
   let changing = $state(false);
   let current = $state('');
   let password = $state('');
@@ -19,7 +21,14 @@
   let changeError = $state<{ field: 'current' | 'password' | 'repeat'; message: string }>();
 
   $effect(() => {
-    api.session().then((s) => (session = s), (e: Error) => (error = e.message));
+    void browser.resumed; // again after signing in over this page
+    api.session().then(
+      (s) => {
+        session = s;
+        if (s.state !== 'signed_in') void gate.refused('background'); // shows the bar
+      },
+      (e: Error) => (error = e.message),
+    );
   });
 
   const errorOf = (field: string) => (changeError?.field === field ? changeError.message : undefined);
@@ -33,19 +42,25 @@
       await action();
     } catch (e) {
       error = (e as Error).message;
-      // Signed out from another device in the meantime: show what applies now.
-      if (e instanceof ApiError && e.status === 401) session = { state: 'signed_out' };
     } finally {
       busy = false;
     }
   }
 
+  /** Leaves the page completely, so nothing of the app stays in memory. */
+  const leave = () => window.location.assign('/anmelden');
+
   const signOut = () =>
     run(async () => {
       await api.logout();
-      session = { state: 'signed_out' };
-      message = 'Abgemeldet.';
+      clearDrafts();
+      leave();
     });
+
+  function askSignOut() {
+    if (hasDrafts()) confirmSignOut = true;
+    else void signOut();
+  }
 
   const signOutOthers = () =>
     run(async () => {
@@ -76,36 +91,17 @@
       changing = false;
       message = 'Passwort geändert. Andere Geräte sind abgemeldet, API-Schlüssel gelten weiter.';
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        changing = false;
-        session = { state: 'signed_out' };
-        error = e.message;
-      } else {
-        const field = e instanceof ApiError && e.code === 'invalid_password' ? 'password' : 'current';
-        changeError = { field, message: (e as Error).message };
-      }
+      const field = e instanceof ApiError && e.code === 'invalid_password' ? 'password' : 'current';
+      changeError = { field, message: (e as Error).message };
     } finally {
       busy = false;
     }
-  }
-
-  function navigate(event: MouseEvent, path: string) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    router.go(path);
   }
 </script>
 
 <section aria-labelledby="h-account" data-testid="account">
   <div class="section-head"><h2 id="h-account">Konto</h2></div>
-  {#if session?.state === 'setup'}
-    <p class="meta">Noch kein Konto. Life Hub ist offen für jedes Gerät, das diese Adresse erreicht.</p>
-    <a class="button" href="/einrichten" onclick={(e) => navigate(e, '/einrichten')}>Konto einrichten</a>
-  {:else if session?.state === 'signed_out'}
-    <p class="meta">Life Hub ist vorerst auch ohne Anmeldung offen für jedes Gerät, das diese Adresse erreicht.</p>
-    <a class="button" href="/anmelden" onclick={(e) => navigate(e, '/anmelden')}>Anmelden</a>
-  {:else if session?.state === 'signed_in'}
-    <p class="meta">Life Hub ist vorerst auch ohne Anmeldung offen für jedes Gerät, das diese Adresse erreicht.</p>
+  {#if session?.state === 'signed_in'}
     <dl class="rows"><div><dt>Angemeldet als</dt><dd>{session.username}</dd></div></dl>
     <ul class="rows">
       <li><button type="button" onclick={openChange}>Passwort ändern<Icon name="next" size={18} /></button></li>
@@ -124,7 +120,17 @@
           {/if}
         </li>
       {/if}
-      <li><button type="button" disabled={busy} onclick={signOut}>Abmelden</button></li>
+      <li>
+        {#if confirmSignOut}
+          <span class="ask">Abmelden? Nicht gesendete Chat-Entwürfe auf diesem Gerät werden gelöscht.</span>
+          <div class="toolbar ask">
+            <button class="button danger" type="button" disabled={busy} onclick={signOut}>Abmelden</button>
+            <button class="button quiet" type="button" onclick={() => (confirmSignOut = false)}>Abbrechen</button>
+          </div>
+        {:else}
+          <button type="button" disabled={busy} onclick={askSignOut}>Abmelden</button>
+        {/if}
+      </li>
     </ul>
   {/if}
   {#if message}<p class="status" role="status">{message}</p>{/if}
@@ -152,18 +158,10 @@
 </section>
 
 {#if session?.state === 'signed_in'}
-  <ApiKeys onsignedout={() => (session = { state: 'signed_out' })} />
+  <ApiKeys onsignedout={leave} />
 {/if}
 
 <style>
-  .meta {
-    margin: 0;
-  }
-
-  a.button {
-    margin-top: 0.9rem;
-  }
-
   .rows {
     margin: 0;
     padding: 0;

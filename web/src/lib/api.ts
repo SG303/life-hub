@@ -1,5 +1,9 @@
 /** Typed client for the `/api/v1` JSON API. The UI talks to the backend only through this module. */
 
+import { untrack } from 'svelte';
+import { gate, rememberSession, session } from './session.svelte';
+import type { RequestKind } from './sessionGate';
+
 export type FeedType = 'news' | 'video' | 'podcast';
 export type BookmarkExpiryDays = 7 | 14 | 30 | null;
 
@@ -229,7 +233,40 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** The same change while the first one is still underway (a double click), so it is saved only once. */
+const underway = new Map<string, Promise<unknown>>();
+
+/** After this many refusals in a row something is wrong that signing in does not solve. */
+const MAX_ATTEMPTS = 5;
+
+function request<T>(method: string, path: string, body?: unknown, kind: RequestKind = method === 'GET' ? 'read' : 'write'): Promise<T> {
+  if (kind !== 'write' || body instanceof Blob) return attempt(method, path, body, kind);
+  const key = JSON.stringify([method, path, body]);
+  const running = underway.get(key);
+  if (running) return running as Promise<T>;
+  const started = attempt<T>(method, path, body, kind).finally(() => underway.delete(key));
+  underway.set(key, started);
+  return started;
+}
+
+/** Sends a request, and again after signing in if the sign-in had expired (see `SessionGate`). */
+async function attempt<T>(method: string, path: string, body: unknown, kind: RequestKind): Promise<T> {
+  // Known to fail; the bar that offers to sign in is already there.
+  // Not tracked: an effect that sends a request must not run again because of it.
+  if (kind === 'background' && untrack(() => session.expired)) throw expired();
+  for (let i = 1; ; i++) {
+    try {
+      return await send<T>(method, path, body);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'not_signed_in')) throw e;
+      if (i === MAX_ATTEMPTS || !(await gate.refused(kind))) throw expired();
+    }
+  }
+}
+
+const expired = () => new ApiError(401, 'Nicht gespeichert, weil du nicht mehr angemeldet bist.', 'not_signed_in');
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
     const raw = body instanceof Blob;
@@ -251,6 +288,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** After signing in: refused requests go on. */
+async function signedIn(answer: Promise<SessionInfo>): Promise<SessionInfo> {
+  const info = await answer;
+  rememberSession(info);
+  gate.signedIn();
+  return info;
+}
+
 function query(params: Record<string, string | number | boolean | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -266,10 +311,19 @@ export type TaskPatch = Partial<Pick<Task, 'title' | 'note' | 'dueDate' | 'categ
 export const api = {
   health: () => request<{ status: string; version: string }>('GET', '/health'),
 
-  session: () => request<SessionInfo>('GET', '/auth/session'),
-  setup: (data: { code: string; username: string; password: string }) => request<SessionInfo>('POST', '/auth/setup', data),
-  login: (data: { username: string; password: string }) => request<SessionInfo>('POST', '/auth/login', data),
-  logout: () => request<void>('POST', '/auth/logout', {}),
+  /** What the server knows about this browser; never asks to sign in. */
+  session: async () => {
+    const info = await send<SessionInfo>('GET', '/auth/session');
+    rememberSession(info);
+    return info;
+  },
+  setup: (data: { code: string; username: string; password: string }) => signedIn(send<SessionInfo>('POST', '/auth/setup', data)),
+  login: (data: { username: string; password: string }) => signedIn(send<SessionInfo>('POST', '/auth/login', data)),
+  /** An expired session counts as signed out, too. */
+  logout: () =>
+    send<void>('POST', '/auth/logout', {}).catch((e: unknown) => {
+      if (!(e instanceof ApiError && e.code === 'not_signed_in')) throw e;
+    }),
   changePassword: (data: { current: string; password: string }) => request<SessionInfo>('POST', '/auth/password', data),
   signOutOthers: () => request<SessionInfo>('DELETE', '/auth/sessions/others'),
   apiKeys: () => request<{ items: ApiKey[] }>('GET', '/auth/keys'),
@@ -299,7 +353,13 @@ export const api = {
   importOpml: (opml: string) => request<{ added: number; skipped: number; invalid: number }>('POST', '/feeds/opml', { opml }),
   /** Fetches all sources, or with `maxAgeSeconds` only those not fetched within that time. */
   refresh: (maxAgeSeconds?: number) =>
-    request<{ refreshed: number; failed: number; newItems: number }>('POST', '/feeds/refresh', { maxAgeSeconds }),
+    request<{ refreshed: number; failed: number; newItems: number }>(
+      'POST',
+      '/feeds/refresh',
+      { maxAgeSeconds },
+      // With an age it runs by itself when the app opens; without one the user pressed the button.
+      maxAgeSeconds === undefined ? 'write' : 'background',
+    ),
   items: (filter: { type?: FeedType; unread?: boolean; bookmarked?: boolean; expired?: boolean; limit?: number; offset?: number }) =>
     request<{ items: FeedItem[]; total: number }>('GET', `/feeds/items${query(filter)}`),
   updateItem: (id: number, state: ItemStatePatch) => request<FeedItem>('PATCH', `/feeds/items/${id}`, state),
@@ -311,11 +371,12 @@ export const api = {
   checkScio: (url: string, key?: string) => request<{ deckCount: number }>('POST', '/integrations/scio/check', { url, key }),
   agentStatus: () => request<{ configured: boolean; model: string | null; reachable: boolean | null }>('GET', '/chat/status'),
   context: (ctx: ChatContext) => request<{ title: string; text: string }>('GET', `/chat/context${query({ type: ctx.type, id: ctx.id })}`),
-  threads: () => request<{ items: ChatThread[] }>('GET', '/chat/threads'),
+  threads: (kind?: RequestKind) => request<{ items: ChatThread[] }>('GET', '/chat/threads', undefined, kind),
   searchChats: (q: string) => request<{ items: ChatSearchHit[]; total: number }>('GET', `/chat/search${query({ q })}`),
-  unread: () => request<{ count: number }>('GET', '/chat/unread'),
+  unread: () => request<{ count: number }>('GET', '/chat/unread', undefined, 'background'),
   createThread: (context?: ChatContext) => request<ChatThread>('POST', '/chat/threads', { context }),
-  thread: (id: number) => request<{ thread: ChatThread; messages: ChatMessage[] }>('GET', `/chat/threads/${id}`),
+  thread: (id: number, kind?: RequestKind) =>
+    request<{ thread: ChatThread; messages: ChatMessage[] }>('GET', `/chat/threads/${id}`, undefined, kind),
   updateThread: (id: number, patch: ThreadPatch) => request<ChatThread>('PATCH', `/chat/threads/${id}`, patch),
   deleteThread: (id: number) => request<void>('DELETE', `/chat/threads/${id}`),
   send: (id: number, content: string, context?: ChatContext) =>

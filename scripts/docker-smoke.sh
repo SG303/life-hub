@@ -74,9 +74,12 @@ code="$(curl -s -o /dev/null -w '%{http_code}' "http://$LAN_IP:$MCP_PORT/api/v1/
 [ "$code" = "404" ] || fail "API reachable on MCP port ($code)"
 echo "ok: MCP on separate port with bearer auth, no API there"
 
-curl -sf -X POST "http://$LAN_IP:$APP_PORT/api/v1/tasks" \
-	-H "Origin: http://$LAN_IP:$APP_PORT" -H 'Content-Type: application/json' \
-	-d '{"title":"Smoke-Test bleibt erhalten"}' >/dev/null || fail "creating a task failed"
+without_session() {
+	curl -s -o /dev/null -w '%{http_code}' "http://$LAN_IP:$APP_PORT/api/v1/tasks"
+}
+[ "$(without_session)" = "401" ] || fail "a new installation answers without an account"
+echo "ok: a new installation answers nothing but the setup"
+
 # Account: the setup code is only in a private file, works once and never reaches the log.
 [ "$(docker exec "$NAME" stat -c %a /data/setup-code)" = "600" ] || fail "setup code file is not private"
 code="$(docker exec "$NAME" cat /data/setup-code)"
@@ -107,13 +110,17 @@ if docker logs "$NAME" 2>&1 | grep -qF -e "$api_key"; then
 	echo "FAIL: the API key is in the container log" >&2
 	exit 1
 fi
+[ "$(without_session)" = "401" ] || fail "tasks are readable without signing in"
+curl -sf -X POST "http://$LAN_IP:$APP_PORT/api/v1/tasks" -H "Cookie: $session" \
+	-H "Origin: http://$LAN_IP:$APP_PORT" -H 'Content-Type: application/json' \
+	-d '{"title":"Smoke-Test bleibt erhalten"}' >/dev/null || fail "creating a task failed"
 echo "ok: API key reads, does not write and is not in the log"
 echo "ok: account setup, password reset and sign-in, no secrets in the log"
 
 docker restart "$NAME" >/dev/null
 wait_healthy
-curl -sf "http://$LAN_IP:$APP_PORT/api/v1/tasks" | grep -q 'Smoke-Test bleibt erhalten' || fail "task lost after restart"
-echo "ok: /data persists across container restart"
+curl -sf -H "Cookie: $session" "http://$LAN_IP:$APP_PORT/api/v1/tasks" | grep -q 'Smoke-Test bleibt erhalten' || fail "task lost after restart"
+echo "ok: /data and the sign-in persist across container restart"
 
 docker exec "$NAME" sh -c 'ls /data/backups | grep -q daily-' || fail "no daily backup in /data/backups"
 echo "ok: daily backup written"

@@ -11,7 +11,7 @@ import { FeedScheduler } from '../src/modules/feeds/scheduler.ts';
 import { imageCandidates, sniffImageType } from '../src/modules/feeds/images.ts';
 import { parseFeed } from '../src/modules/feeds/parser.ts';
 import { galleryRss, podcastRss, solidPng, youtubeAtom } from './fixtures/feeds.ts';
-import { fakeFetcher, tempDir, testConfig } from './helpers.ts';
+import { fakeFetcher, tempDir, testConfig, signIn } from './helpers.ts';
 
 const NEWS = 'https://news.example/feed.xml';
 const PNG = solidPng(4, 3);
@@ -268,6 +268,7 @@ describe('feed pictures in the service', () => {
 describe('image endpoint', () => {
   let app: App;
   let port: number;
+  let Cookie: string;
   const picture = 'https://img.example/photo.png';
 
   beforeAll(async () => {
@@ -280,6 +281,7 @@ describe('image endpoint', () => {
     });
     await app.start();
     port = (app.uiServer.address() as AddressInfo).port;
+    Cookie = await signIn(app, config);
     await app.feeds.service.addSource({ url: NEWS });
   });
 
@@ -290,7 +292,7 @@ describe('image endpoint', () => {
   ): Promise<{ status: number; type: string | undefined; cache: string | undefined; csp: string | undefined; body: Buffer }> {
     return new Promise((resolve, reject) => {
       http
-        .get({ host: '127.0.0.1', port, path: pathname, headers: { Host: 'hub.example' } }, (res) => {
+        .get({ host: '127.0.0.1', port, path: pathname, headers: { Host: 'hub.example', Cookie } }, (res) => {
           const chunks: Buffer[] = [];
           res.on('data', (chunk: Buffer) => chunks.push(chunk));
           res.on('end', () =>

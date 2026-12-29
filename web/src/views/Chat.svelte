@@ -19,6 +19,8 @@
     type AttachmentKind,
   } from '../lib/attachments';
   import { readDraft, writeDraft } from '../lib/chatDrafts';
+  import { session } from '../lib/session.svelte';
+  import type { RequestKind } from '../lib/sessionGate';
   import { copyText } from '../lib/clipboard';
   import { ago } from '../lib/format';
   import { charts } from '../lib/charts';
@@ -131,19 +133,23 @@
   /** Messages below the edited one, beyond its own answer: they are deleted when it is sent. */
   const editDrops = $derived(editing ? messages.filter((message) => message.id > editing!.id && message.role !== 'error').length : 0);
 
-  async function loadThreads() {
+  /** In the background an expired sign-in is no error here: the bar says so. */
+  const silent = (e: unknown, kind?: RequestKind) => kind === 'background' && notSignedIn(e);
+  const notSignedIn = (e: unknown) => e instanceof ApiError && e.code === 'not_signed_in';
+
+  async function loadThreads(kind?: RequestKind) {
     try {
-      threads = (await api.threads()).items;
+      threads = (await api.threads(kind)).items;
     } catch (e) {
-      error = (e as Error).message;
+      if (!silent(e, kind)) error = (e as Error).message;
     }
   }
 
   // The route is the authority for which thread is shown: results for a thread
   // the user has left in the meantime are dropped.
-  async function loadThread(id: number) {
+  async function loadThread(id: number, kind?: RequestKind) {
     try {
-      const state = await api.thread(id);
+      const state = await api.thread(id, kind);
       if (threadId !== id) return;
       thread = state.thread;
       messages = state.messages;
@@ -158,9 +164,27 @@
         void refreshUnreadChats();
       }
     } catch (e) {
-      if (threadId === id) error = (e as Error).message;
+      if (threadId === id && !silent(e, kind)) error = (e as Error).message;
     }
   }
+
+  /**
+   * Subscribes again to a turn that is still running, by itself: after a lost stream or when the app
+   * comes back. Without a sign-in it stops here instead of trying for ever, and goes on after the next one.
+   */
+  function reconnect(id: number) {
+    void loadThread(id, 'background').then(() => {
+      if (threadId === id && thread?.pending && !session.expired) streamEpoch++;
+    });
+  }
+
+  $effect(() => {
+    if (session.resumed === 0) return;
+    untrack(() => {
+      void loadThreads('background');
+      if (threadId && thread?.pending) reconnect(threadId);
+    });
+  });
 
   $effect(() => {
     api.agentStatus().then((s) => (status = lastSeen.agentStatus = s), () => (status = undefined));
@@ -262,9 +286,7 @@
         // A turn that is still running gets a fresh stream (snapshot brings back text, steps and approvals).
         retry = setTimeout(() => {
           if (threadId !== id) return;
-          void loadThread(id).then(() => {
-            if (threadId === id && thread?.pending) streamEpoch++;
-          });
+          reconnect(id);
         }, 1000);
       },
     });
@@ -373,6 +395,7 @@
     sendingIds = [...sendingIds, id];
     resetFollow();
     error = '';
+    const before = messages;
     messages = messages
       .filter((message) => message.id <= target.id)
       .map((message) => (message.id === target.id ? { ...message, content: sentContext ? `${content}\n\n---\n${sentContext}` : content } : message));
@@ -391,7 +414,9 @@
       void loadThreads();
     }
     if (failure && threadId === id) {
-      await loadThread(id);
+      // Without a sign-in nothing can be loaded, and nothing has changed either.
+      if (notSignedIn(failure)) messages = before;
+      else await loadThread(id);
       if (threadId !== id) return;
       // Nothing was changed on the server: back to editing with the new text.
       error = failure.message;
@@ -536,7 +561,8 @@
     const ctx = context ? { type: context.type, id: context.id } : undefined;
     let targetId: number | undefined;
     let failure: Error | undefined;
-    writeDraft(draftKey, '');
+    // Kept until the server has the message: signing in again may come first, and Android may end the app meanwhile.
+    const sentDraft = draftKey;
     try {
       let target = thread;
       if (!target || ctx) {
@@ -572,6 +598,7 @@
         ctx,
         attachments.map((file) => file.id),
       );
+      writeDraft(sentDraft, '');
       if (threadId === target.id) {
         thread = state.thread;
         messages = state.messages;
@@ -584,8 +611,9 @@
       void loadThreads();
     }
     if (failure && (targetId === undefined || targetId === threadId)) {
-      error = failure.message;
+      error = notSignedIn(failure) ? 'Nicht gesendet, weil du nicht mehr angemeldet bist.' : failure.message;
       // The message was not taken: give text and files back so they can be sent again.
+      messages = messages.filter((message) => message.id !== -1);
       if (!draftFiles.length) draftFiles = sentFiles;
       if (!draft) {
         draft = content;
@@ -750,14 +778,10 @@
   $effect(() => {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
-      void loadThreads();
+      void loadThreads('background');
       // The WebView may have dropped the live stream in the background; a pending turn reconnects.
       const id = threadId;
-      if (id && thread?.pending) {
-        void loadThread(id).then(() => {
-          if (threadId === id && thread?.pending) streamEpoch++;
-        });
-      }
+      if (id && thread?.pending) reconnect(id);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);

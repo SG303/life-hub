@@ -122,7 +122,7 @@ export function describeApi(router: Router): Json {
   const paths: Record<string, Json> = {};
   for (const { route, access } of router.list()) {
     // Without a level only the web app itself may use a route: not part of the API for others.
-    if (!access) continue;
+    if (!access || access === 'sign-in') continue;
     const doc = DESCRIPTIONS[route];
     if (!doc) throw new Error(`No description for ${route} in src/openapi`);
     const [method, pattern] = route.split(' ') as [string, string];
@@ -178,7 +178,7 @@ export function describeApi(router: Router): Json {
       securitySchemes: { apiKey: { type: 'http', scheme: 'bearer', description: 'API key, starts with `lifehub_`' } },
       responses: {
         Error: failure('The request failed'),
-        InvalidKey: failure('`invalid_key`: the key is wrong or revoked'),
+        InvalidKey: failure('`invalid_key`: the key is wrong or revoked; `not_signed_in`: there is none'),
         KeyReadOnly: failure('`key_read_only`: the key may only read'),
       },
       schemas: components,

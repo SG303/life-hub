@@ -64,6 +64,8 @@ async function waitForHealth(timeoutMs = 30_000): Promise<void> {
 interface AppController {
   /** The setup code from the file in DATA_DIR, as the owner reads it on the server. */
   setupCode(): string;
+  /** Starts again as a new installation, with empty data. */
+  fresh(): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
   restart(): Promise<void>;
@@ -88,7 +90,8 @@ function appEnv(hostForApp: string): Record<string, string> {
 }
 
 function nodeApp(): AppController {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'life-hub-e2e-'));
+  const newDataDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'life-hub-e2e-'));
+  let dataDir = newDataDir();
   let child: ChildProcess | undefined;
   const env = {
     ...process.env,
@@ -96,14 +99,13 @@ function nodeApp(): AppController {
     HOST: '0.0.0.0',
     PORT: String(PORTS.app),
     MCP_PORT: String(PORTS.mcp),
-    DATA_DIR: dataDir,
     WEB_DIR: path.resolve('dist/web'),
     LOG_LEVEL: process.env.LOG_LEVEL ?? 'silent',
   };
   const controller: AppController = {
     setupCode: () => fs.readFileSync(path.join(dataDir, 'setup-code'), 'utf8').trim(),
     async start() {
-      child = spawn(process.execPath, ['dist/server/server.js'], { env, stdio: ['ignore', 'inherit', 'inherit'] });
+      child = spawn(process.execPath, ['dist/server/server.js'], { env: { ...env, DATA_DIR: dataDir }, stdio: ['ignore', 'inherit', 'inherit'] });
       await waitForHealth();
     },
     async stop() {
@@ -116,6 +118,11 @@ function nodeApp(): AppController {
       await controller.stop();
       await controller.start();
     },
+    async fresh() {
+      await controller.stop();
+      dataDir = newDataDir();
+      await controller.start();
+    },
   };
   return controller;
 }
@@ -126,7 +133,7 @@ function dockerApp(image: string): AppController {
     execFileSync('docker', ['rm', '-f', DOCKER.container], { stdio: 'ignore' });
     execFileSync('docker', ['volume', 'rm', '-f', DOCKER.volume], { stdio: 'ignore' });
   };
-  return {
+  const controller: AppController = {
     setupCode: () => docker('exec', DOCKER.container, 'cat', '/data/setup-code'),
     async start() {
       remove();
@@ -149,7 +156,22 @@ function dockerApp(image: string): AppController {
       docker('restart', DOCKER.container);
       await waitForHealth(60_000);
     },
+    fresh: () => controller.start(),
   };
+  return controller;
+}
+
+/** The account every test and every manual look at the harness signs in with. */
+export const ACCOUNT = { username: 'alex', password: 'ein Test-Passwort' };
+
+export async function createAccount(code: string): Promise<void> {
+  const origin = `http://127.0.0.1:${PORTS.app}`;
+  const res = await fetch(`${origin}/api/v1/auth/setup`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, ...ACCOUNT }),
+  });
+  if (!res.ok) throw new Error(`Creating the test account failed: ${res.status}`);
 }
 
 export async function startHarness(mode: AppMode, image = 'life-hub:test'): Promise<Harness> {
@@ -194,6 +216,7 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
           agent.release();
           return ok();
         }
+        if (req.method === 'POST' && url.pathname === '/__control/app/fresh') return ok(await app?.fresh());
         if (req.method === 'POST' && url.pathname === '/__control/app/restart') return ok(await app?.restart());
         if (url.pathname === '/__control/agent/turns') return ok(agent.turns);
         if (req.method === 'POST' && url.pathname === '/__control/app/setup-code') return ok({ code: app?.setupCode() });
@@ -215,6 +238,7 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
   await startAgent();
   await app?.start();
   await listen(proxy, PORTS.https);
+  if (app) await createAccount(app.setupCode());
 
   return {
     fixturesForApp,
