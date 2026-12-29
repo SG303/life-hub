@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Mehr → Konto**: create an account and sign in with a user name and password. Creating it needs a one-time code from the server (`docker compose exec life-hub cat /data/setup-code`), so nobody else can do it first. A device stays signed in until it has not been used for 90 days. You can change the password, sign out and sign out all other devices; a command on the server sets a new password if you forget it.
+- Signing in is optional for now: Life Hub stays open to every device that reaches its address, and **Konto** says so. A later version will require it.
+
 ## [0.30.1] - 2026-12-29
 
 Maintenance release with updated components; nothing changes in how Life Hub is used.

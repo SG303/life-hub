@@ -13,17 +13,34 @@ export class HttpError extends Error {
   }
 }
 
+/** A signed-in browser; created and checked by the auth module. */
+export interface Session {
+  /** SHA-256 of the token in the cookie; the token itself is never stored. */
+  id: string;
+  userId: number;
+  username: string;
+}
+
 export interface ApiRequest {
   method: string;
   path: string;
   params: Record<string, string>;
   query: URLSearchParams;
   body: unknown;
+  /** Address of the direct peer (behind a reverse proxy: the proxy). */
+  client: string;
+  /** Whether the browser reached the app over HTTPS. */
+  secure: boolean;
+  session?: Session;
 }
+
+/** What the server knows about the sender, next to the request itself. */
+export type ApiCaller = Pick<ApiRequest, 'client' | 'secure' | 'session'>;
 
 export interface ApiReply {
   readonly status: number;
   readonly body?: unknown;
+  readonly headers?: Record<string, string>;
   readonly isReply: true;
 }
 
@@ -35,8 +52,8 @@ export interface ApiStreamReply {
 /** Return value of a handler: a JSON body (status 200), an explicit `reply()`, or a `streamReply()`. */
 export type ApiHandler = (req: ApiRequest) => unknown;
 
-export function reply(status: number, body?: unknown): ApiReply {
-  return { status, body, isReply: true };
+export function reply(status: number, body?: unknown, headers?: Record<string, string>): ApiReply {
+  return { status, body, headers, isReply: true };
 }
 
 export function streamReply(write: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>): ApiStreamReply {
@@ -203,15 +220,19 @@ export async function handleApi(
   res: ServerResponse,
   url: URL,
   body: unknown,
+  caller: ApiCaller,
 ): Promise<void> {
   const method = req.method ?? 'GET';
   try {
     const match = router.match(method, url.pathname);
     if (match === undefined) throw new HttpError(404, 'not_found', 'Not found');
     if (match === 'method') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
-    const result = await match.handler({ method, path: url.pathname, params: match.params, query: url.searchParams, body });
+    const result = await match.handler({ method, path: url.pathname, params: match.params, query: url.searchParams, body, ...caller });
     if (isStreamReply(result)) await result.write(req, res);
-    else if (isReply(result)) sendJson(res, result.status, result.body);
+    else if (isReply(result)) {
+      for (const [name, value] of Object.entries(result.headers ?? {})) res.setHeader(name, value);
+      sendJson(res, result.status, result.body);
+    }
     else sendJson(res, 200, result);
   } catch (error) {
     if (error instanceof HttpError) {

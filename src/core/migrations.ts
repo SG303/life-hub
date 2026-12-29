@@ -304,4 +304,25 @@ export const migrations: Migration[] = [
       CREATE INDEX feed_items_source_read ON feed_items (source_id, is_read);
     `,
   },
+  {
+    // The one account of this app and its sessions. Points in time are UTC in ISO 8601.
+    version: 13,
+    sql: `
+      CREATE TABLE users (
+        -- Always 1: there is only one account, even when two setups run at the same time.
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        username TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_login_at TEXT
+      );
+      CREATE TABLE sessions (
+        -- SHA-256 of the token in the cookie.
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+    `,
+  },
 ];

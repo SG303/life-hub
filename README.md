@@ -29,7 +29,7 @@ Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feed
 | **Aufgaben** | Create (via the **Neue Aufgabe** sheet, with one-tap due dates), edit, check off, delete and filter tasks (title, note, `YYYY-MM-DD` due date, list). Each task's **⋯** menu holds moving it to tomorrow or next week, **Agent fragen**, **Bearbeiten** and **Löschen**. On touch devices, swipe right to complete/reopen (with Undo) or swipe left for **Bearbeiten** and **Löschen**. Tasks the agent created are marked **Vom Agenten** (also on Heute). Below your tasks, the **Agent** section shows what the agent keeps track of for you (see [Agent list](#agent-list-and-tasks-from-the-agent)): strike an entry (with Undo) or turn it into your own task. |
 | **Feeds** | Unified reader: feeds are fetched on a schedule and whenever Life Hub is opened or returns to the foreground; new entries appear right away at the top of the list and are otherwise offered with a button. Filter by type on top, and by unread or bookmarked (automatically showing read bookmarks too) in the **Filter und Ansicht** sheet; entries pointing to the same normalized article URL across multiple feeds are deduplicated automatically; bookmark or ask the agent directly and mark read/unread or create a task from the **⋯** menu, mark everything read with the check button in the header or the button at the bottom of the unread list, review expired bookmarks (**Verlängern**, **Dauerhaft**, **Loslassen** with Undo), turn any entry into a task via the prefilled **Neue Aufgabe** sheet, or swipe right on touch devices to mark read/unread (with Undo) and swipe left for **Merken** and **Aufgabe**. Items open the original `http(s)` link (no embedded player), on Android optionally in the app chosen under **Mehr → Links öffnen**. Excerpts are plain text. **Karten** shows each entry's picture from the feed above the text (YouTube thumbnails, podcast episode or cover images; small pictures as a thumbnail beside the title); **Liste** is the text-only list. The choice is made in **Filter und Ansicht** and stored per filter on this device. Pictures are fetched and cached by Life Hub, never loaded by the browser from the original site. **Neue Quelle** (same sheet) subscribes to a feed or YouTube channel. |
 | **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Replies and code blocks can be copied, a sent message can be edited (what follows it is deleted and the agent answers again), and the field above the list searches all chats. Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom; an unsent message is kept per chat on this device. Your message is shown as a headline with the reply as an article below it. The paperclip attaches photos, PDFs and text files (see [Attachments](#attachments-photos-pdfs-text-files)). **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. Replies can contain charts and tables (see [Charts and tables in replies](#charts-and-tables-in-replies)). An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **Vom Agenten** and **Neu** until opened, and **Chat** in the dock shows how many are waiting (a long press on it starts a new chat). |
-| **Mehr** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Links öffnen**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); pick **Darstellung** (System, Hell or Dunkel) and **Schriftgrösse** (per device); connect other self-hosted apps under **Verbundene Apps** (currently Scio: on/off, address, **Verbindung prüfen**); shows the version and agent status. The old `/quellen` address redirects here. |
+| **Mehr** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Links öffnen**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); pick **Darstellung** (System, Hell or Dunkel) and **Schriftgrösse** (per device); connect other self-hosted apps under **Verbundene Apps** (currently Scio: on/off, address, **Verbindung prüfen**); create the account and sign in under **Konto** (see [Account](#account)); shows the version and agent status. The old `/quellen` address redirects here. |
 
 The agent reads Life Hub through a separate, token-protected **MCP endpoint** (stateless Streamable HTTP, read-only tools `list_tasks`, `get_task`, `list_feed_items`, `get_feed_item`, `search`, and `list_chats`, `get_chat`, `search_chats` so it can pick up earlier conversations). It also reads its own follow-up list (`list_agent_items`). The writing tools `post_to_chat`, `add_agent_item`, `update_agent_item`, `close_agent_item` and `create_task` are available only with their own token (see [Agent posts](#agent-posts-post_to_chat) and [Agent list](#agent-list-and-tasks-from-the-agent)).
 
@@ -46,9 +46,29 @@ docker compose up -d
 
 Every release publishes its image to `ghcr.io/sg303/life-hub` (tags `X.Y.Z` and `X.Y`). To build from source instead, run `docker compose up -d --build`.
 
-- Web app and `/api/v1`: `http://<host>:3000` (no login: keep it on the private network).
+- Web app and `/api/v1`: `http://<host>:3000` (open without signing in: keep it on the private network).
 - MCP endpoint for the agent: `http://<host>:3001/mcp` with `Authorization: Bearer <MCP_AUTH_TOKEN>`.
 - Data, including daily backups in `/data/backups`, chat attachments in `/data/chat-files` and the feed picture cache in `/data/feed-images`, lives in the `life-hub-data` volume.
+
+### Account
+
+Under **Mehr → Konto** you can create the one account of this app and sign in with it. **Signing in is optional for now and protects nothing yet:** the web app and `/api/v1` stay open to every device that reaches the port. A later version will require it.
+
+1. Life Hub writes a one-time setup code to a file that only its own user can read, so nobody else can create the account first. Read it on the server:
+
+   ```sh
+   docker compose exec life-hub cat /data/setup-code
+   ```
+
+2. Open **Mehr → Konto → Konto einrichten** and enter the code, a user name and a password (at least 10 characters). The file is deleted afterwards. Until then, every start writes a new code.
+
+- A device stays signed in until it has not used Life Hub for 90 days. **Andere Geräte abmelden** and changing the password end the sessions of all other devices.
+- After five wrong attempts, signing in pauses for a minute. Behind a reverse proxy this counts for all devices together; devices that are signed in are not affected.
+- Forgotten password: this sets a new random one, prints it and signs out every device:
+
+   ```sh
+   docker compose exec life-hub node dist/server/tools/reset-password.js
+   ```
 
 ### HTTPS and PWA installation (Android)
 
@@ -69,7 +89,7 @@ With Docker port publishing every client, not only the proxy, reaches the contai
 | Life Hub → agent chat | `AGENT_BASE_URL` (OpenAI-compatible base URL including `/v1`), `AGENT_API_KEY`, `AGENT_MODEL`, `AGENT_TIMEOUT_MS` (default 120000), `AGENT_MAX_TURN_MS` (default 1800000) |
 | Agent → Life Hub data | MCP server URL `http://<life-hub-host>:3001/mcp`, header `Authorization: Bearer <MCP_AUTH_TOKEN>` |
 
-Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Proxmox firewall or `DOCKER-USER`; published Docker ports bypass `ufw`). The MCP tools are read-only (except the writing tools behind their own token), but the UI API on `3000` has no login.
+Allow the agent VM to reach only port `3001`, never `3000` (Tailscale ACLs, Proxmox firewall or `DOCKER-USER`; published Docker ports bypass `ufw`). The MCP tools are read-only (except the writing tools behind their own token), but the UI API on `3000` is open without signing in.
 
 Privacy: tasks and feed items the agent reads may be sent to the LLM provider the agent uses. Set `MCP_EXPOSE_TASK_NOTES=false` to hide task notes from the agent.
 
@@ -77,7 +97,7 @@ Privacy: tasks and feed items the agent reads may be sent to the LLM provider th
 
 Hermes Agent asks before it runs a dangerous command (for example `rm -r`, `sudo …`). With `AGENT_APPROVALS=true` that question shows up in the Life Hub chat as a card above the composer: what Hermes wants to run and why, with **Ablehnen**, **Einmal erlauben** and **Für diese Sitzung erlauben**. Life Hub forwards the answer server-side to `POST /v1/runs/{run_id}/approval`; the agent key and Hermes' ids never reach the browser.
 
-- Off by default. The UI API on `3000` has no login: whatever can reach it can approve commands, including the agent itself if its host can reach the port. Turn it on only when `3000` is reachable from your own devices alone, never from the agent's host.
+- Off by default. The UI API on `3000` is open without signing in: whatever can reach it can approve commands, including the agent itself if its host can reach the port. Turn it on only when `3000` is reachable from your own devices alone, never from the agent's host.
 - **Für diese Sitzung** approves this kind of command (Hermes' pattern, for example «delete in root path»), not just this one command, for as long as Hermes keeps the session. Hermes derives the session from the first messages it receives, so it can end earlier than the Life Hub chat. Hermes' **always** is not offered; add permanent rules in Hermes' own config.
 - A command too long to show in full (over 4000 characters) can only be denied. Invisible and control characters are shown as `⟨U+…⟩`.
 - Hermes denies on its own after `approvals.timeout` (Hermes config, default 300 s). Life Hub checks every 15 s which approvals are still open and closes the others. The chat's tool trace records every decision with Hermes' description, never the command.
@@ -190,6 +210,8 @@ Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before every 
 3. Copy the backup file to `life-hub.db` (use the matching older image when rolling back a migration).
 4. `docker compose start life-hub`
 
+A backup also contains the account: after restoring an older one, the password from that time applies again.
+
 Also keep a copy of `.env` outside Git.
 
 ### Updating
@@ -231,9 +253,9 @@ The test harness (`test/harness`) runs without internet access or a real agent: 
 src/
   server.ts, app.ts, config.ts   entry point, composition, configuration
   core/                          SQLite, migrations, backups, HTTP router, security headers
-  modules/{tasks,feeds,chat,cockpit,integrations}/  domains; others import only their index.ts
+  modules/{auth,tasks,feeds,chat,cockpit,integrations}/  domains; others import only their index.ts
   mcp/                           MCP endpoint, read-only tools and the token-gated writing tools
-  tools/                         one-off checks run in the container (attachment check)
+  tools/                         commands run in the container (attachment check, password reset)
 web/                             Svelte 5 PWA (talks only to /api/v1)
 test/                            Vitest tests, fixtures and the local harness
 e2e/                             Playwright tests

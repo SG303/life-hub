@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Config } from './config.js';
 import { backupDatabase, openDatabase, type Db } from './core/db.js';
-import { handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson } from './core/http.js';
+import { type ApiCaller, handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson } from './core/http.js';
 import { log } from './core/log.js';
 import {
   hostnameOf,
@@ -17,6 +17,7 @@ import {
 } from './core/security.js';
 import { serveStatic } from './core/static.js';
 import { createMcpHandler, MIN_TOKEN_LENGTH, postTokenUsable } from './mcp/server.js';
+import { createAuthModule, type AuthModule } from './modules/auth/index.js';
 import { createChatModule, type ChatModule } from './modules/chat/index.js';
 import { createCockpitModule } from './modules/cockpit/index.js';
 import { createFeedsModule, type BytesFetcher, type FeedsModule, type Fetcher } from './modules/feeds/index.js';
@@ -25,6 +26,7 @@ import { createTasksModule, type TasksModule } from './modules/tasks/index.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const API_BODY_LIMIT = 2 * 1024 * 1024;
+const HEALTH = '/api/v1/health';
 
 export function readVersion(): string {
   try {
@@ -51,6 +53,7 @@ export interface AppOverrides {
 
 export interface App {
   db: Db;
+  auth: AuthModule;
   tasks: TasksModule;
   feeds: FeedsModule;
   chat: ChatModule;
@@ -65,6 +68,7 @@ export interface App {
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const version = readVersion();
   const db = overrides.db ?? openDatabase(config.dataDir, { backupKeep: config.backupKeep });
+  const auth = createAuthModule(db, config.dataDir);
   const tasks = createTasksModule(db, config.timeZone);
   const feeds = createFeedsModule(db, config.feeds, {
     dataDir: config.dataDir,
@@ -83,7 +87,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const integrations = createIntegrationsModule(db, overrides.fetcher);
 
   const api = new Router()
-    .get('/api/v1/health', () => ({ status: 'ok', version }))
+    .get(HEALTH, () => ({ status: 'ok', version }))
+    .mount('/api/v1/auth', auth.routes)
     .mount('/api/v1/cockpit', cockpit.routes)
     .mount('/api/v1/tasks', tasks.routes)
     .mount('/api/v1/agent-items', tasks.agentItemRoutes)
@@ -114,6 +119,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         serveStatic(config.webDir, req, res, url);
         return;
       }
+      const secure = origin.proto === 'https';
+      const caller = (): ApiCaller => ({
+        client: req.socket.remoteAddress ?? '',
+        secure,
+        session:
+          url.pathname === HEALTH
+            ? undefined
+            : auth.sessionFrom(req.headers.cookie, secure, (cookie) => res.setHeader('Set-Cookie', cookie)),
+      });
       try {
         let body: unknown;
         if (isMutating(req.method)) {
@@ -122,7 +136,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
           if (typeof route === 'object' && route.rawLimit !== undefined) {
             // Upload routes take the file itself as the body; the route checks its content.
             body = await readBytes(req, route.rawLimit, 'Datei zu gross.');
-            await handleApi(api, req, res, url, body);
+            await handleApi(api, req, res, url, body, caller());
             return;
           }
           const text = await readBody(req, API_BODY_LIMIT);
@@ -134,7 +148,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
           }
           body = parseJson(text);
         }
-        await handleApi(api, req, res, url, body);
+        await handleApi(api, req, res, url, body, caller());
       } catch (error) {
         if (error instanceof HttpError) {
           sendJson(res, error.status, { error: { code: error.code, message: error.message } });
@@ -190,6 +204,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   return {
     db,
+    auth,
     tasks,
     feeds,
     chat,
@@ -198,6 +213,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     uiServer,
     mcpServer,
     async start() {
+      auth.service.prepareSetup();
       await listen(uiServer, config.port);
       await listen(mcpServer, config.mcpPort);
       if (!config.mcpAuthToken || config.mcpAuthToken.length < MIN_TOKEN_LENGTH) {

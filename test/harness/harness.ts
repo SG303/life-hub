@@ -62,6 +62,8 @@ async function waitForHealth(timeoutMs = 30_000): Promise<void> {
 }
 
 interface AppController {
+  /** The setup code from the file in DATA_DIR, as the owner reads it on the server. */
+  setupCode(): string;
   start(): Promise<void>;
   stop(): Promise<void>;
   restart(): Promise<void>;
@@ -99,6 +101,7 @@ function nodeApp(): AppController {
     LOG_LEVEL: process.env.LOG_LEVEL ?? 'silent',
   };
   const controller: AppController = {
+    setupCode: () => fs.readFileSync(path.join(dataDir, 'setup-code'), 'utf8').trim(),
     async start() {
       child = spawn(process.execPath, ['dist/server/server.js'], { env, stdio: ['ignore', 'inherit', 'inherit'] });
       await waitForHealth();
@@ -124,6 +127,7 @@ function dockerApp(image: string): AppController {
     execFileSync('docker', ['volume', 'rm', '-f', DOCKER.volume], { stdio: 'ignore' });
   };
   return {
+    setupCode: () => docker('exec', DOCKER.container, 'cat', '/data/setup-code'),
     async start() {
       remove();
       const env = Object.entries(appEnv('host.docker.internal')).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
@@ -192,6 +196,7 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
         }
         if (req.method === 'POST' && url.pathname === '/__control/app/restart') return ok(await app?.restart());
         if (url.pathname === '/__control/agent/turns') return ok(agent.turns);
+        if (req.method === 'POST' && url.pathname === '/__control/app/setup-code') return ok({ code: app?.setupCode() });
         if (url.pathname === '/__control/info') return ok({ fixturesForApp, mode });
         if (!fixtures(req, res)) {
           res.writeHead(404);

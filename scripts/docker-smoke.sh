@@ -77,6 +77,24 @@ echo "ok: MCP on separate port with bearer auth, no API there"
 curl -sf -X POST "http://$LAN_IP:$APP_PORT/api/v1/tasks" \
 	-H "Origin: http://$LAN_IP:$APP_PORT" -H 'Content-Type: application/json' \
 	-d '{"title":"Smoke-Test bleibt erhalten"}' >/dev/null || fail "creating a task failed"
+# Account: the setup code is only in a private file, works once and never reaches the log.
+[ "$(docker exec "$NAME" stat -c %a /data/setup-code)" = "600" ] || fail "setup code file is not private"
+code="$(docker exec "$NAME" cat /data/setup-code)"
+auth() {
+	curl -s -o /dev/null -w '%{http_code}' -X POST "http://$LAN_IP:$APP_PORT/api/v1/auth/$1" \
+		-H "Origin: http://$LAN_IP:$APP_PORT" -H 'Content-Type: application/json' -d "$2"
+}
+[ "$(auth setup "{\"code\":\"$code\",\"username\":\"smoke\",\"password\":\"smoke-test-password\"}")" = "201" ] || fail "creating the account failed"
+docker exec "$NAME" test ! -e /data/setup-code || fail "setup code file is still there"
+new_password="$(docker exec "$NAME" node dist/server/tools/reset-password.js | sed -n 's/^Neues Passwort: //p')"
+[ "$(auth login '{"username":"smoke","password":"smoke-test-password"}')" = "400" ] || fail "old password still works after the reset"
+[ "$(auth login "{\"username\":\"smoke\",\"password\":\"$new_password\"}")" = "200" ] || fail "signing in with the reset password failed"
+if docker logs "$NAME" 2>&1 | grep -qF -e "$code" -e smoke-test-password -e "$new_password"; then
+	echo "FAIL: a secret is in the container log" >&2
+	exit 1
+fi
+echo "ok: account setup, password reset and sign-in, no secrets in the log"
+
 docker restart "$NAME" >/dev/null
 wait_healthy
 curl -sf "http://$LAN_IP:$APP_PORT/api/v1/tasks" | grep -q 'Smoke-Test bleibt erhalten' || fail "task lost after restart"

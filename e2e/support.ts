@@ -3,6 +3,8 @@ import { expect, type APIRequestContext, type Locator, type Page } from '@playwr
 export const BASE = 'https://127.0.0.1:4643';
 export const CONTROL = 'http://127.0.0.1:4610/__control';
 
+export const ACCOUNT = { username: 'alex', password: 'ein Test-Passwort' };
+
 /** Base URL of the fixture server as Life Hub sees it (differs in Docker mode). */
 export async function fixturesForApp(): Promise<string> {
   const info = (await (await fetch(`${CONTROL}/info`)).json()) as { fixturesForApp: string };

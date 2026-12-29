@@ -159,6 +159,12 @@ export interface Cockpit {
   };
 }
 
+/** Whether this browser is signed in; `setup` means there is no account yet. */
+export type SessionInfo =
+  | { state: 'setup' }
+  | { state: 'signed_out' }
+  | { state: 'signed_in'; username: string; otherSessions: number };
+
 export interface ScioSettings {
   enabled: boolean;
   url: string | null;
@@ -241,6 +247,14 @@ export type TaskPatch = Partial<Pick<Task, 'title' | 'note' | 'dueDate' | 'categ
 
 export const api = {
   health: () => request<{ status: string; version: string }>('GET', '/health'),
+
+  session: () => request<SessionInfo>('GET', '/auth/session'),
+  setup: (data: { code: string; username: string; password: string }) => request<SessionInfo>('POST', '/auth/setup', data),
+  login: (data: { username: string; password: string }) => request<SessionInfo>('POST', '/auth/login', data),
+  logout: () => request<void>('POST', '/auth/logout', {}),
+  changePassword: (data: { current: string; password: string }) => request<SessionInfo>('POST', '/auth/password', data),
+  signOutOthers: () => request<SessionInfo>('DELETE', '/auth/sessions/others'),
+
   cockpit: () => request<Cockpit>('GET', '/cockpit'),
 
   tasks: (filter: { status?: string; category?: string; q?: string } = {}) =>
