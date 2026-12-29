@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-29
+
+Maintenance release with updated components; nothing changes in how Life Hub is used.
+
+### Security
+
+- Updated the Markdown renderer for chat replies (markdown-it 15.1.1, linkify-it 6.1.2), which fixes cases where crafted text could stall it.
+
+### Changed
+
+- Updated the Node.js base image to 26.15.1, Svelte to 5.63.0 and the MCP SDK to 1.32.3.
+
 ## [0.30.0] - 2026-12-26
 
 ### Added
@@ -311,7 +323,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.30.1...HEAD
+[0.30.1]: https://github.com/SG303/life-hub/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/SG303/life-hub/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/SG303/life-hub/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/SG303/life-hub/compare/v0.27.0...v0.28.0
