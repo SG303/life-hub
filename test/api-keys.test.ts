@@ -199,6 +199,8 @@ describe('using a key', () => {
     expect((await call('GET', '/nowhere', { key: 'lifehub_wrong' })).status).toBe(401);
     expect((await call('GET', '/tasks')).status).toBe(200);
     expect((await call('GET', '/health', { key: 'lifehub_wrong' })).status).toBe(200);
+    const status = async (header: string) => (await fetch(`${base}/api/v1/tasks`, { headers: { Authorization: header } })).status;
+    expect([await status(`bearer   ${key}`), await status('Bearer'), await status(`Bearer ${' '.repeat(8000)}x`)]).toEqual([200, 401, 401]);
     // Another scheme is not a key: a reverse proxy may use it for its own sign-in.
     expect((await fetch(`${base}/api/v1/tasks`, { headers: { Authorization: 'Basic eDp5' } })).status).toBe(200);
   });

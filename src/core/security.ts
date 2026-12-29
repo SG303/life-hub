@@ -120,6 +120,7 @@ export function isJsonContentType(req: IncomingMessage): boolean {
  * without such a header. Other schemes are left alone: a reverse proxy may use them for itself.
  */
 export function bearerToken(req: IncomingMessage): string | undefined {
-  const match = /^Bearer(?:\s+(.*))?$/i.exec(req.headers.authorization?.trim() ?? '');
-  return match ? (match[1] ?? '').trim() : undefined;
+  const header = req.headers.authorization?.trim() ?? '';
+  const scheme = header.split(' ', 1)[0]!;
+  return scheme.toLowerCase() === 'bearer' ? header.slice(scheme.length).trim() : undefined;
 }
