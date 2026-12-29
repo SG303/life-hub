@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { fromAction } from 'svelte/attachments';
+  import { SvelteSet } from 'svelte/reactivity';
   import Icon from '../components/Icon.svelte';
   import Sheet from '../components/Sheet.svelte';
   import SwipeRow from '../components/SwipeRow.svelte';
@@ -111,8 +112,12 @@
 
   let draft = $derived(readDraft(draftKey));
 
+  // A fresh input replaces a pending draft even if the user types the same text again.
+  const pendingDrafts = new SvelteSet<string>();
+
   function rememberDraft() {
     if (editing) return;
+    pendingDrafts.delete(draftKey);
     writeDraft(draftKey, draft);
   }
 
@@ -563,6 +568,8 @@
     let failure: Error | undefined;
     // Kept until the server has the message: signing in again may come first, and Android may end the app meanwhile.
     const sentDraft = draftKey;
+    const sentText = draft;
+    pendingDrafts.add(sentDraft);
     try {
       let target = thread;
       if (!target || ctx) {
@@ -598,7 +605,8 @@
         ctx,
         attachments.map((file) => file.id),
       );
-      writeDraft(sentDraft, '');
+      // Storage can also change in another tab or after leaving the view.
+      if (pendingDrafts.has(sentDraft) && readDraft(sentDraft) === sentText) writeDraft(sentDraft, '');
       if (threadId === target.id) {
         thread = state.thread;
         messages = state.messages;
@@ -606,6 +614,7 @@
     } catch (e) {
       failure = e as Error;
     } finally {
+      pendingDrafts.delete(sentDraft);
       creating = false;
       sendingIds = sendingIds.filter((id) => id !== targetId);
       void loadThreads();
