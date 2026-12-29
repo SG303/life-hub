@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-29
+
+### Added
+
+- **Mehr → Verbundene Apps → Scio**: an optional field for an API key from Scio. Without a key everything works as before. The key is only used for the address it was entered for, is never shown again and can be replaced or removed. **Verbindung prüfen** uses it too.
+- **Heute** says when Scio no longer accepts the key and links to the setting.
+
+### Fixed
+
+- **Mehr**: an address for Scio typed right after opening the page is no longer overwritten by the stored one when that loads slowly.
+
 ## [0.32.0] - 2026-12-29
 
 ### Added
@@ -342,7 +353,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/SG303/life-hub/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/SG303/life-hub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/SG303/life-hub/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/SG303/life-hub/compare/v0.30.0...v0.30.1

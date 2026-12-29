@@ -48,3 +48,46 @@ test('Heute leaves Scio out when nothing is due', async ({ page, request }) => {
   expect((await (await answered).json()).data.dueToday).toBe(0);
   await expect(page.getByTestId('scio-shelf')).toHaveCount(0);
 });
+
+test('uses an API key for Scio, names a rejected one in Heute and links to the setting', async ({ page }) => {
+  const scio = `${await fixturesForApp()}/scio-locked`;
+  await page.goto('/mehr');
+  const section = page.getByTestId('app-scio');
+  const key = section.getByLabel('API-Schlüssel aus Scio');
+  await section.getByLabel('Adresse von Scio').fill(scio);
+  await section.getByRole('button', { name: 'Verbindung prüfen' }).click();
+  await expect(section.getByRole('alert')).toContainText('Scio verlangt einen API-Schlüssel.');
+  await key.fill('scio_wrong');
+  await section.getByRole('button', { name: 'Speichern' }).click();
+  await expect(section.getByRole('status')).toContainText('Gespeichert');
+  await expect(key).toHaveValue('');
+  await expect(key).toHaveAttribute('placeholder', 'Hinterlegt');
+
+  await nav(page, 'Heute');
+  const shelf = page.getByTestId('scio-shelf');
+  await expect(shelf).toContainText('Scio nimmt den Schlüssel nicht mehr an.');
+  await shelf.getByRole('link', { name: 'Neuen Schlüssel eintragen' }).click();
+  await expect(page).toHaveURL(/\/mehr$/);
+  await expect(section.getByRole('heading', { name: 'Verbundene Apps' })).toBeInViewport();
+
+  await key.fill('scio_fixture-key');
+  await section.getByRole('button', { name: 'Speichern' }).click();
+  await expect(section.getByRole('status')).toContainText('Gespeichert');
+  await section.getByRole('button', { name: 'Verbindung prüfen' }).click(); // with the stored key
+  await expect(section.getByRole('status')).toContainText('4 Decks gefunden');
+  await nav(page, 'Heute');
+  await expect(shelf.getByTestId('scio-deck')).toHaveCount(3);
+
+  // The stored settings arrive late: they must not overwrite the address typed in the meantime.
+  await page.route('**/integrations/scio/settings', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+  await nav(page, 'Mehr');
+  await section.getByLabel('Adresse von Scio').fill(`${scio}/moved`);
+  await expect(section).toContainText('wird beim Speichern entfernt');
+  await section.getByLabel('Adresse von Scio').fill(scio);
+  await section.getByRole('button', { name: 'Schlüssel entfernen' }).click();
+  await expect(section.getByRole('status')).toContainText('Schlüssel entfernt.');
+  await expect(key).toHaveAttribute('placeholder', '');
+});

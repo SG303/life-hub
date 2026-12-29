@@ -211,7 +211,10 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 
 Under **Mehr → Verbundene Apps** you can connect a [Scio](https://github.com/SG303/scio) instance by its address, the one you open in the browser (for example `http://192.0.2.10:8001`). Life Hub then shows a **Lernen** shelf in **Heute**: up to eight decks with due flashcards (most due first, split into reviews and new cards), the daily goal and a link to each deck's study page in Scio. When nothing is due, the shelf is left out.
 
-- Life Hub only reads (`GET /api/flashcards/streak`, `/api/flashcards/decks`, `/api/subjects`) and never changes anything in Scio. Scio needs no changes.
+- Life Hub only reads (`GET /api/flashcards/streak`, `/api/flashcards/decks`, `/api/subjects`) and never changes anything in Scio.
+- **API key (optional):** once Scio asks for one, create a read-only key there and enter it under **API-Schlüssel aus Scio**. Life Hub sends it as `Authorization: Bearer …`; without a key nothing changes. The browser never gets it back, only whether one is stored. It belongs to the address it was entered for: with another address it is removed, and it does not follow redirects to another host or out of the configured path. Over plain `http` it travels unencrypted, so prefer HTTPS or Tailscale.
+- Because Life Hub has to send the key, it is **stored in readable form** in the database and therefore also in its backups. Whoever gets a backup can read your cards with it; if that happens, revoke the key in Scio.
+- When Scio no longer accepts the key, **Heute** says so and links to the setting instead of showing the old state.
 - The request goes from the Life Hub server, not the browser, so the address must be reachable from the container (LAN or Tailscale address of the host, not `localhost`). The links in the shelf open the same address on your device.
 - The result is cached for 5 minutes; when Scio is unreachable, the shelf keeps the last state with its time (retried after a minute).
 - The address is stored in the database and may be a private address: this one configured target is exempt from the private-network block that applies to feeds.

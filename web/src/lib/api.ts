@@ -181,7 +181,12 @@ export interface ApiKey {
 export interface ScioSettings {
   enabled: boolean;
   url: string | null;
+  /** Whether a key is stored; the key itself never comes back. */
+  hasKey: boolean;
 }
+
+/** `key`: a string stores it, null removes it, left out keeps it (unless the address changes). */
+export type ScioSettingsPatch = { enabled?: boolean; url?: string | null; key?: string | null };
 
 export interface ScioDeck {
   id: number;
@@ -205,7 +210,7 @@ export interface ScioData {
 
 export type ScioSummary =
   | { enabled: false }
-  | { enabled: true; state: 'ok' | 'error'; error: string | null; updatedAt: string | null; data: ScioData | null };
+  | { enabled: true; state: 'ok' | 'error'; error: string | null; code: 'key_rejected' | 'key_required' | null; updatedAt: string | null; data: ScioData | null };
 
 export interface ChatContext {
   type: 'task' | 'feed_item';
@@ -302,8 +307,8 @@ export const api = {
 
   scio: () => request<ScioSummary>('GET', '/integrations/scio'),
   scioSettings: () => request<ScioSettings>('GET', '/integrations/scio/settings'),
-  updateScioSettings: (patch: Partial<ScioSettings>) => request<ScioSettings>('PATCH', '/integrations/scio/settings', patch),
-  checkScio: (url: string) => request<{ deckCount: number }>('POST', '/integrations/scio/check', { url }),
+  updateScioSettings: (patch: ScioSettingsPatch) => request<ScioSettings>('PATCH', '/integrations/scio/settings', patch),
+  checkScio: (url: string, key?: string) => request<{ deckCount: number }>('POST', '/integrations/scio/check', { url, key }),
   agentStatus: () => request<{ configured: boolean; model: string | null; reachable: boolean | null }>('GET', '/chat/status'),
   context: (ctx: ChatContext) => request<{ title: string; text: string }>('GET', `/chat/context${query({ type: ctx.type, id: ctx.id })}`),
   threads: () => request<{ items: ChatThread[] }>('GET', '/chat/threads'),

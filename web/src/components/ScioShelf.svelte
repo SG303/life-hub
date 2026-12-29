@@ -1,10 +1,17 @@
 <script lang="ts">
   import type { ScioSummary } from '../lib/api';
+  import { router } from '../lib/router.svelte';
 
   let { summary }: { summary: Extract<ScioSummary, { enabled: true }> } = $props();
 
   const data = $derived(summary.data);
   const stale = $derived(summary.state === 'error');
+
+  function openSettings(event: MouseEvent) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    router.go('/mehr?scio');
+  }
 
   function since(iso: string): string {
     const date = new Date(iso);
@@ -29,6 +36,9 @@
   {#if stale}
     <p class="notice error" role="status">
       {summary.updatedAt ? `${summary.error} ${since(summary.updatedAt)}` : summary.error}
+      {#if summary.code}
+        <a href="/mehr?scio" onclick={openSettings}>{summary.code === 'key_rejected' ? 'Neuen Schlüssel eintragen' : 'Schlüssel eintragen'}</a>
+      {/if}
     </p>
   {/if}
 
@@ -73,6 +83,13 @@
   .notice {
     margin: 0.4rem 0 0.75rem;
     font-size: var(--text-s);
+  }
+
+  .notice a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    font-weight: 600;
   }
 
   .goal {

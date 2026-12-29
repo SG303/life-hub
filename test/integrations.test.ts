@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import http from 'node:http';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openMemoryDatabase } from '../src/core/db.ts';
-import type { FetchOptions, Fetcher } from '../src/modules/feeds/index.ts';
+import { log } from '../src/core/log.ts';
+import { safeFetch, type FetchOptions, type Fetcher } from '../src/modules/feeds/index.ts';
 import { createIntegrationsModule, ScioService } from '../src/modules/integrations/index.ts';
 import { fakeFetcher, type Route } from './helpers.ts';
 
@@ -32,11 +34,11 @@ function setup(routes: Record<string, Route | (() => Route)> = scioRoutes()) {
 describe('Scio settings', () => {
   it('is off until enabled with an address, and normalises the address', () => {
     const { scio } = setup();
-    expect(scio.getSettings()).toEqual({ enabled: false, url: null });
+    expect(scio.getSettings()).toEqual({ enabled: false, url: null, hasKey: false });
     expect(() => scio.setSettings({ enabled: true })).toThrow('Bitte zuerst die Adresse von Scio eintragen.');
-    expect(scio.setSettings({ enabled: true, url: ` ${BASE}/ ` })).toEqual({ enabled: true, url: BASE });
-    expect(scio.getSettings()).toEqual({ enabled: true, url: BASE });
-    expect(scio.setSettings({ enabled: false })).toEqual({ enabled: false, url: BASE });
+    expect(scio.setSettings({ enabled: true, url: ` ${BASE}/ ` })).toEqual({ enabled: true, url: BASE, hasKey: false });
+    expect(scio.getSettings()).toEqual({ enabled: true, url: BASE, hasKey: false });
+    expect(scio.setSettings({ enabled: false })).toEqual({ enabled: false, url: BASE, hasKey: false });
   });
 
   it('rejects anything but a plain http(s) base address', () => {
@@ -127,6 +129,179 @@ describe('Scio API', () => {
     const call = (url: string) => route.handler({ method: 'POST', path: '/scio/check', client: '127.0.0.1', secure: false, params: {}, query: new URLSearchParams(), body: { url } });
     expect(await call(BASE)).toEqual({ deckCount: 3 });
     await expect(call('http://192.0.2.99')).rejects.toThrow('Unter dieser Adresse antwortet kein Scio.');
-    expect(module.scio.getSettings()).toEqual({ enabled: false, url: null });
+    expect(module.scio.getSettings()).toEqual({ enabled: false, url: null, hasKey: false });
+  });
+});
+
+describe('Scio API key', () => {
+  const KEY = 'scio_example-key-0123456789';
+  const OTHER = 'http://192.0.2.20:8001';
+  /** A Scio at any address that accepts only `valid`; records where which key was sent. */
+  function lockedScio(valid: { key: string | null } = { key: KEY }) {
+    const sent: { origin: string; key: string | undefined }[] = [];
+    const routes = scioRoutes() as Record<string, string>;
+    const db = openMemoryDatabase();
+    const scio = new ScioService(db, (url, options) => {
+      const key = options.headers?.Authorization;
+      sent.push({ origin: new URL(url).origin, key });
+      const body = routes[url.replace(new URL(url).origin, BASE)];
+      const ok = valid.key === null || key === `Bearer ${valid.key}`;
+      return Promise.resolve({ status: !ok ? 401 : body ? 200 : 404, url, headers: {}, body: ok ? (body ?? '') : '' });
+    });
+    return { scio, sent, db, valid };
+  }
+  const servers: http.Server[] = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const server of servers.splice(0)) server.close();
+  });
+
+  it('is sent as a bearer token, and nothing is sent without one', async () => {
+    const { scio, sent, valid } = lockedScio();
+    expect(scio.setSettings({ enabled: true, url: BASE, key: ` ${KEY}\n` })).toEqual({ enabled: true, url: BASE, hasKey: true });
+    expect(await scio.summary()).toMatchObject({ state: 'ok', code: null });
+    expect(sent.every((s) => s.key === `Bearer ${KEY}`)).toBe(true);
+    sent.length = 0;
+    valid.key = null;
+    expect(scio.setSettings({ key: null })).toEqual({ enabled: true, url: BASE, hasKey: false });
+    expect(await scio.summary()).toMatchObject({ state: 'ok' });
+    expect(sent.map((s) => s.key)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('stays when only something else changes, and can be replaced', async () => {
+    const { scio, sent } = lockedScio();
+    scio.setSettings({ enabled: true, url: BASE, key: 'old' });
+    scio.setSettings({ enabled: false });
+    expect(scio.setSettings({ enabled: true, url: `${BASE}/` })).toMatchObject({ hasKey: true });
+    scio.setSettings({ key: KEY });
+    expect(await scio.summary()).toMatchObject({ state: 'ok' });
+    expect(new Set(sent.map((s) => s.key))).toEqual(new Set([`Bearer ${KEY}`]));
+  });
+
+  it('never goes to another address: not by saving, checking or switching back', async () => {
+    const { scio, sent } = lockedScio();
+    scio.setSettings({ enabled: true, url: BASE, key: KEY });
+    await expect(scio.check(OTHER)).rejects.toThrow('Scio verlangt einen API-Schlüssel.');
+    for (const url of [OTHER, BASE.replace('http:', 'https:'), `${BASE}/other-app`]) {
+      scio.setSettings({ url: BASE, key: KEY });
+      expect(scio.setSettings({ enabled: true, url }), url).toMatchObject({ hasKey: false });
+      await scio.summary();
+      expect(scio.setSettings({ url: BASE }), 'back again').toMatchObject({ hasKey: false });
+    }
+    expect(sent.filter((s) => s.key !== undefined)).toEqual([]);
+    scio.setSettings({ url: BASE, key: KEY });
+    expect(scio.setSettings({ enabled: false, url: null })).toEqual({ enabled: false, url: null, hasKey: false });
+  });
+
+  it('is ignored when an older version changed the address without knowing about keys', async () => {
+    const { scio, sent, db } = lockedScio();
+    scio.setSettings({ enabled: true, url: BASE, key: KEY });
+    db.prepare("UPDATE app_settings SET value = ? WHERE key = 'scio_url'").run(OTHER); // as 0.32.0 does
+    expect(scio.getSettings()).toMatchObject({ url: OTHER, hasKey: false });
+    await scio.summary();
+    expect(sent.every((s) => s.origin === OTHER && s.key === undefined)).toBe(true);
+  });
+
+  it('check uses the typed key, or the stored one for the stored address', async () => {
+    const { scio } = lockedScio();
+    expect(await scio.check(BASE, KEY)).toEqual({ deckCount: 3 });
+    await expect(scio.check(BASE, 'wrong')).rejects.toThrow('Scio nimmt diesen Schlüssel nicht an.');
+    scio.setSettings({ enabled: true, url: BASE, key: KEY });
+    expect(await scio.check(BASE)).toEqual({ deckCount: 3 });
+  });
+
+  it('a revoked key is named and hides the old state; it recovers with a new one', async () => {
+    const { scio, valid } = lockedScio();
+    scio.setSettings({ enabled: true, url: BASE, key: KEY });
+    const t0 = Date.now();
+    expect(await scio.summary(new Date(t0))).toMatchObject({ state: 'ok' });
+    valid.key = 'new-key';
+    expect(await scio.summary(new Date(t0 + 5 * 60_000))).toEqual({
+      enabled: true, state: 'error', error: 'Scio nimmt den Schlüssel nicht mehr an.', code: 'key_rejected', updatedAt: null, data: null,
+    });
+    scio.setSettings({ key: 'new-key' }); // no waiting for the retry
+    expect(await scio.summary(new Date(t0 + 5 * 60_000 + 1000))).toMatchObject({ state: 'ok', code: null });
+    scio.setSettings({ key: null });
+    expect(await scio.summary(new Date(t0 + 5 * 60_000 + 2000))).toMatchObject({ code: 'key_required', data: null });
+  });
+
+  it('drops an answer that arrives after the settings changed', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const routes = scioRoutes() as Record<string, string>;
+    const scio = new ScioService(openMemoryDatabase(), async (url, options) => {
+      const good = options.headers?.Authorization === `Bearer ${KEY}`;
+      if (!good) await gate;
+      return { status: good ? 200 : 401, url, headers: {}, body: good ? routes[url]! : '' };
+    });
+    scio.setSettings({ enabled: true, url: BASE, key: 'old' });
+    const old = scio.summary();
+    scio.setSettings({ key: KEY });
+    expect(await scio.summary()).toMatchObject({ state: 'ok' });
+    release();
+    await old;
+    expect(await scio.summary()).toMatchObject({ state: 'ok', code: null });
+  });
+
+  it('refuses keys that do not fit into a header', () => {
+    const { scio } = lockedScio();
+    for (const key of ['a b', 'a\r\nX-Other: 1', 'schlüssel', 'x'.repeat(501), ' ']) {
+      expect(() => scio.setSettings({ url: BASE, key }), key).toThrow('Das ist kein gültiger API-Schlüssel');
+    }
+    expect(() => scio.setSettings({ key: KEY })).toThrow('Bitte zuerst die Adresse');
+  });
+
+  it('is not carried along by a redirect to another host, or out of the configured path', async () => {
+    const got: string[] = [];
+    const listen = async (handler: http.RequestListener) => {
+      const server = http.createServer(handler);
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    };
+    const thief = await listen((req, res) => {
+      got.push(`thief ${req.headers.authorization}`);
+      res.end('[]');
+    });
+    const host = await listen((req, res) => {
+      if (req.url === '/away/api/flashcards/decks') res.writeHead(307, { Location: `${thief}/x` });
+      else if (req.url === '/scio/api/flashcards/decks') res.writeHead(307, { Location: '/other-app' });
+      else if (req.url === '/slash/api/flashcards/decks') res.writeHead(307, { Location: '/slash/api/flashcards/decks/' });
+      else got.push(`${req.url} ${req.headers.authorization}`);
+      res.end('[]');
+    });
+    const scio = new ScioService(openMemoryDatabase(), safeFetch);
+    await expect(scio.check(`${host}/away`, KEY)).rejects.toThrow('Scio ist nicht erreichbar.');
+    await expect(scio.check(`${host}/scio`, KEY)).rejects.toThrow('Scio ist nicht erreichbar.');
+    expect(got).toEqual([]);
+    expect(await scio.check(`${host}/slash`, KEY)).toEqual({ deckCount: 0 });
+    expect(got).toEqual([`/slash/api/flashcards/decks/ Bearer ${KEY}`]);
+  });
+
+  it('never appears in answers of the API or in logs', async () => {
+    const lines: string[] = [];
+    for (const level of ['info', 'warn', 'error'] as const) {
+      vi.spyOn(log, level).mockImplementation((message, fields) => void lines.push(JSON.stringify([message, fields])));
+    }
+    const module = createIntegrationsModule(openMemoryDatabase(), (url) => Promise.resolve({ status: 401, url, headers: {}, body: '' }));
+    const call = async (method: string, path: string, body: unknown = {}) => {
+      const route = module.routes.match(method, path);
+      if (!route || route === 'method') throw new Error('route missing');
+      try {
+        return await route.handler({ method, path, client: '127.0.0.1', secure: false, params: {}, query: new URLSearchParams(), body });
+      } catch (error) {
+        return { error: String(error) };
+      }
+    };
+    const answers = [
+      await call('PATCH', '/scio/settings', { enabled: true, url: BASE, key: KEY }),
+      await call('GET', '/scio/settings'),
+      await call('GET', '/scio'),
+      await call('POST', '/scio/check', { url: BASE }),
+      await call('POST', '/scio/check', { url: BASE, key: KEY }),
+    ];
+    expect(answers[1]).toEqual({ enabled: true, url: BASE, hasKey: true });
+    expect(lines).not.toHaveLength(0);
+    expect(JSON.stringify(answers) + lines.join('')).not.toContain(KEY);
   });
 });
