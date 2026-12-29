@@ -325,4 +325,22 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    // Keys of other programs. The key itself is never stored.
+    version: 14,
+    sql: `
+      CREATE TABLE api_keys (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        -- SHA-256 of the key.
+        key_hash TEXT NOT NULL UNIQUE,
+        -- 'read' or 'write', checked in the code: a CHECK could not be extended later.
+        access TEXT NOT NULL,
+        -- Set for the key of a signed-in device (at most one each), which ends with its session.
+        session_id TEXT UNIQUE REFERENCES sessions (id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      );
+    `,
+  },
 ];

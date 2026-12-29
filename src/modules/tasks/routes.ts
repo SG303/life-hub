@@ -25,15 +25,15 @@ export function taskRoutes(tasks: TaskService): Router {
         limit: input.limit(query.get('limit'), 500, 500),
       });
       return { ...result, today: tasks.today() };
-    })
-    .get('/categories', () => ({ items: tasks.categories() }))
-    .post('/', ({ body }) => reply(201, tasks.create(parseTaskInput(body, false))))
-    .get('/:id', ({ params }) => tasks.require(input.id(params.id)))
-    .patch('/:id', ({ params, body }) => tasks.update(input.id(params.id), parseTaskInput(body, true)))
+    }, 'read')
+    .get('/categories', () => ({ items: tasks.categories() }), 'read')
+    .post('/', ({ body }) => reply(201, tasks.create(parseTaskInput(body, false))), 'write')
+    .get('/:id', ({ params }) => tasks.require(input.id(params.id)), 'read')
+    .patch('/:id', ({ params, body }) => tasks.update(input.id(params.id), parseTaskInput(body, true)), 'write')
     .delete('/:id', ({ params }) => {
       tasks.remove(input.id(params.id));
       return reply(204);
-    });
+    }, 'write');
 }
 
 function agentItemHttpError(error: unknown): unknown {
@@ -53,12 +53,13 @@ export function agentItemRoutes(items: AgentItemService): Router {
     }
   };
   return new Router()
-    .get('/', () => ({ ...items.list(), today: items.today() }))
+    .get('/', () => ({ ...items.list(), today: items.today() }), 'read')
     .delete('/:id', ({ params }) =>
       guard(() => {
         items.remove(input.id(params.id));
         return reply(204);
       }),
+      'write',
     )
-    .post('/:id/convert', ({ params, body }) => guard(() => reply(201, items.convert(input.id(params.id), parseTaskInput(body, false)))));
+    .post('/:id/convert', ({ params, body }) => guard(() => reply(201, items.convert(input.id(params.id), parseTaskInput(body, false)))), 'write');
 }

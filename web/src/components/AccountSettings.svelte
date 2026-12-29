@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, ApiError, type SessionInfo } from '../lib/api';
   import { router } from '../lib/router.svelte';
+  import ApiKeys from './ApiKeys.svelte';
   import FormField from './FormField.svelte';
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
@@ -73,7 +74,7 @@
     try {
       session = await api.changePassword({ current, password });
       changing = false;
-      message = 'Passwort geändert. Andere Geräte sind abgemeldet.';
+      message = 'Passwort geändert. Andere Geräte sind abgemeldet, API-Schlüssel gelten weiter.';
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         changing = false;
@@ -111,7 +112,7 @@
       {#if session.otherSessions > 0}
         <li>
           {#if confirmOthers}
-            <span class="ask">Alle anderen Geräte abmelden?</span>
+            <span class="ask">Alle anderen Geräte abmelden? Auch eine angemeldete Handy-App wird samt Widget abgemeldet.</span>
             <div class="toolbar ask">
               <button class="button danger" type="button" disabled={busy} onclick={signOutOthers}>Abmelden</button>
               <button class="button quiet" type="button" onclick={() => (confirmOthers = false)}>Abbrechen</button>
@@ -136,7 +137,7 @@
       <FormField label="Bisheriges Passwort" name="current" type="password" bind:value={current} autocomplete="current-password" error={errorOf('current')} />
       <FormField
         label="Neues Passwort"
-        hint="Mindestens 10 Zeichen. Andere Geräte werden abgemeldet."
+        hint="Mindestens 10 Zeichen. Andere Geräte werden abgemeldet, auch eine Handy-App samt Widget."
         name="password"
         type="password"
         bind:value={password}
@@ -149,6 +150,10 @@
     </form>
   </Sheet>
 </section>
+
+{#if session?.state === 'signed_in'}
+  <ApiKeys onsignedout={() => (session = { state: 'signed_out' })} />
+{/if}
 
 <style>
   .meta {

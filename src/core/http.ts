@@ -68,42 +68,49 @@ function isStreamReply(value: unknown): value is ApiStreamReply {
   return typeof value === 'object' && value !== null && (value as ApiStreamReply).isStream === true;
 }
 
+/**
+ * Who may use a route besides a signed-in browser: `read` and `write` name the API key that is
+ * needed, `public` needs nothing. Without a level a route is closed to every key.
+ */
+export type Access = 'public' | 'read' | 'write';
+
 interface Route {
   method: string;
   parts: string[];
   handler: ApiHandler;
   /** Set for upload routes: the body is passed as raw bytes (a `Buffer`) up to this size instead of as JSON. */
   rawLimit?: number;
+  access?: Access;
 }
 
 /** Tiny path router: `/tasks/:id` style patterns, exact segment matching. */
 export class Router {
   private readonly routes: Route[] = [];
 
-  add(method: string, pattern: string, handler: ApiHandler, rawLimit?: number): this {
-    this.routes.push({ method, parts: pattern.split('/').filter(Boolean), handler, rawLimit });
+  add(method: string, pattern: string, handler: ApiHandler, options: Pick<Route, 'rawLimit' | 'access'> = {}): this {
+    this.routes.push({ method, parts: pattern.split('/').filter(Boolean), handler, ...options });
     return this;
   }
 
   /** POST route that receives the request body as raw bytes (any content type), at most `limit` bytes. */
   upload(pattern: string, limit: number, handler: ApiHandler): this {
-    return this.add('POST', pattern, handler, limit);
+    return this.add('POST', pattern, handler, { rawLimit: limit });
   }
 
-  get(pattern: string, handler: ApiHandler): this {
-    return this.add('GET', pattern, handler);
+  get(pattern: string, handler: ApiHandler, access?: Access): this {
+    return this.add('GET', pattern, handler, { access });
   }
 
-  post(pattern: string, handler: ApiHandler): this {
-    return this.add('POST', pattern, handler);
+  post(pattern: string, handler: ApiHandler, access?: Access): this {
+    return this.add('POST', pattern, handler, { access });
   }
 
-  patch(pattern: string, handler: ApiHandler): this {
-    return this.add('PATCH', pattern, handler);
+  patch(pattern: string, handler: ApiHandler, access?: Access): this {
+    return this.add('PATCH', pattern, handler, { access });
   }
 
-  delete(pattern: string, handler: ApiHandler): this {
-    return this.add('DELETE', pattern, handler);
+  delete(pattern: string, handler: ApiHandler, access?: Access): this {
+    return this.add('DELETE', pattern, handler, { access });
   }
 
   /** Mounts all routes of `other` below `prefix`. */
@@ -113,17 +120,22 @@ export class Router {
     return this;
   }
 
+  /** All routes with their access level, as `METHOD /path`. */
+  list(): { route: string; access: Access | undefined }[] {
+    return this.routes.map((route) => ({ route: `${route.method} /${route.parts.join('/')}`, access: route.access }));
+  }
+
   match(
     method: string,
     path: string,
-  ): { handler: ApiHandler; params: Record<string, string>; rawLimit?: number } | 'method' | undefined {
+  ): (Pick<Route, 'handler' | 'rawLimit' | 'access'> & { params: Record<string, string> }) | 'method' | undefined {
     const segments = path.split('/').filter(Boolean);
     let pathMatched = false;
     for (const route of this.routes) {
       const params = matchParts(route.parts, segments);
       if (!params) continue;
       pathMatched = true;
-      if (route.method === method) return { handler: route.handler, params, rawLimit: route.rawLimit };
+      if (route.method === method) return { handler: route.handler, params, rawLimit: route.rawLimit, access: route.access };
     }
     return pathMatched ? 'method' : undefined;
   }

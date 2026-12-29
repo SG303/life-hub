@@ -114,3 +114,12 @@ export function isJsonContentType(req: IncomingMessage): boolean {
   const type = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   return type === 'application/json';
 }
+
+/**
+ * The key of an `Authorization: Bearer` header; empty when the header carries none, undefined
+ * without such a header. Other schemes are left alone: a reverse proxy may use them for itself.
+ */
+export function bearerToken(req: IncomingMessage): string | undefined {
+  const match = /^Bearer(?:\s+(.*))?$/i.exec(req.headers.authorization?.trim() ?? '');
+  return match ? (match[1] ?? '').trim() : undefined;
+}

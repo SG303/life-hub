@@ -42,12 +42,12 @@ function refreshMaxAge(value: unknown): number | undefined {
 
 export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
   return new Router()
-    .get('/settings', () => feeds.getBookmarkSettings())
+    .get('/settings', () => feeds.getBookmarkSettings(), 'read')
     .patch('/settings', ({ body }) => {
       const data = input.object(body);
       return feeds.setBookmarkSettings({ bookmarkExpiryDays: bookmarkExpiryDays(data.bookmarkExpiryDays) });
     })
-    .get('/sources', () => ({ items: feeds.listSources(), refreshing: feeds.isRefreshing }))
+    .get('/sources', () => ({ items: feeds.listSources(), refreshing: feeds.isRefreshing }), 'read')
     .post('/sources', async ({ body }) => {
       const data = input.object(body);
       const source = await feeds.addSource({
@@ -56,7 +56,7 @@ export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
         title: input.string(data.title, 'Titel', 200),
       });
       return reply(201, source);
-    })
+    }, 'write')
     .patch('/sources/:id', async ({ params, body }) => {
       const data = input.object(body);
       return feeds.updateSource(input.id(params.id), {
@@ -64,18 +64,18 @@ export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
         type: feedType(data.type),
         url: input.string(data.url, 'Adresse', 2000),
       });
-    })
+    }, 'write')
     .delete('/sources/:id', ({ params }) => {
       feeds.deleteSource(input.id(params.id));
       return reply(204);
-    })
+    }, 'write')
     .post('/opml', ({ body }) => {
       const data = input.object(body);
       const result = feeds.importOpml(input.string(data.opml, 'OPML', OPML_MAX_BYTES, true)!);
       if (result.added > 0) void feeds.refreshAll({ onlyDue: true });
       return result;
-    })
-    .post('/refresh', ({ body }) => feeds.refreshAll({ maxAgeMs: refreshMaxAge(input.object(body ?? {}).maxAgeSeconds) }))
+    }, 'write')
+    .post('/refresh', ({ body }) => feeds.refreshAll({ maxAgeMs: refreshMaxAge(input.object(body ?? {}).maxAgeSeconds) }), 'write')
     .get('/items', ({ query }) => {
       const source = query.get('source');
       const offset = Number(query.get('offset') ?? 0);
@@ -89,9 +89,9 @@ export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
         limit: input.limit(query.get('limit'), 50, 200),
         offset: Number.isInteger(offset) && offset > 0 ? offset : 0,
       });
-    })
-    .post('/items/mark-read', ({ body }) => ({ updated: feeds.markAllRead(feedType(input.object(body).type)) }))
-    .get('/items/:id', ({ params }) => feeds.requireItem(input.id(params.id)))
+    }, 'read')
+    .post('/items/mark-read', ({ body }) => ({ updated: feeds.markAllRead(feedType(input.object(body).type)) }), 'write')
+    .get('/items/:id', ({ params }) => feeds.requireItem(input.id(params.id)), 'read')
     .get('/items/:id/image', async ({ params }) => {
       const source = feeds.itemImageSource(input.id(params.id));
       const image = source ? await images.get(source) : undefined;
@@ -104,7 +104,7 @@ export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
         });
         res.end(image.bytes);
       });
-    })
+    }, 'read')
     .patch('/items/:id', ({ params, body }) => {
       const data = input.object(body);
       return feeds.setItemState(input.id(params.id), {
@@ -112,5 +112,5 @@ export function feedRoutes(feeds: FeedService, images: FeedImageCache): Router {
         bookmarked: input.boolean(data.bookmarked, 'Gemerkt'),
         bookmarkExpiry: bookmarkExpiryPatch(data.bookmarkExpiry),
       });
-    });
+    }, 'write');
 }

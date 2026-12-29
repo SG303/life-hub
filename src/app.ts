@@ -3,9 +3,10 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Config } from './config.js';
 import { backupDatabase, openDatabase, type Db } from './core/db.js';
-import { type ApiCaller, handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson } from './core/http.js';
+import { type Access, type ApiCaller, handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson } from './core/http.js';
 import { log } from './core/log.js';
 import {
+  bearerToken,
   hostnameOf,
   ipMatcher,
   isAllowedHost,
@@ -17,7 +18,7 @@ import {
 } from './core/security.js';
 import { serveStatic } from './core/static.js';
 import { createMcpHandler, MIN_TOKEN_LENGTH, postTokenUsable } from './mcp/server.js';
-import { createAuthModule, type AuthModule } from './modules/auth/index.js';
+import { createAuthModule, type AuthModule, type KeyAccess } from './modules/auth/index.js';
 import { createChatModule, type ChatModule } from './modules/chat/index.js';
 import { createCockpitModule } from './modules/cockpit/index.js';
 import { createFeedsModule, type BytesFetcher, type FeedsModule, type Fetcher } from './modules/feeds/index.js';
@@ -42,6 +43,13 @@ function failRequest(res: http.ServerResponse, error: unknown): void {
   log.error('request failed', { error: String(error) });
   if (!res.headersSent) sendJson(res, 500, { error: { code: 'internal', message: 'Interner Fehler.' } });
   else res.destroy();
+}
+
+/** Refuses a request whose key is not valid or does not have the right the route asks for. */
+function checkKey(granted: KeyAccess | undefined, needed: Access | undefined): void {
+  if (!granted) throw new HttpError(401, 'invalid_key', 'Der API-Schlüssel ist ungültig oder widerrufen.');
+  if (!needed) throw new HttpError(403, 'session_required', 'Das geht nur angemeldet, nicht mit einem API-Schlüssel.');
+  if (needed === 'write' && granted !== 'write') throw new HttpError(403, 'key_read_only', 'Dieser API-Schlüssel darf nur lesen.');
 }
 
 export interface AppOverrides {
@@ -87,7 +95,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const integrations = createIntegrationsModule(db, overrides.fetcher);
 
   const api = new Router()
-    .get(HEALTH, () => ({ status: 'ok', version }))
+    .get(HEALTH, () => ({ status: 'ok', version }), 'public')
     .mount('/api/v1/auth', auth.routes)
     .mount('/api/v1/cockpit', cockpit.routes)
     .mount('/api/v1/tasks', tasks.routes)
@@ -120,19 +128,29 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         return;
       }
       const secure = origin.proto === 'https';
+      const route = api.match(req.method ?? 'GET', url.pathname);
+      // Public routes look at neither key nor session, so health answers without the database.
+      const open = typeof route === 'object' && route.access === 'public';
+      const key = open ? undefined : bearerToken(req);
       const caller = (): ApiCaller => ({
         client: req.socket.remoteAddress ?? '',
         secure,
+        // With a key only the key counts, even when a cookie comes along.
         session:
-          url.pathname === HEALTH
+          open || key !== undefined
             ? undefined
             : auth.sessionFrom(req.headers.cookie, secure, (cookie) => res.setHeader('Set-Cookie', cookie)),
       });
       try {
+        // Before the body is read, so nobody can make the server take a large upload without the right to it.
+        if (key !== undefined) checkKey(auth.keys.use(key), typeof route === 'object' ? route.access : 'read');
         let body: unknown;
         if (isMutating(req.method)) {
-          if (!isSameOrigin(req, origin)) throw new HttpError(403, 'cross_origin', 'Anfrage von fremder Herkunft abgelehnt.');
-          const route = api.match(req.method ?? 'GET', url.pathname);
+          // A program with a key sends no Origin, and another site cannot make a browser send the key.
+          // If there is an Origin, it has to match all the same.
+          if ((key === undefined || req.headers.origin !== undefined) && !isSameOrigin(req, origin)) {
+            throw new HttpError(403, 'cross_origin', 'Anfrage von fremder Herkunft abgelehnt.');
+          }
           if (typeof route === 'object' && route.rawLimit !== undefined) {
             // Upload routes take the file itself as the body; the route checks its content.
             body = await readBytes(req, route.rawLimit, 'Datei zu gross.');

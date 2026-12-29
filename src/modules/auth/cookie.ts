@@ -1,11 +1,15 @@
-import { SESSION_DAYS } from './service.js';
+/**
+ * The longest time browsers accept. When a session really ends is decided on the server: a phone
+ * may use it only through its key for months, and then the cookie must still be there.
+ */
+const MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 
 /** Own name per app: cookies are shared between all ports of a host. */
 export const SESSION_COOKIE = 'life_hub_session';
 
 /** `secure` follows the scheme the browser uses: over plain HTTP it would drop a Secure cookie. */
 export function sessionCookie(token: string, secure: boolean): string {
-  return attributes(token, SESSION_DAYS * 24 * 60 * 60, secure);
+  return attributes(token, MAX_AGE_SECONDS, secure);
 }
 
 export function clearedSessionCookie(secure: boolean): string {

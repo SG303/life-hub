@@ -21,5 +21,5 @@ export function createCockpitModule(providers: CockpitProvider[]): CockpitModule
     for (const provider of providers) result[provider.id] = provider.summary(now);
     return result;
   };
-  return { summary, routes: new Router().get('/', () => summary()) };
+  return { summary, routes: new Router().get('/', () => summary(), 'read') };
 }

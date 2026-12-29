@@ -1,4 +1,5 @@
 import { HttpError, input, reply, Router, type ApiRequest, type Session } from '../../core/http.js';
+import { KEY_LIMITS, type ApiKeyService, type KeyAccess } from './keys.js';
 import { clearedSessionCookie, sessionCookie } from './cookie.js';
 import { notSignedIn, type AuthService } from './service.js';
 
@@ -9,7 +10,14 @@ function secret(value: unknown, field: string): string {
   return value;
 }
 
-export function authRoutes(auth: AuthService): Router {
+function keyAccess(value: unknown): KeyAccess {
+  if (value === undefined) return 'read';
+  if (value !== 'read' && value !== 'write') throw new HttpError(400, 'invalid_field', 'Feld «Zugriff» ist ungültig.');
+  return value;
+}
+
+/** Account, sessions and keys. No route here has an access level, so a key never reaches any of them. */
+export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
   const required = (req: ApiRequest): Session => {
     if (!req.session) throw notSignedIn();
     return req.session;
@@ -55,5 +63,27 @@ export function authRoutes(auth: AuthService): Router {
       const session = required(req);
       auth.endOtherSessions(session);
       return auth.info(session);
+    })
+    .get('/keys', (req) => {
+      required(req);
+      return { items: keys.list() };
+    })
+    // `device: true` is for an app that signed in on this device and needs a key of its own.
+    .post('/keys', (req) => {
+      const session = required(req);
+      const data = input.object(req.body);
+      return reply(
+        201,
+        keys.create(session, {
+          name: input.string(data.name, 'Name', KEY_LIMITS.name, true)!,
+          access: keyAccess(data.access),
+          device: input.boolean(data.device, 'Gerät') ?? false,
+        }),
+      );
+    })
+    .delete('/keys/:id', (req) => {
+      required(req);
+      keys.revoke(input.id(req.params.id));
+      return reply(204);
     });
 }

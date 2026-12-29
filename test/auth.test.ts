@@ -124,7 +124,7 @@ describe('sign in', () => {
     await setup();
     const direct = await login();
     expect(direct.status).toBe(200);
-    expect(direct.setCookie).toMatch(/^life_hub_session=[\w-]{43}; Path=\/; Max-Age=7776000; HttpOnly; SameSite=Lax$/);
+    expect(direct.setCookie).toMatch(/^life_hub_session=[\w-]{43}; Path=\/; Max-Age=34560000; HttpOnly; SameSite=Lax$/);
 
     const proxied = { Origin: 'https://hub.example', 'X-Forwarded-Host': 'hub.example', 'X-Forwarded-Proto': 'https' };
     const https = await call('POST', '/auth/login', { body: { username: 'alex', password: PASSWORD }, headers: proxied });
@@ -193,7 +193,7 @@ describe('sessions', () => {
     expect((await call('DELETE', '/auth/sessions/others', { cookie: second })).status).toBe(401);
   });
 
-  it('lasts 90 days from the last use, extended at most once a day by any request', async () => {
+  it('lasts 90 days on the server from the last use, extended at most once a day by any request', async () => {
     const cookie = cookieOf(await setup());
     const { expires_at } = app.db.prepare('SELECT expires_at FROM sessions').get() as { expires_at: string };
     expect(Math.round((Date.parse(expires_at) - Date.now()) / DAY)).toBe(90);
@@ -204,7 +204,7 @@ describe('sessions', () => {
     expect((await call('GET', '/health', { cookie })).setCookie).toBeNull(); // health never looks at sessions
     const used = await call('GET', '/tasks', { cookie });
     expect(cookieOf(used)).toBe(cookie);
-    expect(used.setCookie).toContain('Max-Age=7776000');
+    expect(used.setCookie).toContain('Max-Age=34560000');
     expect((await call('GET', '/tasks', { cookie })).setCookie).toBeNull();
 
     left(-1);
