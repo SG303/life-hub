@@ -124,7 +124,7 @@ describe('Scio API', () => {
     const module = createIntegrationsModule(openMemoryDatabase(), fakeFetcher(scioRoutes()));
     const route = module.routes.match('POST', '/scio/check');
     if (!route || route === 'method') throw new Error('route missing');
-    const call = (url: string) => route.handler({ method: 'POST', path: '/scio/check', params: {}, query: new URLSearchParams(), body: { url } });
+    const call = (url: string) => route.handler({ method: 'POST', path: '/scio/check', client: '127.0.0.1', secure: false, params: {}, query: new URLSearchParams(), body: { url } });
     expect(await call(BASE)).toEqual({ deckCount: 3 });
     await expect(call('http://192.0.2.99')).rejects.toThrow('Unter dieser Adresse antwortet kein Scio.');
     expect(module.scio.getSettings()).toEqual({ enabled: false, url: null });

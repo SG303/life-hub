@@ -1,0 +1,207 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { transaction, type Db } from '../../core/db.js';
+import { HttpError, type Session } from '../../core/http.js';
+import { log } from '../../core/log.js';
+import { Attempts } from './attempts.js';
+import { hashPassword, PASSWORD_LIMITS, verifyPassword } from './password.js';
+import { normalizeSetupCode, SetupCode } from './setupCode.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A session ends after this long without use. */
+export const SESSION_DAYS = 90;
+
+export type SessionInfo =
+  | { state: 'setup' }
+  | { state: 'signed_out' }
+  | { state: 'signed_in'; username: string; otherSessions: number };
+
+interface UserRow {
+  id: number;
+  username: string;
+  password_hash: string;
+}
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest();
+const sessionId = (token: string) => sha256(token).toString('hex');
+const sessionEnd = (now: Date) => new Date(now.getTime() + SESSION_DAYS * DAY_MS).toISOString();
+const normalizeUsername = (value: string) => value.trim().toLowerCase();
+
+export const notSignedIn = () => new HttpError(401, 'not_signed_in', 'Du bist nicht angemeldet.');
+
+function checkPassword(password: string): void {
+  if (password.length < PASSWORD_LIMITS.min) {
+    throw new HttpError(400, 'invalid_password', `Das Passwort braucht mindestens ${PASSWORD_LIMITS.min} Zeichen.`);
+  }
+  if (password.length > PASSWORD_LIMITS.max) {
+    throw new HttpError(400, 'invalid_password', `Das Passwort darf höchstens ${PASSWORD_LIMITS.max} Zeichen lang sein.`);
+  }
+}
+
+/** The one account of this app, its sessions and the first setup. */
+export class AuthService {
+  private readonly db: Db;
+  private readonly setupCode: SetupCode;
+  private readonly attempts = new Attempts();
+  /** Compared against when the name is unknown, so both cases take the same time. */
+  private readonly dummyHash = hashPassword(randomBytes(16).toString('hex'));
+
+  constructor(db: Db, dataDir: string) {
+    this.db = db;
+    this.setupCode = new SetupCode(dataDir);
+  }
+
+  /** At startup: offers a setup code while no account exists, otherwise clears a leftover one. */
+  prepareSetup(): void {
+    if (this.user()) {
+      this.setupCode.remove();
+      return;
+    }
+    // Only the path: the code is a secret and logs must not contain any.
+    log.info('no account yet, the setup code is in a file', { file: this.setupCode.create() });
+  }
+
+  info(session: Session | undefined, now = new Date()): SessionInfo {
+    if (!session) return { state: this.user() ? 'signed_out' : 'setup' };
+    const { others } = this.db
+      .prepare('SELECT COUNT(*) AS others FROM sessions WHERE user_id = ? AND id <> ? AND expires_at > ?')
+      .get(session.userId, session.id, now.toISOString()) as { others: number };
+    return { state: 'signed_in', username: session.username, otherSessions: others };
+  }
+
+  /** Creates the account with the code from the server and returns the token of its first session. */
+  async setup(client: string, data: { code: string; username: string; password: string }): Promise<string> {
+    const exists = () => new HttpError(409, 'account_exists', 'Es gibt schon ein Konto. Melde dich damit an.');
+    if (this.user()) throw exists();
+    const username = normalizeUsername(data.username);
+    if (!/^[a-z0-9._-]{2,32}$/.test(username)) {
+      throw new HttpError(
+        400,
+        'invalid_username',
+        'Der Benutzername braucht 2 bis 32 Zeichen: Buchstaben a–z, Ziffern, Punkt, Binde- oder Unterstrich.',
+      );
+    }
+    checkPassword(data.password);
+
+    const keys = [`ip:${client}`, 'setup'];
+    this.takeAttempt(keys);
+    const code = this.setupCode.value;
+    if (!code || !timingSafeEqual(sha256(normalizeSetupCode(data.code)), sha256(code))) {
+      throw new HttpError(400, 'invalid_code', 'Der Einrichtungscode stimmt nicht.');
+    }
+    this.attempts.clear(keys);
+
+    const passwordHash = await hashPassword(data.password);
+    // The fixed id lets only one of two simultaneous setups win.
+    const { changes } = this.db
+      .prepare('INSERT INTO users (id, username, password_hash, created_at) VALUES (1, ?, ?, ?) ON CONFLICT DO NOTHING')
+      .run(username, passwordHash, new Date().toISOString());
+    if (!changes) throw exists();
+    try {
+      this.setupCode.remove();
+    } catch (error) {
+      // Already useless: with an account no code is accepted, and the next start tries again.
+      log.warn('setup code file could not be deleted', { error: String(error) });
+    }
+    log.info('account created');
+    return this.createSession(1);
+  }
+
+  /** Checks name and password and returns the token of a new session. */
+  async login(client: string, data: { username: string; password: string }): Promise<string> {
+    const username = normalizeUsername(data.username);
+    const keys = [`ip:${client}`, `user:${username}`];
+    this.takeAttempt(keys);
+    const user = this.user();
+    const known = user?.username === username ? user : undefined;
+    const ok = await verifyPassword(data.password, known?.password_hash ?? (await this.dummyHash));
+    const wrong = () => new HttpError(400, 'invalid_credentials', 'Benutzername oder Passwort ist falsch.');
+    if (!known || !ok) throw wrong();
+    // The password may have been changed or reset during the check: the session is issued only while
+    // the checked hash is still the stored one, in one transaction because the reset is another process.
+    const token = transaction(this.db, () => {
+      const { changes } = this.db
+        .prepare('UPDATE users SET last_login_at = ? WHERE id = ? AND password_hash = ?')
+        .run(new Date().toISOString(), known.id, known.password_hash);
+      return changes ? this.createSession(known.id) : undefined;
+    });
+    if (!token) throw wrong();
+    this.attempts.clear(keys);
+    return token;
+  }
+
+  /** Changes the password after checking the current one and signs out all other devices. */
+  async changePassword(client: string, session: Session, data: { current: string; password: string }): Promise<void> {
+    checkPassword(data.password);
+    const keys = [`ip:${client}`, `user:${session.username}`];
+    this.takeAttempt(keys);
+    const user = this.user();
+    const wrong = () => new HttpError(400, 'wrong_password', 'Das bisherige Passwort ist falsch.');
+    if (!user || !(await verifyPassword(data.current, user.password_hash))) throw wrong();
+    const passwordHash = await hashPassword(data.password);
+    // As in `login`: another change, a reset or a sign-out may have happened meanwhile and wins.
+    transaction(this.db, () => {
+      const { changes } = this.db
+        .prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
+        .run(passwordHash, user.id, user.password_hash);
+      if (!changes) throw wrong();
+      if (!this.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(session.id)) throw notSignedIn();
+      this.endOtherSessions(session);
+    });
+    this.attempts.clear(keys);
+    log.info('password changed');
+  }
+
+  /** Sets a random password and signs out every device; undefined without an account. */
+  async resetPassword(): Promise<{ username: string; password: string } | undefined> {
+    const user = this.user();
+    if (!user) return undefined;
+    const password = randomBytes(12).toString('base64url');
+    const passwordHash = await hashPassword(password);
+    transaction(this.db, () => {
+      this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, user.id);
+      this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    });
+    return { username: user.username, password };
+  }
+
+  /** The session of a cookie token. Using it extends it, at most once a day to avoid constant writes. */
+  resolve(token: string, now = new Date()): { session: Session; extended: boolean } | undefined {
+    const id = sessionId(token);
+    const row = this.db
+      .prepare(
+        `SELECT s.expires_at, u.id AS user_id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.id = ? AND s.expires_at > ?`,
+      )
+      .get(id, now.toISOString()) as { expires_at: string; user_id: number; username: string } | undefined;
+    if (!row) return undefined;
+    const extended = Date.parse(row.expires_at) - now.getTime() < (SESSION_DAYS - 1) * DAY_MS;
+    if (extended) this.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(sessionEnd(now), id);
+    return { session: { id, userId: row.user_id, username: row.username }, extended };
+  }
+
+  endSession(session: Session): void {
+    this.db.prepare('DELETE FROM sessions WHERE id = ?').run(session.id);
+  }
+
+  endOtherSessions(session: Session): void {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').run(session.userId, session.id);
+  }
+
+  private user(): UserRow | undefined {
+    return this.db.prepare('SELECT id, username, password_hash FROM users').get() as UserRow | undefined;
+  }
+
+  private createSession(userId: number, now = new Date()): string {
+    const token = randomBytes(32).toString('base64url');
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now.toISOString());
+    this.db
+      .prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .run(sessionId(token), userId, now.toISOString(), sessionEnd(now));
+    return token;
+  }
+
+  private takeAttempt(keys: string[]): void {
+    const wait = this.attempts.take(keys);
+    if (wait) throw new HttpError(429, 'too_many_attempts', `Zu viele Fehlversuche. Versuche es in ${wait} Sekunden wieder.`);
+  }
+}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import AccountSettings from '../components/AccountSettings.svelte';
   import Icon from '../components/Icon.svelte';
   import Sheet from '../components/Sheet.svelte';
   import SourceForm from '../components/SourceForm.svelte';
@@ -6,6 +8,7 @@
   import { ago, TYPE_LABEL, TYPE_SINGULAR } from '../lib/format';
   import { isPackageName, LINK_APP_LABEL, LINK_APPS, type LinkAppId } from '../lib/linkApps';
   import { linkApps, setLinkApp } from '../lib/linkApps.svelte';
+  import { router } from '../lib/router.svelte';
   import { THEME_OPTIONS } from '../lib/theme';
   import { TEXT_SIZE_OPTIONS } from '../lib/textSize';
   import { setTextSize, textSize } from '../lib/textSize.svelte';
@@ -124,6 +127,15 @@
       () => undefined,
     );
     api.agentStatus().then((s) => (agent = s), () => undefined);
+  });
+
+  // After signing in: back to «Konto», once the sources above it have their height.
+  $effect(() => {
+    if (!loaded || !router.params.has('konto')) return;
+    void tick().then(() => {
+      document.getElementById('h-account')?.scrollIntoView({ block: 'start' });
+      router.go('/mehr', { replace: true });
+    });
   });
 
   async function setBookmarkExpiry(days: BookmarkExpiryDays) {
@@ -423,6 +435,8 @@
   {#if scioMessage}<p class="setting-status" role="status">{scioMessage}</p>{/if}
   {#if scioError}<p class="notice error" role="alert">{scioError}</p>{/if}
 </section>
+
+<AccountSettings />
 
 <section aria-labelledby="h-info">
   <div class="section-head"><h2 id="h-info">Info</h2></div>
