@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-29
+
 ### Added
 
 - **Mehr → Konto**: create an account and sign in with a user name and password. Creating it needs a one-time code from the server (`docker compose exec life-hub cat /data/setup-code`), so nobody else can do it first. A device stays signed in until it has not been used for 90 days. You can change the password, sign out and sign out all other devices; a command on the server sets a new password if you forget it.
@@ -328,7 +330,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.30.1...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/SG303/life-hub/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/SG303/life-hub/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/SG303/life-hub/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/SG303/life-hub/compare/v0.28.0...v0.29.0
