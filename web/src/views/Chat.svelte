@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { fromAction } from 'svelte/attachments';
   import Icon from '../components/Icon.svelte';
   import Sheet from '../components/Sheet.svelte';
   import SwipeRow from '../components/SwipeRow.svelte';
@@ -802,12 +803,12 @@
       },
     ]}
   >
-    <div class="row" class:current={item.id === thread?.id}>
+    <div class={['row', { current: item.id === thread?.id }]}>
       <a href="/chat?thread={item.id}" onclick={(e) => open(e, `/chat?thread=${item.id}`)}>
         <span class="row-title">{item.title}</span>
         <span class="meta">
           {#if item.unread}<span class="signal">Neu</span>{/if}{item.unread ? ', ' : ''}{#if item.woke}<span class="signal">Wieder da</span>{/if}{item.woke ? ', ' : ''}{item.startedByAgent ? 'Vom Agenten, ' : ''}<span
-            class:shimmer={item.pending}>{rowMeta(item)}</span
+            class={{ shimmer: item.pending }}>{rowMeta(item)}</span
           >
         </span>
       </a>
@@ -819,7 +820,7 @@
 {/snippet}
 
 {#snippet excerpt(text: string, query: string)}
-  {@const part = splitExcerpt(text, query)}{part.before}{#if part.match}<mark>{part.match}</mark>{/if}{part.after}
+  {const part = $derived(splitExcerpt(text, query))}{part.before}{#if part.match}<mark>{part.match}</mark>{/if}{part.after}
 {/snippet}
 
 <!-- A sent file opens in a new tab: pictures as a preview, PDFs and text files as a tile with name and size. -->
@@ -848,12 +849,16 @@
   {#if status}
     <span class="agent-status" data-testid="agent-status">
       <span
-        class="dot"
-        class:up={status.configured && status.reachable}
-        class:off={!status.configured}
-        class:thinking={live && pending && !liveText}
-        class:writing={live && pending && Boolean(liveText)}
-        class:failed={live && turnFailed}
+        class={[
+          'dot',
+          {
+            up: status.configured && status.reachable,
+            off: !status.configured,
+            thinking: live && pending && !liveText,
+            writing: live && pending && Boolean(liveText),
+            failed: live && turnFailed,
+          },
+        ]}
         aria-hidden="true"
       >
         {#if live}
@@ -868,7 +873,7 @@
   {/if}
 {/snippet}
 
-<div class="chat" class:open={conversationOpen}>
+<div class={['chat', { open: conversationOpen }]}>
   <section class="list-pane" aria-labelledby="h-chat">
     <header class="page-head">
       <h1 id="h-chat">Chat</h1>
@@ -904,14 +909,14 @@
         </p>
         <ul class="list" data-testid="chat-search">
           {#each hits.items as hit (hit.thread.id)}
-            {@const path = `/chat?thread=${hit.thread.id}`}
+            {const path = $derived(`/chat?thread=${hit.thread.id}`)}
             <li class="hit">
               <a class="hit-title" href={path} onclick={(e) => open(e, path)}>
                 <span class="row-title">{@render excerpt(hit.thread.title, hits.query)}</span>
                 <span class="meta">{rowMeta(hit.thread)}</span>
               </a>
               {#each hit.snippets as snippet, index (index)}
-                {@const target = `${path}&nachricht=${snippet.messageId}`}
+                {const target = $derived(`${path}&nachricht=${snippet.messageId}`)}
                 <a class="hit-text" href={target} onclick={(e) => open(e, target)}>
                   {#if snippet.role === 'user'}<span class="hit-you">Du:</span>{/if}
                   {@render excerpt(snippet.text, hits.query)}
@@ -979,15 +984,15 @@
     </header>
 
     <div class="log-wrap">
-      <div class="log" bind:this={log} onscroll={onLogScroll} use:copyButtons data-testid="chat-log">
+      <div class="log" bind:this={log} onscroll={onLogScroll} {@attach fromAction(copyButtons)} data-testid="chat-log">
         {#each messages as message (message.id)}
           {#if message.role === 'user'}
-            {@const { question, context: sentContext } = splitQuestion(message.content)}
+            {const { question, context: sentContext } = $derived(splitQuestion(message.content))}
             <!-- Your message reads as the headline of the answer below it. -->
-            <div class="turn" class:editing={editing?.id === message.id} data-message={message.id}>
+            <div class={['turn', { editing: editing?.id === message.id }]} data-message={message.id}>
               {#if question}
                 <div class="question">
-                  <div class="message user" class:headline={isHeadline(question)} data-testid="message-user"><p>{question}</p></div>
+                  <div class={['message', 'user', { headline: isHeadline(question) }]} data-testid="message-user"><p>{question}</p></div>
                   <button class="icon-button" type="button" disabled={pending} aria-label="Nachricht bearbeiten" onclick={() => startEdit(message)}>
                     <Icon name="edit" size={18} />
                   </button>
@@ -1000,7 +1005,7 @@
                 </details>
               {/if}
               {#if message.attachments.length}
-                <ul class="sent-files" class:single={message.attachments.length === 1} aria-label="Anhänge" data-testid="message-attachments">
+                <ul class={['sent-files', { single: message.attachments.length === 1 }]} aria-label="Anhänge" data-testid="message-attachments">
                   {#each message.attachments as file (file.id)}
                     <li>{@render attachmentLink(file)}</li>
                   {/each}
@@ -1008,7 +1013,7 @@
               {/if}
             </div>
           {:else if message.role === 'assistant'}
-            <div class="message assistant" data-testid="message-assistant" data-message={message.id} use:charts={message.content}>
+            <div class="message assistant" data-testid="message-assistant" data-message={message.id} {@attach fromAction(charts, () => message.content)}>
               {#if message.toolTrace.length}
                 <details class="tool-trace" data-testid="tool-trace">
                   <summary>
@@ -1017,7 +1022,7 @@
                   </summary>
                   <ul class="tool-list">
                     {#each message.toolTrace as step (step.id)}
-                      <li class="tool-step" class:error={step.status === 'error'} data-testid="tool-step">
+                      <li class={['tool-step', { error: step.status === 'error' }]} data-testid="tool-step">
                         <span class="step-dot" aria-hidden="true"></span>
                         <span>{step.label}</span>
                       </li>
@@ -1029,7 +1034,7 @@
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
               {@html renderMarkdown(message.content)}
               {#if message.incomplete}<p class="incomplete" data-testid="message-incomplete">(unvollständig)</p>{/if}
-              <button class="icon-button copy-reply" class:done={copiedId === message.id} type="button" aria-label="Antwort kopieren" onclick={() => copyReply(message)}>
+              <button class={['icon-button', 'copy-reply', { done: copiedId === message.id }]} type="button" aria-label="Antwort kopieren" onclick={() => copyReply(message)}>
                 <Icon name={copiedId === message.id ? 'check' : 'copy'} size={18} />
               </button>
             </div>
@@ -1047,7 +1052,7 @@
             {#if liveSteps.length}
               <ul class="tool-list live" aria-label="Abfragen des Agenten" data-testid="live-tool-trace">
                 {#each liveSteps as step (step.id)}
-                  <li class="tool-step" class:running={step.status === 'running'} class:error={step.status === 'error'} data-testid="tool-step">
+                  <li class={['tool-step', { running: step.status === 'running', error: step.status === 'error' }]} data-testid="tool-step">
                     <span class="step-dot" aria-hidden="true"></span>
                     <span>{step.label}</span>
                   </li>
@@ -1056,7 +1061,7 @@
             {/if}
             {#if liveText}
               <!-- streamMarkdown renders through the sanitizing renderer and appends new words so they can fade in. -->
-              <div class="message assistant streaming" data-testid="message-assistant-streaming" use:streamMarkdown={liveText}></div>
+              <div class="message assistant streaming" data-testid="message-assistant-streaming" {@attach fromAction(streamMarkdown, () => liveText)}></div>
             {:else}
               <p class="thinking shimmer" role="status">{approvals.length ? 'Wartet auf deine Freigabe …' : 'Agent antwortet …'}</p>
             {/if}
@@ -1108,8 +1113,7 @@
     {/each}
 
     <form
-      class="composer"
-      class:dragging
+      class={['composer', { dragging }]}
       onsubmit={send}
       ondragover={dragOver}
       ondragleave={() => (dragging = false)}
@@ -1146,7 +1150,7 @@
       {:else if draftFiles.length}
         <ul class="draft-files" aria-label="Ausgewählte Anhänge" data-testid="draft-attachments">
           {#each draftFiles as entry (entry.key)}
-            <li class="draft-file {entry.kind}" class:loading={!entry.file} data-testid="draft-attachment">
+            <li class={['draft-file', entry.kind, { loading: !entry.file }]} data-testid="draft-attachment">
               {#if entry.kind === 'image' && entry.file}
                 <img src={entry.file.url} alt={entry.name} />
               {:else}

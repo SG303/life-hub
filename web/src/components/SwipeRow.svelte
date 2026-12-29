@@ -195,7 +195,7 @@
   data-swipe-open={open ? 'true' : undefined}
 >
   {#if right && offset > 0}
-    <div class="swipe-right" class:armed aria-hidden="true">
+    <div class={['swipe-right', { armed }]} aria-hidden="true">
       <Icon name={right.icon} size={20} />
       <span>{right.label}</span>
     </div>
@@ -205,8 +205,7 @@
     <div class="swipe-left" data-testid="swipe-actions">
       {#each left as action (action.label)}
         <button
-          class="swipe-action tone-{action.tone ?? 'neutral'}"
-          class:pressed={action.pressed}
+          class={['swipe-action', `tone-${action.tone ?? 'neutral'}`, { pressed: action.pressed }]}
           type="button"
           aria-pressed={action.pressed}
           onclick={() => triggerLeft(action)}
@@ -221,8 +220,7 @@
   <!-- Touch-only swipe container; all actions remain accessible via regular buttons and keyboard. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="swipe-content"
-    class:dragging
+    class={['swipe-content', { dragging }]}
     style:transform={offset !== 0 ? `translate3d(${offset}px, 0, 0)` : undefined}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}

@@ -99,7 +99,7 @@
 {/snippet}
 
 {#snippet inner()}
-  <div class="body" class:with-image={showImage} data-image={showImage ? imageMode : undefined}>
+  <div class={['body', { 'with-image': showImage }]} data-image={showImage ? imageMode : undefined}>
     {#if showImage}{@render picture()}{/if}
     <div class="meta-line">
       <p class="meta">
@@ -225,7 +225,7 @@
       : []),
   ]}
 >
-  <div class="entry {variant} {layout}" data-entry={item.id} class:read={item.read} data-expired={expired ? 'true' : undefined}>
+  <div class={['entry', variant, layout, { read: item.read }]} data-entry={item.id} data-expired={expired ? 'true' : undefined}>
     {@render inner()}
   </div>
 </SwipeRow>

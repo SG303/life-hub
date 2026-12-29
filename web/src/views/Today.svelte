@@ -192,7 +192,7 @@
 <header class="page-head">
   <h1>Heute</h1>
   {#if agent}
-    {@const state = !agent.configured ? 'off' : agent.reachable ? 'up' : 'down'}
+    {const state = $derived(!agent.configured ? 'off' : agent.reachable ? 'up' : 'down')}
     <p class="agent {state}" title={STATE_LABEL[state]}>
       Agent<span class="visually-hidden">: {STATE_LABEL[state]}</span>
     </p>
@@ -204,7 +204,7 @@
 {/if}
 
 {#if cockpit && showAnything}
-  <div class="layout" class:single={!sections.length || !(due.length || showScio || showReview)}>
+  <div class={['layout', { single: !sections.length || !(due.length || showScio || showReview) }]}>
     {#if due.length}
       <section class="tasks" aria-labelledby="h-tasks">
         <h2 id="h-tasks" class="visually-hidden">Aufgaben</h2>
@@ -221,7 +221,7 @@
         <h2 id="h-feeds" class="visually-hidden">Neu in deinen Feeds</h2>
         {#each sections as section (section.type)}
           <div class="shelf" data-testid="today-{section.type}">
-            <h3 class:visually-hidden={section.lead}>{TYPE_LABEL[section.type]}</h3>
+            <h3 class={{ 'visually-hidden': section.lead }}>{TYPE_LABEL[section.type]}</h3>
             <ul class="list bleed">
               {#if section.lead}{@render entry(section.lead, 'lead')}{/if}
               {#each section.rows as item (item.id)}{@render entry(item, 'row')}{/each}
@@ -244,7 +244,7 @@
         </div>
         <ul class="list">
           {#each expiredBookmarks.items as item (item.id)}
-            {@const link = linkFor(item)}
+            {const link = $derived(linkFor(item))}
             <li class="review-item" data-testid="expired-bookmark">
               <p class="meta">{item.sourceTitle}</p>
               {#if link}
