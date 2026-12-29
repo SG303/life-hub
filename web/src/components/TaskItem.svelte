@@ -183,7 +183,7 @@
         { label: 'Löschen', icon: 'trash', tone: 'danger', onclick: () => (confirmDelete = true) },
       ]}
 >
-  <div class="task" class:done={task.done} class:overdue>
+  <div class={['task', { done: task.done, overdue }]}>
     {@render inner()}
   </div>
 </SwipeRow>

@@ -349,7 +349,7 @@
   <h1>Feeds</h1>
   <div class="icons">
     <button class="icon-button" type="button" onclick={refresh} disabled={refreshing} aria-label="Aktualisieren" title="Aktualisieren">
-      <span class="glyph" class:spin={refreshing || feedRefresh.running}><Icon name="refresh" size={21} /></span>
+      <span class={['glyph', { spin: refreshing || feedRefresh.running }]}><Icon name="refresh" size={21} /></span>
     </button>
     <button
       class="icon-button"
@@ -448,7 +448,7 @@
 {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
 {#if items.length}
-  <ul class="list bleed entries" class:cards={layout === 'cards'}>
+  <ul class={['list', 'bleed', 'entries', { cards: layout === 'cards' }]}>
     {#each items as item (item.id)}
       <FeedEntry
         {item}

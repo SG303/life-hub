@@ -89,7 +89,7 @@
 
 <a class="skip" href="#inhalt">Zum Inhalt springen</a>
 
-<main id="inhalt" tabindex="-1" class:narrow={current.path !== '/' && current.path !== '/chat'}>
+<main id="inhalt" tabindex="-1" class={{ narrow: current.path !== '/' && current.path !== '/chat' }}>
   {#if current.path === '/'}
     <Today />
   {:else if current.path === '/aufgaben'}
@@ -104,11 +104,11 @@
 </main>
 
 <!-- The dock is attached to the bottom edge; Chat sits in the middle and opens a new chat on a long press. -->
-<nav class="dock" class:chat-open={chatOpen} aria-label="Hauptnavigation">
+<nav class={['dock', { 'chat-open': chatOpen }]} aria-label="Hauptnavigation">
   {#each NAV as entry (entry.path)}
     <a
       href={entry.path}
-      class:chat={entry.path === '/chat'}
+      class={{ chat: entry.path === '/chat' }}
       aria-current={entry.path === current.path ? 'page' : undefined}
       draggable={entry.path === '/chat' ? false : undefined}
       onclick={(e) => navigate(e, entry.path)}

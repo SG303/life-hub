@@ -231,7 +231,7 @@
 
   <Sheet bind:open={menuOpen} title={menuSource?.title ?? 'Quelle'}>
     {#if menuSource}
-      {@const source = menuSource}
+      {const source = $derived(menuSource)}
       <p class="meta url">{source.url}</p>
       <p class="meta">{source.lastFetchedAt ? `Zuletzt abgerufen ${ago(source.lastFetchedAt)}` : 'Noch nicht abgerufen'}</p>
       <ul class="menu-list">
@@ -256,7 +256,7 @@
   {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
   {#each TYPES as type (type)}
-    {@const group = sources.filter((s) => s.type === type)}
+    {const group = $derived(sources.filter((s) => s.type === type))}
     {#if group.length}
       <section class="group" aria-labelledby="h-{type}">
         <h3 id="h-{type}">{TYPE_LABEL[type]} <span>{group.length}</span></h3>

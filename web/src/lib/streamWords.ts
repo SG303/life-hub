@@ -11,7 +11,7 @@ import { renderMarkdown } from './markdown';
  * (whitespace-only text stays a text node, so `:last-child` still finds the last block).
  * Chart blocks are copied whole and mounted (with animation) as soon as their fence closes.
  *
- * Usage: `<div use:streamMarkdown={text}></div>`
+ * Usage: `<div {@attach fromAction(streamMarkdown, () => text)}></div>`
  */
 export function streamMarkdown(node: HTMLElement, text: string) {
   let previous: Node = document.createElement('template').content;

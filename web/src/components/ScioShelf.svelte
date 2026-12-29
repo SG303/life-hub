@@ -33,7 +33,7 @@
   {/if}
 
   {#if data}
-    <div class:stale>
+    <div class={{ stale }}>
       {#if data.decks.length}
         <ul class="decks">
           {#each data.decks as deck (deck.id)}
