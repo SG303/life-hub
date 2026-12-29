@@ -17,6 +17,7 @@ import {
 const WIDE_PNG = solidPng(960, 540);
 const SMALL_PNG = solidPng(200, 200, [217, 154, 94]);
 
+export const SCIO_KEY = 'scio_fixture-key';
 const scioStreak = { current_streak: 6, longest_streak: 9, reviews_today: 12, daily_goal: 20, due_today: 23 };
 const scioSubjects = [
   { id: 1, title: 'Biologie' },
@@ -38,6 +39,15 @@ const scioDecks = [
 export function createFixtureHandler(origin: () => string) {
   return (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
     const url = new URL(req.url ?? '/', 'http://fixture.invalid');
+    // The fake Scio once more, but only with its API key.
+    if (url.pathname.startsWith('/scio-locked/')) {
+      if (req.headers.authorization !== `Bearer ${SCIO_KEY}`) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end('{"detail":"invalid key"}');
+        return true;
+      }
+      url.pathname = url.pathname.replace('/scio-locked/', '/scio/');
+    }
     const send = (status: number, type: string, body: string | Buffer, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': type, ...headers });
       res.end(body);

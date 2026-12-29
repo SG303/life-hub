@@ -50,8 +50,12 @@
     podcast: linkApps.podcast.package ?? '',
   });
   let linkError = $state<Partial<Record<FeedType, string>>>({});
-  let scio = $state<ScioSettings>({ enabled: false, url: null });
+  let scio = $state<ScioSettings>({ enabled: false, url: null, hasKey: false });
   let scioUrl = $state('');
+  /** Only what is being typed; a stored key never comes back from the server. */
+  let scioKey = $state('');
+  /** The stored key belongs to the stored address and is dropped with it. */
+  const scioMoves = $derived(scio.hasKey && scioUrl.trim().replace(/\/+$/, '') !== scio.url);
   let scioBusy = $state(false);
   let scioMessage = $state('');
   let scioError = $state('');
@@ -73,16 +77,26 @@
   function saveScio(enabled: boolean) {
     return scioRun(async () => {
       const url = scioUrl.trim();
-      scio = await api.updateScioSettings(url ? { url, enabled } : { url: null, enabled: false });
+      const key = scioKey.trim() || undefined;
+      scio = await api.updateScioSettings(url ? { url, enabled, key } : { url: null, enabled: false });
       scioUrl = scio.url ?? '';
+      scioKey = '';
       if (!scio.url) return 'Scio ist getrennt.';
       return scio.enabled ? 'Gespeichert. Die fälligen Lernkarten erscheinen in «Heute».' : 'Scio ist ausgeschaltet.';
     });
   }
 
+  function removeScioKey() {
+    return scioRun(async () => {
+      scio = await api.updateScioSettings({ key: null });
+      scioKey = '';
+      return 'Schlüssel entfernt.';
+    });
+  }
+
   function checkScio() {
     return scioRun(async () => {
-      const { deckCount } = await api.checkScio(scioUrl.trim());
+      const { deckCount } = await api.checkScio(scioUrl.trim(), scioKey.trim() || undefined);
       return `Verbindung ok: ${deckCount === 1 ? '1 Deck' : `${deckCount} Decks`} gefunden.`;
     });
   }
@@ -129,11 +143,12 @@
     api.agentStatus().then((s) => (agent = s), () => undefined);
   });
 
-  // After signing in: back to «Konto», once the sources above it have their height.
+  // `?konto` after signing in, `?scio` from the shelf in Heute: to that section, once the sources above it have their height.
   $effect(() => {
-    if (!loaded || !router.params.has('konto')) return;
+    const target = router.params.has('konto') ? 'h-account' : router.params.has('scio') ? 'h-apps' : undefined;
+    if (!loaded || !target) return;
     void tick().then(() => {
-      document.getElementById('h-account')?.scrollIntoView({ block: 'start' });
+      document.getElementById(target)?.scrollIntoView({ block: 'start' });
       router.go('/mehr', { replace: true });
     });
   });
@@ -427,6 +442,31 @@
       />
       <span class="meta">Die Adresse, unter der du Scio im Browser öffnest, ohne «/api».</span>
     </label>
+    <label class="field scio-key">
+      API-Schlüssel aus Scio (optional)
+      <input
+        class="input"
+        type="password"
+        bind:value={scioKey}
+        placeholder={scio.hasKey && !scioMoves ? 'Hinterlegt' : ''}
+        maxlength="500"
+        autocapitalize="off"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span class="meta">
+        {#if scioMoves}
+          Der hinterlegte Schlüssel gilt nur für die bisherige Adresse und wird beim Speichern entfernt.
+        {:else if scio.hasKey}
+          Zum Ersetzen einen neuen eintragen.
+        {:else}
+          Nur nötig, wenn Scio einen verlangt. «Nur lesen» genügt.
+        {/if}
+      </span>
+    </label>
+    {#if scio.hasKey && !scioMoves}
+      <button class="text-action danger" type="button" disabled={scioBusy} onclick={removeScioKey}>Schlüssel entfernen</button>
+    {/if}
     <div class="app-actions">
       <button class="button" type="button" disabled={scioBusy || !scioUrl.trim()} onclick={checkScio}>Verbindung prüfen</button>
       <button class="button primary" type="submit" disabled={scioBusy}>Speichern</button>
@@ -562,6 +602,10 @@
 
   .app-form {
     margin-top: 1.1rem;
+  }
+
+  .scio-key {
+    margin-top: 0.85rem;
   }
 
   .app-actions {
