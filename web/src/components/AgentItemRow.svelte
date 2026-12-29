@@ -43,7 +43,7 @@
 </script>
 
 <!-- Agent-written text: plain interpolation only (escaped), never Markdown or HTML. -->
-<li class="item" class:closed={!open} class:late data-testid="agent-item">
+<li class={['item', { closed: !open, late }]} data-testid="agent-item">
   <span class="mark" aria-hidden="true"><Icon name="chat" size={20} /></span>
   <div class="body">
     <p class="title">{item.title}</p>

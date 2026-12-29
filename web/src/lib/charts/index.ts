@@ -28,7 +28,7 @@ export function hydrateCharts(root: HTMLElement, animate: boolean): void {
   );
 }
 
-/** Svelte action for a finished assistant message: `use:charts={message.content}`. */
+/** Svelte action for a finished assistant message: `{@attach fromAction(charts, () => message.content)}`. */
 export function charts(node: HTMLElement, _content: string) {
   hydrateCharts(node, false);
   return {
