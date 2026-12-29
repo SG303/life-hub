@@ -35,14 +35,14 @@ function attachmentIds(value: unknown): number[] | undefined {
 export function chatRoutes(chat: ChatService, agent: AgentClient): Router {
   const threadState = (id: number) => ({ thread: chat.requireThread(id), messages: chat.messages(id) });
   return new Router()
-    .get('/status', () => agent.status())
+    .get('/status', () => agent.status(), 'read')
     .get('/context', ({ query }) => {
       const ctx = context({ type: query.get('type'), id: query.get('id') })!;
       return chat.snapshot(ctx.type, ctx.id);
     })
-    .get('/threads', () => ({ items: chat.listThreads() }))
+    .get('/threads', () => ({ items: chat.listThreads() }), 'read')
     .get('/search', ({ query }) => chat.searchThreads(input.string(query.get('q')?.trim(), 'Suche', SEARCH_LIMITS.query, true)!))
-    .get('/unread', () => ({ count: chat.unreadCount() }))
+    .get('/unread', () => ({ count: chat.unreadCount() }), 'read')
     .post('/threads', ({ body }) => {
       const data = input.object(body);
       return reply(201, chat.createThread({ context: context(data.context) }));

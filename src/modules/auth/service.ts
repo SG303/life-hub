@@ -144,7 +144,7 @@ export class AuthService {
         .prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
         .run(passwordHash, user.id, user.password_hash);
       if (!changes) throw wrong();
-      if (!this.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(session.id)) throw notSignedIn();
+      if (!this.isActive(session)) throw notSignedIn();
       this.endOtherSessions(session);
     });
     this.attempts.clear(keys);
@@ -169,14 +169,23 @@ export class AuthService {
     const id = sessionId(token);
     const row = this.db
       .prepare(
-        `SELECT s.expires_at, u.id AS user_id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+        `SELECT u.id AS user_id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.id = ? AND s.expires_at > ?`,
       )
-      .get(id, now.toISOString()) as { expires_at: string; user_id: number; username: string } | undefined;
+      .get(id, now.toISOString()) as { user_id: number; username: string } | undefined;
     if (!row) return undefined;
-    const extended = Date.parse(row.expires_at) - now.getTime() < (SESSION_DAYS - 1) * DAY_MS;
-    if (extended) this.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(sessionEnd(now), id);
-    return { session: { id, userId: row.user_id, username: row.username }, extended };
+    return { session: { id, userId: row.user_id, username: row.username }, extended: this.extend(id, now) };
+  }
+
+  /** Lets a session last its full time again; false when that happened within a day. */
+  extend(id: string, now = new Date()): boolean {
+    const nextDue = new Date(now.getTime() + (SESSION_DAYS - 1) * DAY_MS).toISOString();
+    return this.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ? AND expires_at < ?').run(sessionEnd(now), id, nextDue).changes > 0;
+  }
+
+  /** Whether the session still exists; it may have ended since the request was read. */
+  isActive(session: Session): boolean {
+    return this.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(session.id) !== undefined;
   }
 
   endSession(session: Session): void {

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-29
+
+### Added
+
+- **Mehr → API-Schlüssel**: create a key for each program that uses Life Hub, while signed in. A key only reads by default and can also be allowed to change tasks and feeds. It never sees chat messages, settings or the account. It is shown once, the list tells when it was last used, and you can revoke it at any time.
+- An app that signed in on a device can fetch its own key, which ends when that device is signed out. This prepares the Android app; nothing changes there yet.
+
+### Changed
+
+- Life Hub still works without signing in and without a key, but a request with a wrong or revoked key is refused.
+- Signing out other devices and changing the password now say that a signed-in phone app is signed out too, including its widget.
+
 ## [0.31.0] - 2026-12-29
 
 ### Added
@@ -330,7 +342,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/SG303/life-hub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/SG303/life-hub/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/SG303/life-hub/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/SG303/life-hub/compare/v0.29.0...v0.30.0

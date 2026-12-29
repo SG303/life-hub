@@ -18,7 +18,7 @@ export interface IntegrationsModule {
 export function createIntegrationsModule(db: Db, fetcher: Fetcher = safeFetch): IntegrationsModule {
   const scio = new ScioService(db, fetcher);
   const routes = new Router()
-    .get('/scio', () => scio.summary())
+    .get('/scio', () => scio.summary(), 'read')
     .get('/scio/settings', () => scio.getSettings())
     .patch('/scio/settings', ({ body }) => {
       const data = input.object(body);

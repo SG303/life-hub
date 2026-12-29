@@ -165,6 +165,19 @@ export type SessionInfo =
   | { state: 'signed_out' }
   | { state: 'signed_in'; username: string; otherSessions: number };
 
+export type KeyAccess = 'read' | 'write';
+
+/** A key of another program; the key itself is returned only when it is created. */
+export interface ApiKey {
+  id: number;
+  name: string;
+  access: KeyAccess;
+  /** Belongs to a signed-in device (the Android app); revoking it signs that device out. */
+  device: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 export interface ScioSettings {
   enabled: boolean;
   url: string | null;
@@ -254,6 +267,9 @@ export const api = {
   logout: () => request<void>('POST', '/auth/logout', {}),
   changePassword: (data: { current: string; password: string }) => request<SessionInfo>('POST', '/auth/password', data),
   signOutOthers: () => request<SessionInfo>('DELETE', '/auth/sessions/others'),
+  apiKeys: () => request<{ items: ApiKey[] }>('GET', '/auth/keys'),
+  createApiKey: (data: { name: string; access: KeyAccess }) => request<{ id: number; key: string }>('POST', '/auth/keys', data),
+  revokeApiKey: (id: number) => request<void>('DELETE', `/auth/keys/${id}`),
 
   cockpit: () => request<Cockpit>('GET', '/cockpit'),
 

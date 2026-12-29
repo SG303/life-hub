@@ -103,3 +103,37 @@ test('signs out other devices and changes the password', async ({ page, browser 
   await change('ein neues Passwort', ACCOUNT.password); // back, for the other tests
   await expect(sheet).toBeHidden();
 });
+
+test('creates an API key that other programs can use, and revokes it', async ({ page, playwright }, info) => {
+  const name = `Lern-App ${info.project.name}`;
+  await page.goto('/anmelden');
+  await signIn(page);
+  const section = page.getByTestId('api-keys');
+  await section.getByRole('button', { name: 'Neuer Schlüssel' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Neuer Schlüssel' });
+  await expect(sheet.getByRole('button', { name: 'Nur lesen' })).toHaveAttribute('aria-pressed', 'true');
+  await sheet.getByLabel('Name').fill(name);
+  await sheet.getByRole('button', { name: 'Schlüssel erstellen' }).click();
+
+  const shown = page.getByRole('dialog', { name });
+  const key = (await shown.getByTestId('new-key').innerText()).trim();
+  expect(key).toMatch(/^lifehub_[\w-]{43}$/);
+  await shown.getByRole('button', { name: 'Kopieren' }).click();
+  await expect(shown.getByRole('button', { name: 'Kopiert' })).toBeVisible();
+  await shown.getByRole('button', { name: 'Fertig' }).click();
+  await expect(section).toContainText('noch nie benutzt');
+  expect(await page.content()).not.toContain(key);
+
+  const program = await playwright.request.newContext({ baseURL: DIRECT, extraHTTPHeaders: { Authorization: `Bearer ${key}` } });
+  expect((await program.get('/api/v1/tasks')).status()).toBe(200);
+  expect((await program.post('/api/v1/tasks', { data: { title: 'x' } })).status()).toBe(403);
+  await page.reload();
+  await expect(section).toContainText('Nur lesen, gerade benutzt');
+
+  await section.getByRole('button', { name: `Aktionen: ${name}` }).click();
+  await page.getByRole('dialog', { name }).getByRole('button', { name: 'Widerrufen' }).click();
+  await expect(section.getByRole('status')).toHaveText(`«${name}» widerrufen.`);
+  await expect(section.getByRole('listitem')).toHaveCount(0);
+  expect((await program.get('/api/v1/tasks')).status()).toBe(401);
+  await program.dispose();
+});

@@ -93,6 +93,21 @@ if docker logs "$NAME" 2>&1 | grep -qF -e "$code" -e smoke-test-password -e "$ne
 	echo "FAIL: a secret is in the container log" >&2
 	exit 1
 fi
+session="$(curl -s -D - -o /dev/null -X POST "http://$LAN_IP:$APP_PORT/api/v1/auth/login" \
+	-H "Origin: http://$LAN_IP:$APP_PORT" -H 'Content-Type: application/json' \
+	-d "{\"username\":\"smoke\",\"password\":\"$new_password\"}" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')"
+api_key="$(curl -s -X POST "http://$LAN_IP:$APP_PORT/api/v1/auth/keys" -H "Cookie: $session" \
+	-H "Origin: http://$LAN_IP:$APP_PORT" -H 'Content-Type: application/json' -d '{"name":"smoke"}' | sed -n 's/.*"key":"\([^"]*\)".*/\1/p')"
+with_key() {
+	curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $api_key" "$@" "http://$LAN_IP:$APP_PORT/api/v1/tasks"
+}
+[ "$(with_key)" = "200" ] || fail "reading with an API key failed"
+[ "$(with_key -X POST -H 'Content-Type: application/json' -d '{"title":"x"}')" = "403" ] || fail "a read-only API key could write"
+if docker logs "$NAME" 2>&1 | grep -qF -e "$api_key"; then
+	echo "FAIL: the API key is in the container log" >&2
+	exit 1
+fi
+echo "ok: API key reads, does not write and is not in the log"
 echo "ok: account setup, password reset and sign-in, no secrets in the log"
 
 docker restart "$NAME" >/dev/null
