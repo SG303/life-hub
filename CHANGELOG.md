@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Mehr → Verbundene Apps → Scio**: an optional field for an API key from Scio. Without a key everything works as before. The key is only used for the address it was entered for, is never shown again and can be replaced or removed. **Verbindung prüfen** uses it too.
 - **Heute** says when Scio no longer accepts the key and links to the setting.
 
+### Fixed
+
+- **Mehr**: an address for Scio typed right after opening the page is no longer overwritten by the stored one when that loads slowly.
+
 ## [0.32.0] - 2026-12-29
 
 ### Added

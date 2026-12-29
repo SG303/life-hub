@@ -136,7 +136,8 @@
     api.scioSettings().then(
       (s) => {
         scio = s;
-        scioUrl = s.url ?? '';
+        // A slow answer must not overwrite what is already being typed.
+        scioUrl ||= s.url ?? '';
       },
       () => undefined,
     );

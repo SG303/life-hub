@@ -78,6 +78,11 @@ test('uses an API key for Scio, names a rejected one in Heute and links to the s
   await nav(page, 'Heute');
   await expect(shelf.getByTestId('scio-deck')).toHaveCount(3);
 
+  // The stored settings arrive late: they must not overwrite the address typed in the meantime.
+  await page.route('**/integrations/scio/settings', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
   await nav(page, 'Mehr');
   await section.getByLabel('Adresse von Scio').fill(`${scio}/moved`);
   await expect(section).toContainText('wird beim Speichern entfernt');
