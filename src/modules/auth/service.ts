@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Db } from '../../core/db.js';
+import { transaction, type Db } from '../../core/db.js';
 import { HttpError, type Session } from '../../core/http.js';
 import { log } from '../../core/log.js';
 import { Attempts } from './attempts.js';
@@ -25,6 +25,8 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest();
 const sessionId = (token: string) => sha256(token).toString('hex');
 const sessionEnd = (now: Date) => new Date(now.getTime() + SESSION_DAYS * DAY_MS).toISOString();
 const normalizeUsername = (value: string) => value.trim().toLowerCase();
+
+export const notSignedIn = () => new HttpError(401, 'not_signed_in', 'Du bist nicht angemeldet.');
 
 function checkPassword(password: string): void {
   if (password.length < PASSWORD_LIMITS.min) {
@@ -112,10 +114,19 @@ export class AuthService {
     const user = this.user();
     const known = user?.username === username ? user : undefined;
     const ok = await verifyPassword(data.password, known?.password_hash ?? (await this.dummyHash));
-    if (!known || !ok) throw new HttpError(400, 'invalid_credentials', 'Benutzername oder Passwort ist falsch.');
+    const wrong = () => new HttpError(400, 'invalid_credentials', 'Benutzername oder Passwort ist falsch.');
+    if (!known || !ok) throw wrong();
+    // The password may have been changed or reset during the check: the session is issued only while
+    // the checked hash is still the stored one, in one transaction because the reset is another process.
+    const token = transaction(this.db, () => {
+      const { changes } = this.db
+        .prepare('UPDATE users SET last_login_at = ? WHERE id = ? AND password_hash = ?')
+        .run(new Date().toISOString(), known.id, known.password_hash);
+      return changes ? this.createSession(known.id) : undefined;
+    });
+    if (!token) throw wrong();
     this.attempts.clear(keys);
-    this.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(new Date().toISOString(), known.id);
-    return this.createSession(known.id);
+    return token;
   }
 
   /** Changes the password after checking the current one and signs out all other devices. */
@@ -124,12 +135,19 @@ export class AuthService {
     const keys = [`ip:${client}`, `user:${session.username}`];
     this.takeAttempt(keys);
     const user = this.user();
-    if (!user || !(await verifyPassword(data.current, user.password_hash))) {
-      throw new HttpError(400, 'wrong_password', 'Das bisherige Passwort ist falsch.');
-    }
+    const wrong = () => new HttpError(400, 'wrong_password', 'Das bisherige Passwort ist falsch.');
+    if (!user || !(await verifyPassword(data.current, user.password_hash))) throw wrong();
+    const passwordHash = await hashPassword(data.password);
+    // As in `login`: another change, a reset or a sign-out may have happened meanwhile and wins.
+    transaction(this.db, () => {
+      const { changes } = this.db
+        .prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
+        .run(passwordHash, user.id, user.password_hash);
+      if (!changes) throw wrong();
+      if (!this.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(session.id)) throw notSignedIn();
+      this.endOtherSessions(session);
+    });
     this.attempts.clear(keys);
-    this.setPassword(user.id, await hashPassword(data.password));
-    this.endOtherSessions(session);
     log.info('password changed');
   }
 
@@ -138,8 +156,11 @@ export class AuthService {
     const user = this.user();
     if (!user) return undefined;
     const password = randomBytes(12).toString('base64url');
-    this.setPassword(user.id, await hashPassword(password));
-    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    const passwordHash = await hashPassword(password);
+    transaction(this.db, () => {
+      this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, user.id);
+      this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    });
     return { username: user.username, password };
   }
 
@@ -168,10 +189,6 @@ export class AuthService {
 
   private user(): UserRow | undefined {
     return this.db.prepare('SELECT id, username, password_hash FROM users').get() as UserRow | undefined;
-  }
-
-  private setPassword(userId: number, passwordHash: string): void {
-    this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, userId);
   }
 
   private createSession(userId: number, now = new Date()): string {

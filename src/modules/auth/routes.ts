@@ -1,6 +1,6 @@
 import { HttpError, input, reply, Router, type ApiRequest, type Session } from '../../core/http.js';
 import { clearedSessionCookie, sessionCookie } from './cookie.js';
-import type { AuthService } from './service.js';
+import { notSignedIn, type AuthService } from './service.js';
 
 /** Unlike `input.string`: a password is taken as typed, never trimmed, and never too long to be compared. */
 function secret(value: unknown, field: string): string {
@@ -11,7 +11,7 @@ function secret(value: unknown, field: string): string {
 
 export function authRoutes(auth: AuthService): Router {
   const required = (req: ApiRequest): Session => {
-    if (!req.session) throw new HttpError(401, 'not_signed_in', 'Du bist nicht angemeldet.');
+    if (!req.session) throw notSignedIn();
     return req.session;
   };
   /** Starts a session in this browser; one it already had ends. */

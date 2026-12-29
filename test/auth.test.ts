@@ -241,6 +241,44 @@ describe('password', () => {
   });
 });
 
+describe('password changed while another request is being checked', () => {
+  // The service reads the stored hash before its first await, so what follows the call runs in between.
+  const NEW_HASH = 'scrypt$16384$8$1$AAAA$AAAA';
+  const resetMeanwhile = () => {
+    app.db.prepare('UPDATE users SET password_hash = ?').run(NEW_HASH);
+    app.db.exec('DELETE FROM sessions');
+  };
+  const count = () => (app.db.prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n;
+  const storedHash = () => (app.db.prepare('SELECT password_hash AS hash FROM users').get() as { hash: string }).hash;
+
+  it('issues no session for the old password', async () => {
+    await setup();
+    const pending = app.auth.service.login('192.0.2.1', { username: 'alex', password: PASSWORD });
+    resetMeanwhile();
+    await expect(pending).rejects.toMatchObject({ status: 400, code: 'invalid_credentials' });
+    expect(count()).toBe(0);
+  });
+
+  it('does not overwrite the newer password', async () => {
+    const token = cookieOf(await setup()).split('=')[1]!;
+    const { session } = app.auth.service.resolve(token)!;
+    const pending = app.auth.service.changePassword('192.0.2.1', session, { current: PASSWORD, password: 'ein neues Passwort' });
+    resetMeanwhile();
+    await expect(pending).rejects.toMatchObject({ status: 400, code: 'wrong_password' });
+    expect(storedHash()).toBe(NEW_HASH);
+  });
+
+  it('refuses a change from a device that was signed out meanwhile', async () => {
+    const token = cookieOf(await setup()).split('=')[1]!;
+    const { session } = app.auth.service.resolve(token)!;
+    const before = storedHash();
+    const pending = app.auth.service.changePassword('192.0.2.1', session, { current: PASSWORD, password: 'ein neues Passwort' });
+    app.db.exec('DELETE FROM sessions');
+    await expect(pending).rejects.toMatchObject({ status: 401, code: 'not_signed_in' });
+    expect(storedHash()).toBe(before);
+  });
+});
+
 describe('secrets and openness', () => {
   it('never logs, returns or stores the code, the password or the token', async () => {
     const lines: string[] = [];
