@@ -1,6 +1,6 @@
 {
   "name": "life-hub",
-  "version": "0.33.0",
+  "version": "0.34.0",
   "private": true,
   "description": "Personal self-hosted daily cockpit for tasks, feeds and a swappable AI agent",
   "license": "MIT",
@@ -19,6 +19,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "harness": "node test/harness/run.ts",
+    "openapi": "vitest run test/openapi.test.ts -u",
     "release": "node scripts/release.ts"
   },
   "dependencies": {

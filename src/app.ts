@@ -24,6 +24,7 @@ import { createCockpitModule } from './modules/cockpit/index.js';
 import { createFeedsModule, type BytesFetcher, type FeedsModule, type Fetcher } from './modules/feeds/index.js';
 import { createIntegrationsModule, type IntegrationsModule } from './modules/integrations/index.js';
 import { createTasksModule, type TasksModule } from './modules/tasks/index.js';
+import { describeApi } from './openapi/index.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const API_BODY_LIMIT = 2 * 1024 * 1024;
@@ -94,8 +95,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const cockpit = createCockpitModule([tasks.cockpit, feeds.cockpit]);
   const integrations = createIntegrationsModule(db, overrides.fetcher);
 
-  const api = new Router()
+  let description: ReturnType<typeof describeApi> | undefined;
+  const api: Router = new Router()
     .get(HEALTH, () => ({ status: 'ok', version }), 'public')
+    .get('/api/v1/openapi.json', () => (description ??= describeApi(api)), 'read')
     .mount('/api/v1/auth', auth.routes)
     .mount('/api/v1/cockpit', cockpit.routes)
     .mount('/api/v1/tasks', tasks.routes)

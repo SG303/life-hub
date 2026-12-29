@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-29
+
+### Added
+
+- A description of the API for other programs in the OpenAPI format: `docs/openapi.json`, also returned by `GET /api/v1/openapi.json` for any valid API key. It lists what a key can read or change and which right it needs. Nothing changes in the app itself.
+
 ## [0.33.0] - 2026-12-29
 
 ### Added
@@ -353,7 +359,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/SG303/life-hub/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/SG303/life-hub/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/SG303/life-hub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/SG303/life-hub/compare/v0.30.1...v0.31.0

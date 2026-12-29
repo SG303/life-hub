@@ -82,6 +82,7 @@ curl -H "Authorization: Bearer lifehub_…" https://life-hub.example.ts.net/api/
 - Of chats a key sees only the titles and which ones are new, never messages. It cannot write in chats, answer approvals, change settings or manage the account and keys.
 - Each key can be revoked on its own, which takes effect at once. The list shows when it was last used. Keys keep working after a password change or reset.
 - A request with a key is judged by the key alone: a wrong or revoked one gets `401 invalid_key`, a missing right `403 key_read_only` or `403 session_required`. **Requests without a key still work while signing in is optional.**
+- What programs can call is described in [`docs/openapi.json`](docs/openapi.json) (OpenAPI 3.1), which many tools can import. A running Life Hub returns the same description at `GET /api/v1/openapi.json` for any valid key. It covers only the routes a key can use, each with the right it needs (`x-access`). Within `v1` fields are only added, so ignore those you do not know.
 - Keys do not work on the MCP endpoint, and the `MCP_*` tokens do not work on `/api/v1`.
 - An app that signed in can ask for a key of its own with `POST /api/v1/auth/keys` and `{"name": "…", "access": "write", "device": true}` (meant for the Android app). It ends together with that session: when you sign out there or sign out other devices, change the password elsewhere or reset it. Revoking it signs that device out.
 
@@ -260,6 +261,7 @@ npm run test:e2e     # Playwright, desktop and 390px mobile, behind a local HTTP
 E2E_APP=docker npm run test:e2e   # same against the life-hub:test image
 ./scripts/docker-smoke.sh         # builds the image and checks user, health, ports, persistence
 npm run harness      # fixture feeds, fake YouTube, mock agent, Life Hub and HTTPS proxy until Ctrl+C
+npm run openapi      # write docs/openapi.json again after changing the API for other programs
 npm run release -- <major|minor|patch>   # prepare a release in the PR (see Release in AGENTS.md)
 ```
 
@@ -272,6 +274,7 @@ src/
   server.ts, app.ts, config.ts   entry point, composition, configuration
   core/                          SQLite, migrations, backups, HTTP router, security headers
   modules/{auth,tasks,feeds,chat,cockpit,integrations}/  domains; others import only their index.ts
+  openapi/                       description of the API for other programs (OpenAPI)
   mcp/                           MCP endpoint, read-only tools and the token-gated writing tools
   tools/                         commands run in the container (attachment check, password reset)
 web/                             Svelte 5 PWA (talks only to /api/v1)

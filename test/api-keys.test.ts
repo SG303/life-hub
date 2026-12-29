@@ -16,6 +16,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const ACCESS = {
   public: ['GET /api/v1/health'],
   read: [
+    'GET /api/v1/openapi.json',
     'GET /api/v1/cockpit',
     'GET /api/v1/tasks',
     'GET /api/v1/tasks/categories',
