@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import AccountSettings from '../components/AccountSettings.svelte';
+  import ConnectedApp from '../components/ConnectedApp.svelte';
   import Icon from '../components/Icon.svelte';
   import Sheet from '../components/Sheet.svelte';
   import SourceForm from '../components/SourceForm.svelte';
-  import { api, type BookmarkExpiryDays, type FeedSource, type FeedType, type ScioSettings } from '../lib/api';
+  import { api, type BookmarkExpiryDays, type FeedSource, type FeedType } from '../lib/api';
   import { ago, TYPE_LABEL, TYPE_SINGULAR } from '../lib/format';
   import { isPackageName, LINK_APP_LABEL, LINK_APPS, type LinkAppId } from '../lib/linkApps';
   import { linkApps, setLinkApp } from '../lib/linkApps.svelte';
@@ -50,55 +51,14 @@
     podcast: linkApps.podcast.package ?? '',
   });
   let linkError = $state<Partial<Record<FeedType, string>>>({});
-  let scio = $state<ScioSettings>({ enabled: false, url: null, hasKey: false });
-  let scioUrl = $state('');
-  /** Only what is being typed; a stored key never comes back from the server. */
-  let scioKey = $state('');
-  /** The stored key belongs to the stored address and is dropped with it. */
-  const scioMoves = $derived(scio.hasKey && scioUrl.trim().replace(/\/+$/, '') !== scio.url);
-  let scioBusy = $state(false);
-  let scioMessage = $state('');
-  let scioError = $state('');
-
-  async function scioRun(action: () => Promise<string>) {
-    if (scioBusy) return;
-    scioBusy = true;
-    scioMessage = '';
-    scioError = '';
-    try {
-      scioMessage = await action();
-    } catch (e) {
-      scioError = (e as Error).message;
-    } finally {
-      scioBusy = false;
-    }
+  async function checkScio(url: string, key?: string) {
+    const { deckCount } = await api.checkScio(url, key);
+    return `Verbindung ok: ${deckCount === 1 ? '1 Deck' : `${deckCount} Decks`} gefunden.`;
   }
 
-  function saveScio(enabled: boolean) {
-    return scioRun(async () => {
-      const url = scioUrl.trim();
-      const key = scioKey.trim() || undefined;
-      scio = await api.updateScioSettings(url ? { url, enabled, key } : { url: null, enabled: false });
-      scioUrl = scio.url ?? '';
-      scioKey = '';
-      if (!scio.url) return 'Scio ist getrennt.';
-      return scio.enabled ? 'Gespeichert. Die fälligen Lernkarten erscheinen in «Heute».' : 'Scio ist ausgeschaltet.';
-    });
-  }
-
-  function removeScioKey() {
-    return scioRun(async () => {
-      scio = await api.updateScioSettings({ key: null });
-      scioKey = '';
-      return 'Schlüssel entfernt.';
-    });
-  }
-
-  function checkScio() {
-    return scioRun(async () => {
-      const { deckCount } = await api.checkScio(scioUrl.trim(), scioKey.trim() || undefined);
-      return `Verbindung ok: ${deckCount === 1 ? '1 Deck' : `${deckCount} Decks`} gefunden.`;
-    });
+  async function checkBatzen(url: string, key?: string) {
+    await api.checkBatzen(url, key);
+    return 'Verbindung ok.';
   }
 
   function chooseLinkApp(type: FeedType, app: LinkAppId) {
@@ -133,22 +93,15 @@
     void load();
     api.feedSettings().then((s) => (bookmarkExpiryDays = s.bookmarkExpiryDays), () => undefined);
     api.health().then((h) => (version = h.version), () => undefined);
-    api.scioSettings().then(
-      (s) => {
-        scio = s;
-        // A slow answer must not overwrite what is already being typed.
-        scioUrl ||= s.url ?? '';
-      },
-      () => undefined,
-    );
     api.agentStatus().then((s) => (agent = s), () => undefined);
   });
 
-  // `?scio` from the shelf in Heute: to that section, once the sources above it have their height.
+  // `?scio` and `?batzen` from Heute: to that app, once the sources above it have their height.
   $effect(() => {
-    if (!loaded || !router.params.has('scio')) return;
+    const target = router.params.has('scio') ? 'h-apps' : router.params.has('batzen') ? 'app-batzen' : undefined;
+    if (!loaded || !target) return;
     void tick().then(() => {
-      document.getElementById('h-apps')?.scrollIntoView({ block: 'start' });
+      document.getElementById(target)?.scrollIntoView({ block: 'start' });
       router.go('/mehr', { replace: true });
     });
   });
@@ -416,64 +369,31 @@
 
 <section aria-labelledby="h-apps" data-testid="app-scio">
   <div class="section-head"><h2 id="h-apps">Verbundene Apps</h2></div>
-  <p class="title">Scio</p>
-  <p class="meta">Zeigt in «Heute», welche Lernkarten fällig sind. life-hub liest nur und ändert in Scio nichts.</p>
-  <div class="segments" role="group" aria-label="Scio">
-    <button type="button" disabled={scioBusy} aria-pressed={scio.enabled} onclick={() => saveScio(true)}>An</button>
-    <button type="button" disabled={scioBusy} aria-pressed={!scio.enabled} onclick={() => saveScio(false)}>Aus</button>
-  </div>
-  <form
-    class="app-form"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void saveScio(true);
-    }}
-  >
-    <label class="field">
-      Adresse von Scio
-      <input
-        class="input"
-        type="url"
-        bind:value={scioUrl}
-        placeholder="http://192.0.2.10:8001"
-        autocapitalize="off"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <span class="meta">Die Adresse, unter der du Scio im Browser öffnest, ohne «/api».</span>
-    </label>
-    <label class="field scio-key">
-      API-Schlüssel aus Scio (optional)
-      <input
-        class="input"
-        type="password"
-        bind:value={scioKey}
-        placeholder={scio.hasKey && !scioMoves ? 'Hinterlegt' : ''}
-        maxlength="500"
-        autocapitalize="off"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <span class="meta">
-        {#if scioMoves}
-          Der hinterlegte Schlüssel gilt nur für die bisherige Adresse und wird beim Speichern entfernt.
-        {:else if scio.hasKey}
-          Zum Ersetzen einen neuen eintragen.
-        {:else}
-          Nur nötig, wenn Scio einen verlangt. «Nur lesen» genügt.
-        {/if}
-      </span>
-    </label>
-    {#if scio.hasKey && !scioMoves}
-      <button class="text-action danger" type="button" disabled={scioBusy} onclick={removeScioKey}>Schlüssel entfernen</button>
-    {/if}
-    <div class="app-actions">
-      <button class="button" type="button" disabled={scioBusy || !scioUrl.trim()} onclick={checkScio}>Verbindung prüfen</button>
-      <button class="button primary" type="submit" disabled={scioBusy}>Speichern</button>
-    </div>
-  </form>
-  {#if scioMessage}<p class="setting-status" role="status">{scioMessage}</p>{/if}
-  {#if scioError}<p class="notice error" role="alert">{scioError}</p>{/if}
+  <ConnectedApp
+    name="Scio"
+    description="Zeigt in «Heute», welche Lernkarten fällig sind. life-hub liest nur und ändert in Scio nichts."
+    placeholder="http://192.0.2.10:8001"
+    keyLabel="API-Schlüssel aus Scio (optional)"
+    keyHint="Nur nötig, wenn Scio einen verlangt. «Nur lesen» genügt."
+    enabledMessage="Die fälligen Lernkarten erscheinen in «Heute»."
+    load={api.scioSettings}
+    update={api.updateScioSettings}
+    check={checkScio}
+  />
+</section>
+
+<section class="next-app" id="app-batzen" aria-label="Verbundene App Batzen" data-testid="app-batzen">
+  <ConnectedApp
+    name="Batzen"
+    description="Zeigt in «Heute», was in diesem Monat fällig ist (vom 1. bis 7.) und wenn ein Check-in ansteht. Ohne Beträge."
+    placeholder="https://batzen.example.com"
+    keyLabel="API-Schlüssel aus Batzen"
+    keyHint="In Batzen unter Einstellungen → API-Schlüssel erstellen."
+    enabledMessage="Hinweise erscheinen in «Heute», wenn etwas ansteht."
+    load={api.batzenSettings}
+    update={api.updateBatzenSettings}
+    check={checkBatzen}
+  />
 </section>
 
 <AccountSettings />
@@ -600,23 +520,10 @@
     margin: 0;
   }
 
-  .app-form {
-    margin-top: 1.1rem;
-  }
-
-  .scio-key {
-    margin-top: 0.85rem;
-  }
-
-  .app-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.5rem;
-    margin-top: 0.85rem;
-  }
-
-  .app-actions .button {
-    padding-inline: 0.5rem;
+  .next-app {
+    margin-top: 2rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--line);
   }
 
   .info {

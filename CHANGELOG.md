@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-29
+
+### Added
+
+- **Heute** can show a quiet line from Batzen (0.6.0 or newer): from the 1st to the 7th what is due this month, for example «Im Januar fällig: Haftpflicht, Velokasse», and **Check-in fällig** until it is made. Tapping opens Batzen. There are no amounts, and with nothing due **Heute** looks as before.
+- **Mehr → Verbundene Apps → Batzen**: address, API key and **Verbindung prüfen**. Only you see this when signed in: API keys, the Android widget and the agent do not.
+
 ## [0.35.0] - 2026-12-29
 
 **You have to sign in once on every device after this update**, with the account from **Mehr → Konto**. Without an account, Life Hub first asks to create it with the code from the server (see "Account" in the README). The Android app from version 0.7.0 that is already signed in goes on without signing in again, including its widget. Older versions of the app show the sign-in page, but their widget and notifications stop working: update the app.
@@ -379,7 +386,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/SG303/life-hub/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/SG303/life-hub/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/SG303/life-hub/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/SG303/life-hub/compare/v0.32.0...v0.33.0

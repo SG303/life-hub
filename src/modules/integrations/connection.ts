@@ -26,6 +26,16 @@ export interface AppSettings {
   hasKey: boolean;
 }
 
+/**
+ * `key`: a string stores or replaces it, null removes it, undefined keeps it. It belongs to the
+ * address it was entered for: with another address it is dropped, never sent there.
+ */
+export interface AppSettingsPatch {
+  enabled?: boolean;
+  url?: string | null;
+  key?: string | null;
+}
+
 /** Where to ask and with which key. */
 interface Target {
   url: string;
@@ -138,11 +148,7 @@ export abstract class AppConnection<Data> {
     return { enabled, url: target?.url ?? null, hasKey: Boolean(target?.key) };
   }
 
-  /**
-   * `key`: a string stores or replaces it, null removes it, undefined keeps it. It belongs to the
-   * address it was entered for: with another address it is dropped, never sent there.
-   */
-  setSettings(patch: { enabled?: boolean; url?: string | null; key?: string | null }): AppSettings {
+  setSettings(patch: AppSettingsPatch): AppSettings {
     const { name } = this.app;
     const { enabled: wasEnabled, target } = this.read();
     const current = { enabled: wasEnabled, url: target?.url ?? null };

@@ -1,39 +1,58 @@
 /**
  * Public interface of the integrations module: read-only connections to other
- * self-hosted apps («Verbundene Apps»). Currently only Scio.
+ * self-hosted apps («Verbundene Apps»): Scio and Batzen.
  */
 import type { Db } from '../../core/db.js';
 import { HttpError, input, Router } from '../../core/http.js';
 import { safeFetch, type Fetcher } from '../feeds/index.js';
+import { BatzenService } from './batzen.js';
+import type { AppSettings, AppSettingsPatch } from './connection.js';
 import { ScioService } from './scio.js';
 
+export type { BatzenData, BatzenSummary } from './batzen.js';
+export { BatzenService } from './batzen.js';
 export type { ScioData, ScioDeck, ScioSummary } from './scio.js';
 export { ScioService } from './scio.js';
 
 export interface IntegrationsModule {
   scio: ScioService;
+  batzen: BatzenService;
   routes: Router;
 }
 
-export function createIntegrationsModule(db: Db, fetcher: Fetcher = safeFetch): IntegrationsModule {
-  const scio = new ScioService(db, fetcher);
-  const routes = new Router()
-    .get('/scio', () => scio.summary(), 'read')
-    .get('/scio/settings', () => scio.getSettings())
-    .patch('/scio/settings', ({ body }) => {
+/** Address and key of one app, only for the signed-in user. */
+function settingsRoutes(app: {
+  getSettings(): AppSettings;
+  setSettings(patch: AppSettingsPatch): AppSettings;
+  check(url: unknown, key?: string): Promise<unknown>;
+}): Router {
+  return new Router()
+    .get('/settings', () => app.getSettings())
+    .patch('/settings', ({ body }) => {
       const data = input.object(body);
       if (data.url !== undefined && data.url !== null && typeof data.url !== 'string') {
         throw new HttpError(400, 'invalid_field', 'Feld «Adresse» ist ungültig.');
       }
-      return scio.setSettings({
+      return app.setSettings({
         enabled: input.boolean(data.enabled, 'Aktiv'),
         url: data.url as string | null | undefined,
         key: data.key === null ? null : input.string(data.key, 'API-Schlüssel', 1000),
       });
     })
-    .post('/scio/check', ({ body }) => {
+    .post('/check', ({ body }) => {
       const data = input.object(body);
-      return scio.check(data.url, input.string(data.key, 'API-Schlüssel', 1000));
+      return app.check(data.url, input.string(data.key, 'API-Schlüssel', 1000));
     });
-  return { scio, routes };
+}
+
+export function createIntegrationsModule(db: Db, fetcher: Fetcher = safeFetch, timeZone = 'Europe/Zurich'): IntegrationsModule {
+  const scio = new ScioService(db, fetcher);
+  const batzen = new BatzenService(db, fetcher, timeZone);
+  const routes = new Router()
+    .get('/scio', () => scio.summary(), 'read')
+    .mount('/scio', settingsRoutes(scio))
+    // Finance data: no level on purpose, so no API key of Life Hub reaches it, nor the widget or the agent.
+    .get('/batzen', () => batzen.summary())
+    .mount('/batzen', settingsRoutes(batzen));
+  return { scio, batzen, routes };
 }
