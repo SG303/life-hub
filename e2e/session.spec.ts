@@ -9,7 +9,9 @@ test.use({ storageState: { cookies: [], origins: [] } });
 async function signedInPage(page: Page, path: string, base = BASE) {
   const res = await page.request.post(`${base}/api/v1/auth/login`, { data: ACCOUNT, headers: { Origin: base } });
   expect(res.ok()).toBe(true);
-  await page.goto(base + path);
+  // Until the view has loaded: a request that is still on its way when the session ends opens the
+  // sheet at once, rightly so, and it then covers what the test wants to click.
+  await page.goto(base + path, { waitUntil: 'networkidle' });
 }
 
 /** Ends the session on the server, as signing out on another device does; the browser keeps its cookie. */
