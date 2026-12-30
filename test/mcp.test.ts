@@ -110,6 +110,31 @@ describe('MCP endpoint', () => {
     await expect(connect(url, 'wrong-token-0123456789abcdefghijkl')).rejects.toThrow();
   });
 
+  it('reads the bearer header the same in every spelling', async () => {
+    const wrong = 'x'.repeat(12_000);
+    const spaces = ' '.repeat(12_000);
+    const expected: [string, number][] = [
+      [`bearer ${TOKEN}`, 200],
+      [`BEARER ${TOKEN}`, 200],
+      [`Bearer    ${TOKEN}  `, 200],
+      [`Bearer\t${TOKEN}`, 200],
+      [`Bearer${spaces}${TOKEN}`, 200],
+      ['Bearer', 401],
+      ['Bearer ', 401],
+      [`Bearer${TOKEN}`, 401],
+      [`Bearer ${TOKEN} x`, 401],
+      [`Bearer ${TOKEN}${spaces}x`, 401],
+      [TOKEN, 401],
+      [wrong, 401],
+      [`Bearer ${wrong}`, 403],
+      [`Bearer ${TOKEN}${wrong}`, 403],
+      [`Bearer${spaces}x`, 403],
+    ];
+    for (const [header, status] of expected) {
+      expect([header.slice(0, 60), (await post(url, { Authorization: header })).status]).toEqual([header.slice(0, 60), status]);
+    }
+  });
+
   it('rejects foreign Origin headers but allows configured ones', async () => {
     expect((await post(url, { Authorization: `Bearer ${TOKEN}`, Origin: 'https://evil.example' })).status).toBe(403);
     expect((await post(url, { Authorization: `Bearer ${TOKEN}`, Origin: 'https://agent.example' })).status).toBe(200);

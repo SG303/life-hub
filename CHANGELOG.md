@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-12-30
+
+### Changed
+
+- Life Hub copies the database before the first start of every other version, not only before schema migrations. The newest 3 of these copies (`pre-update-…` in `/data/backups`) are kept, separately from the daily and pre-migration backups. If such a copy fails, Life Hub starts all the same, logs an error and tries again on the next start; before a migration it still does not start without a copy.
+- A backup that fails halfway no longer leaves an incomplete file in `/data/backups`.
+- The agent's MCP access reads its token without a regular expression over the whole header. Nothing changes for the agent.
+
 ## [0.36.1] - 2026-12-29
 
 ### Fixed
@@ -392,7 +400,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.36.1...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.36.2...HEAD
+[0.36.2]: https://github.com/SG303/life-hub/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/SG303/life-hub/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/SG303/life-hub/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/SG303/life-hub/compare/v0.34.0...v0.35.0
