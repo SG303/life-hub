@@ -103,6 +103,15 @@ export function tokenMatches(expected: string, provided: string): boolean {
   return timingSafeEqual(digest(expected), digest(provided));
 }
 
+/** The token of a `Bearer <token>` header, undefined for anything else. Reads the header in linear time. */
+function readToken(header: string): string | undefined {
+  const scheme = header.slice(0, 'bearer'.length);
+  const rest = header.slice(scheme.length);
+  const token = rest.trimStart();
+  if (scheme.toLowerCase() !== 'bearer' || token === rest || !token || /\s/.test(token)) return undefined;
+  return token;
+}
+
 function jsonRpcError(res: ServerResponse, status: number, message: string, headers: Record<string, string> = {}): void {
   const body = JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message }, id: null });
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
@@ -611,14 +620,13 @@ export function createMcpHandler(deps: McpDeps): (req: IncomingMessage, res: Ser
       jsonRpcError(res, 403, 'Origin not allowed');
       return;
     }
-    const auth = req.headers.authorization ?? '';
-    const match = /^Bearer\s+(\S+)$/i.exec(auth);
-    if (!match) {
+    const token = readToken(req.headers.authorization ?? '');
+    if (!token) {
       jsonRpcError(res, 401, 'Missing bearer token', { 'WWW-Authenticate': 'Bearer realm="life-hub"' });
       return;
     }
-    const canPost = postTokenUsable(deps.token, deps.postToken) && tokenMatches(deps.postToken, match[1]!);
-    if (!canPost && !tokenMatches(deps.token, match[1]!)) {
+    const canPost = postTokenUsable(deps.token, deps.postToken) && tokenMatches(deps.postToken, token);
+    if (!canPost && !tokenMatches(deps.token, token)) {
       jsonRpcError(res, 403, 'Invalid bearer token');
       return;
     }

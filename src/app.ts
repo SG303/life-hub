@@ -80,7 +80,7 @@ export interface App {
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const version = readVersion();
-  const db = overrides.db ?? openDatabase(config.dataDir, { backupKeep: config.backupKeep });
+  const db = overrides.db ?? openDatabase(config.dataDir, { backupKeep: config.backupKeep, version });
   const auth = createAuthModule(db, config.dataDir);
   const tasks = createTasksModule(db, config.timeZone);
   const feeds = createFeedsModule(db, config.feeds, {

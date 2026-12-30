@@ -206,7 +206,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `FEED_REFRESH_INTERVAL_MS` | `1800000` | Automatic feed refresh (overdue feeds are caught up at startup). |
 | `ALLOW_PRIVATE_FEED_URLS` | `false` | Allow feeds on loopback/LAN/Tailscale addresses (blocked by default against SSRF). |
 | `FEED_RETENTION_DAYS` | `30` | Read, non-bookmarked items older than this (since fetch) are pruned daily. Unread ones are pruned after 90 days (or after this period, if longer). |
-| `BACKUP_KEEP` | `7` | Number of daily and pre-migration backups to keep. |
+| `BACKUP_KEEP` | `7` | Number of daily and pre-migration backups to keep (each). The copies before an update without migrations are counted separately: always the newest 3. |
 | `DATA_DIR` | `data` (`/data` in Docker) | SQLite database, backups, chat attachments (`chat-files`) and the feed picture cache (`feed-images`). |
 
 ### Connected apps (Scio)
@@ -236,7 +236,7 @@ Both open Batzen. There are no amounts and nothing to tick off.
 
 ### Backup and restore
 
-Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before every schema migration to `/data/backups`. The feed picture cache in `/data/feed-images` is not backed up: pictures are fetched again when needed. Chat attachments in `/data/chat-files` are not in these backups either; copy that folder yourself if you want to keep them. To restore:
+Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before the first start of every other version to `/data/backups`: `pre-migration-…` when the version changes the schema, otherwise `pre-update-…`. The feed picture cache in `/data/feed-images` is not backed up: pictures are fetched again when needed. Chat attachments in `/data/chat-files` are not in these backups either; copy that folder yourself if you want to keep them. To restore:
 
 1. `docker compose stop life-hub`
 2. In the data volume, delete `life-hub.db`, `life-hub.db-wal` and `life-hub.db-shm`.
@@ -258,7 +258,7 @@ docker compose up -d
 
 With `LIFE_HUB_VERSION=X.Y`, the same two commands pick up new patch releases of that line. When building from source, check out the tag (`git fetch --tags && git checkout vX.Y.Z`), set the same version and run `docker compose up -d --build`.
 
-Schema migrations run on startup after an automatic backup. `/api/v1/health` shows the running version. To roll back, set the older version the same way; after a schema migration, also restore the matching backup (see above).
+The first start of another version, newer or older, copies the database (see above); schema migrations run after that. If the copy before a migration fails, Life Hub does not start. Without a migration it starts all the same, logs an error and tries again on the next start. Versions up to 0.36.1 do not note that they ran: going back to one of them and forward again to the same version makes no second copy, the first one stays. `/api/v1/health` shows the running version. To roll back, set the older version the same way; after a schema migration, also restore the matching backup (see above).
 
 ## Development
 
