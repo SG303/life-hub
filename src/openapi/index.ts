@@ -20,7 +20,7 @@ const limit = (fallback: number, max: number) => z.int().min(1).max(max).default
 export const DESCRIPTIONS: Record<string, Description> = {
   'GET /api/v1/health': { summary: 'Whether Life Hub is running, and its version', response: s.health },
   'GET /api/v1/openapi.json': { summary: 'This description', response: z.looseObject({}) },
-  'GET /api/v1/cockpit': { summary: 'The summary behind «Heute»', response: s.cockpit },
+  'GET /api/v1/cockpit': { summary: 'The summary behind “Today”', response: s.cockpit },
 
   'GET /api/v1/tasks': {
     summary: 'Tasks, open ones first, by due date',
@@ -165,7 +165,7 @@ export function describeApi(router: Router): Json {
       title: 'Life Hub',
       version: 'v1',
       description: [
-        'The part of the API that other programs can use with an API key («Mehr → API-Schlüssel»).',
+        'The part of the API that other programs can use with an API key (“More → API keys”).',
         '`x-access` says what a route needs: `read` works with every key, `write` needs a key that may write, `public` needs none.',
         'Everything else (account, keys, settings, chat messages) is reserved for the web app.',
         'Within v1 fields are only added, never removed or renamed: ignore fields you do not know.',

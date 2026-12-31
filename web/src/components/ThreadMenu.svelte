@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, type ChatThread, type ThreadPatch } from '../lib/api';
+  import { tr } from '../lib/i18n/index.svelte';
   import { localInputValue, snoozePresets, wakeLabel } from '../lib/snooze';
   import Icon from './Icon.svelte';
 
@@ -22,7 +23,8 @@
   let custom = $state(localInputValue(new Date(Date.now() + 24 * 60 * 60 * 1000)));
   let busy = $state(false);
   let error = $state('');
-  const presets = snoozePresets();
+  const opened = new Date();
+  const presets = $derived(snoozePresets(opened));
 
   async function run(action: () => Promise<void>) {
     busy = true;
@@ -72,26 +74,26 @@
   <ul class="menu-list">
     <li>
       <button type="button" disabled={busy} onclick={() => update({ pinned: thread.state !== 'pinned' })}>
-        <Icon name="pin" />{thread.state === 'pinned' ? 'Nicht mehr anheften' : 'Anheften'}
+        <Icon name="pin" />{thread.state === 'pinned' ? tr.chat.unpinMenu : tr.chat.pin}
       </button>
     </li>
     {#if thread.state === 'snoozed'}
       <li>
         <button type="button" disabled={busy} onclick={() => update({ snoozedUntil: null })}>
-          <Icon name="clock" />Aufwecken<span class="state">schlummert bis {wakeLabel(thread.snoozedUntil!)}</span>
+          <Icon name="clock" />{tr.chat.wake}<span class="state">{tr.chat.snoozedUntil(wakeLabel(thread.snoozedUntil!))}</span>
         </button>
       </li>
     {/if}
     <li>
       <button type="button" disabled={busy} onclick={startSnooze}>
-        <Icon name="clock" />{thread.state === 'snoozed' ? 'Schlummerzeit ändern …' : 'Schlummern …'}
+        <Icon name="clock" />{thread.state === 'snoozed' ? tr.chat.changeSnooze : tr.chat.snoozeMenu}
       </button>
     </li>
     <li>
       {#if thread.state === 'settled'}
-        <button type="button" disabled={busy} onclick={() => update({ settled: false })}><Icon name="undo" />Wieder aktivieren</button>
+        <button type="button" disabled={busy} onclick={() => update({ settled: false })}><Icon name="undo" />{tr.chat.reactivate}</button>
       {:else}
-        <button type="button" disabled={busy} onclick={() => update({ settled: true })}><Icon name="check" />Erledigt</button>
+        <button type="button" disabled={busy} onclick={() => update({ settled: true })}><Icon name="check" />{tr.chat.settle}</button>
       {/if}
     </li>
     <li>
@@ -102,21 +104,21 @@
         disabled={busy}
         onclick={() => update({ autoSettle: !thread.autoSettle })}
       >
-        <Icon name="refresh" />Automatisch erledigen
-        <span class="state">{thread.autoSettle ? 'nach 7 Tagen' : 'nie'}</span>
+        <Icon name="refresh" />{tr.chat.autoSettle}
+        <span class="state">{thread.autoSettle ? tr.chat.afterDays : tr.chat.never}</span>
       </button>
     </li>
-    <li><button type="button" disabled={busy} onclick={startRename}><Icon name="edit" />Umbenennen</button></li>
+    <li><button type="button" disabled={busy} onclick={startRename}><Icon name="edit" />{tr.chat.rename}</button></li>
     <li>
       <button class="danger" type="button" disabled={busy || thread.pending} onclick={() => (view = 'delete')}>
-        <Icon name="trash" />Löschen
+        <Icon name="trash" />{tr.common.delete}
       </button>
     </li>
   </ul>
 {:else if view === 'snooze'}
-  <p class="lead">Der Chat verschwindet aus «Aktiv» und kommt zur gewählten Zeit zurück.</p>
+  <p class="lead">{tr.chat.snoozeIntro}</p>
   <ul class="menu-list">
-    {#each presets as preset (preset.label)}
+    {#each presets as preset (preset.until)}
       <li>
         <button type="button" disabled={busy} onclick={() => update({ snoozedUntil: preset.until.toISOString() })}>
           <Icon name="clock" />{preset.label}
@@ -125,28 +127,28 @@
     {/each}
   </ul>
   <form class="form" onsubmit={snoozeCustom}>
-    <label class="field">Eigene Zeit<input class="input" type="datetime-local" bind:value={custom} required /></label>
+    <label class="field">{tr.chat.customTime}<input class="input" type="datetime-local" bind:value={custom} required /></label>
     <div class="toolbar">
-      <button class="button primary" type="submit" disabled={busy}>Schlummern</button>
-      <button class="button quiet" type="button" onclick={() => (view = 'main')}>Zurück</button>
+      <button class="button primary" type="submit" disabled={busy}>{tr.chat.snooze}</button>
+      <button class="button quiet" type="button" onclick={() => (view = 'main')}>{tr.common.back}</button>
     </div>
   </form>
 {:else if view === 'rename'}
   <form class="form" onsubmit={rename}>
     <!-- svelte-ignore a11y_autofocus -->
-    <label class="field">Titel<input class="input" bind:value={title} required maxlength="120" autofocus /></label>
+    <label class="field">{tr.common.title}<input class="input" bind:value={title} required maxlength="120" autofocus /></label>
     <div class="toolbar">
-      <button class="button primary" type="submit" disabled={busy}>Speichern</button>
-      <button class="button quiet" type="button" onclick={() => (view = 'main')}>Zurück</button>
+      <button class="button primary" type="submit" disabled={busy}>{tr.common.save}</button>
+      <button class="button quiet" type="button" onclick={() => (view = 'main')}>{tr.common.back}</button>
     </div>
   </form>
 {:else}
-  <p class="lead">Chat «{thread.title}» mit allen Nachrichten löschen?</p>
+  <p class="lead">{tr.chat.deleteAsk(thread.title)}</p>
   <div class="toolbar">
     <button class="button danger" type="button" disabled={busy} onclick={remove}>
-      <Icon name="trash" size={18} />Löschen
+      <Icon name="trash" size={18} />{tr.common.delete}
     </button>
-    <button class="button quiet" type="button" onclick={() => (view = 'main')}>Abbrechen</button>
+    <button class="button quiet" type="button" onclick={() => (view = 'main')}>{tr.common.cancel}</button>
   </div>
 {/if}
 

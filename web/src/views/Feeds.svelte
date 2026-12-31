@@ -11,17 +11,13 @@
   import { feedsView } from '../lib/feedsView.svelte';
   import { countFresh } from '../lib/freshItems';
   import { feedLayouts, setFeedLayout } from '../lib/feedLayout.svelte';
-  import { markAllReadLabel } from '../lib/format';
+  import { tr } from '../lib/i18n/index.svelte';
   import { router } from '../lib/router.svelte';
   import { taskDraftFromFeedItem } from '../lib/swipe';
 
   const PAGE = 50;
-  const TYPES: { value: FeedType | ''; label: string }[] = [
-    { value: '', label: 'Alle' },
-    { value: 'news', label: 'News' },
-    { value: 'video', label: 'Videos' },
-    { value: 'podcast', label: 'Podcasts' },
-  ];
+  const TYPES: (FeedType | '')[] = ['', 'news', 'video', 'podcast'];
+  const typeLabel = (value: FeedType | '') => (value ? tr.feeds.types[value] : tr.common.all);
 
   const startBookmarked = router.params.has('gemerkt');
   if (startBookmarked) {
@@ -188,9 +184,8 @@
     message = '';
     try {
       const result = await api.refresh();
-      message =
-        result.newItems === 1 ? '1 neuer Eintrag.' : result.newItems ? `${result.newItems} neue Einträge.` : 'Keine neuen Einträge.';
-      if (result.failed) message += ` ${result.failed} Quelle(n) konnten nicht abgerufen werden.`;
+      message = tr.feeds.fetched(result.newItems);
+      if (result.failed) message += ` ${tr.feeds.failedSources(result.failed)}`;
       await load();
     } catch (e) {
       error = (e as Error).message;
@@ -204,7 +199,7 @@
     markingAllRead = true;
     try {
       const result = await api.markAllRead(type || undefined);
-      message = `${result.updated} als gelesen markiert.`;
+      message = tr.feeds.markedAll(result.updated);
       undo = undefined;
       await load();
       if (scrollToTop) {
@@ -221,7 +216,7 @@
   function sourceAdded(source: FeedSource) {
     addingSource = false;
     hasSources = true;
-    message = `«${source.title}» abonniert: ${source.itemCount} Einträge, davon ${source.unreadCount} ungelesen.`;
+    message = tr.common.subscribed(source.title, source.itemCount, source.unreadCount);
     void load();
   }
 
@@ -250,7 +245,7 @@
       const token = ++undoSeq;
       undo = {
         id: token,
-        message: 'Lesezeichen losgelassen',
+        message: tr.feeds.released,
         onundo: async () => {
           try {
             const restored = await api.updateItem(item.id, {
@@ -293,7 +288,7 @@
       const token = ++undoSeq;
       undo = {
         id: token,
-        message: next.read ? 'Als gelesen markiert' : 'Als ungelesen markiert',
+        message: next.read ? tr.feeds.markedRead : tr.feeds.markedUnread,
         onundo: async () => {
           try {
             const restored = await api.updateItem(item.id, { read: !next.read });
@@ -328,7 +323,7 @@
   async function taskCreated() {
     const sourceItem = taskSourceItem;
     taskSourceItem = undefined;
-    message = 'Aufgabe erstellt.';
+    message = tr.feeds.taskCreated;
     if (!sourceItem || sourceItem.read) return;
     try {
       const wasMatching = matches(sourceItem);
@@ -346,9 +341,9 @@
 </script>
 
 <header class="page-head">
-  <h1>Feeds</h1>
+  <h1>{tr.nav.feeds}</h1>
   <div class="icons">
-    <button class="icon-button" type="button" onclick={refresh} disabled={refreshing} aria-label="Aktualisieren" title="Aktualisieren">
+    <button class="icon-button" type="button" onclick={refresh} disabled={refreshing} aria-label={tr.feeds.refresh} title={tr.feeds.refresh}>
       <span class={['glyph', { spin: refreshing || feedRefresh.running }]}><Icon name="refresh" size={21} /></span>
     </button>
     <button
@@ -356,16 +351,16 @@
       type="button"
       onclick={() => markAllRead()}
       disabled={markingAllRead}
-      aria-label="Alle als gelesen markieren"
-      title="Alle als gelesen markieren"
+      aria-label={tr.feeds.markAllRead}
+      title={tr.feeds.markAllRead}
     >
       <Icon name="check" size={21} />
     </button>
     <button
       class="icon-button"
       type="button"
-      aria-label="Filter und Ansicht"
-      title="Filter und Ansicht"
+      aria-label={tr.feeds.filterAndView}
+      title={tr.feeds.filterAndView}
       onclick={() => (filtering = true)}
     >
       <Icon name="filter" size={22} />
@@ -373,23 +368,23 @@
   </div>
 </header>
 
-<Sheet bind:open={filtering} title="Filter und Ansicht">
+<Sheet bind:open={filtering} title={tr.feeds.filterAndView}>
   <ul class="menu-list">
     <li>
       <button type="button" aria-pressed={unread} onclick={toggleUnread}>
-        <Icon name="read" />Nur ungelesene<span class="state" aria-hidden="true">{unread ? 'An' : 'Aus'}</span>
+        <Icon name="read" />{tr.feeds.onlyUnread}<span class="state" aria-hidden="true">{unread ? tr.common.on : tr.common.off}</span>
       </button>
     </li>
     <li>
       <button type="button" aria-pressed={bookmarked} onclick={toggleBookmarked}>
-        <Icon name="bookmark" filled={bookmarked} />Nur gemerkte<span class="state" aria-hidden="true">{bookmarked ? 'An' : 'Aus'}</span>
+        <Icon name="bookmark" filled={bookmarked} />{tr.feeds.onlyBookmarked}<span class="state" aria-hidden="true">{bookmarked ? tr.common.on : tr.common.off}</span>
       </button>
     </li>
   </ul>
-  <p class="meta view-label">Ansicht für «{TYPES.find((option) => option.value === type)?.label}»</p>
-  <div class="segments" role="group" aria-label="Ansicht">
-    <button type="button" aria-pressed={layout === 'cards'} onclick={() => setFeedLayout(layoutKey, 'cards')}>Karten</button>
-    <button type="button" aria-pressed={layout === 'list'} onclick={() => setFeedLayout(layoutKey, 'list')}>Liste</button>
+  <p class="meta view-label">{tr.feeds.viewFor(typeLabel(type))}</p>
+  <div class="segments" role="group" aria-label={tr.feeds.view}>
+    <button type="button" aria-pressed={layout === 'cards'} onclick={() => setFeedLayout(layoutKey, 'cards')}>{tr.feeds.cards}</button>
+    <button type="button" aria-pressed={layout === 'list'} onclick={() => setFeedLayout(layoutKey, 'list')}>{tr.feeds.list}</button>
   </div>
   <ul class="menu-list more">
     <li>
@@ -400,13 +395,13 @@
           addingSource = true;
         }}
       >
-        <Icon name="plus" />Neue Quelle
+        <Icon name="plus" />{tr.sources.add}
       </button>
     </li>
   </ul>
 </Sheet>
 
-<Sheet bind:open={addingSource} title="Neue Quelle">
+<Sheet bind:open={addingSource} title={tr.sources.add}>
   <SourceForm onadded={sourceAdded} />
 </Sheet>
 
@@ -417,9 +412,9 @@
   oncreated={taskCreated}
 />
 
-<div class="tabs" role="group" aria-label="Typ">
-  {#each TYPES as option (option.value)}
-    <button type="button" aria-pressed={type === option.value} onclick={() => (type = option.value)}>{option.label}</button>
+<div class="tabs" role="group" aria-label={tr.common.type}>
+  {#each TYPES as option (option)}
+    <button type="button" aria-pressed={type === option} onclick={() => (type = option)}>{typeLabel(option)}</button>
   {/each}
 </div>
 
@@ -427,12 +422,12 @@
 {#if bookmarked || !unread}
   <div class="chips active-filters">
     {#if bookmarked}
-      <button class="chip" type="button" aria-label="Nur gemerkte, Filter aufheben" onclick={toggleBookmarked}>
-        Nur gemerkte<Icon name="close" size={15} />
+      <button class="chip" type="button" aria-label={tr.common.clearFilter(tr.feeds.onlyBookmarked)} onclick={toggleBookmarked}>
+        {tr.feeds.onlyBookmarked}<Icon name="close" size={15} />
       </button>
     {:else}
-      <button class="chip" type="button" aria-label="Auch gelesene, Filter aufheben" onclick={toggleUnread}>
-        Auch gelesene<Icon name="close" size={15} />
+      <button class="chip" type="button" aria-label={tr.common.clearFilter(tr.feeds.alsoRead)} onclick={toggleUnread}>
+        {tr.feeds.alsoRead}<Icon name="close" size={15} />
       </button>
     {/if}
   </div>
@@ -440,11 +435,11 @@
 
 {#if fresh}
   <button class="fresh" type="button" onclick={showFresh}>
-    {fresh === 1 ? '1 neuer Eintrag' : `${fresh === PAGE ? `${PAGE}+` : fresh} neue Einträge`}
+    {tr.feeds.fresh(fresh, fresh === PAGE)}
   </button>
 {/if}
 
-<p class="status" role="status">{refreshing ? 'Wird aktualisiert …' : message}</p>
+<p class="status" role="status">{refreshing ? tr.feeds.refreshing : message}</p>
 {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
 {#if items.length}
@@ -467,7 +462,7 @@
   {#if matching < total || showBottomMarkAllRead}
     <div class="list-footer">
       {#if matching < total}
-        <button class="button" type="button" onclick={() => load(true)}>Weitere laden ({total - matching})</button>
+        <button class="button" type="button" onclick={() => load(true)}>{tr.feeds.loadMore(total - matching)}</button>
       {/if}
       {#if showBottomMarkAllRead}
         <button
@@ -477,7 +472,7 @@
           data-testid="feeds-bottom-mark-read"
           onclick={() => markAllRead(true)}
         >
-          {markAllReadLabel(type, total)}
+          {tr.feeds.markAll(type, total)}
         </button>
       {/if}
     </div>
@@ -485,11 +480,11 @@
 {:else if loaded && !loading}
   {#if !hasSources}
     <p class="empty">
-      Noch keine Quellen abonniert.
-      <button class="text-action" type="button" onclick={() => (addingSource = true)}>Erste Quelle hinzufügen</button>
+      {tr.feeds.noSources}
+      <button class="text-action" type="button" onclick={() => (addingSource = true)}>{tr.feeds.firstSource}</button>
     </p>
   {:else}
-    <p class="empty">{bookmarked ? 'Keine gemerkten Einträge.' : unread ? 'Alles gelesen.' : 'Keine Einträge für diesen Filter.'}</p>
+    <p class="empty">{bookmarked ? tr.feeds.noBookmarks : unread ? tr.feeds.allRead : tr.feeds.noEntries}</p>
   {/if}
 {/if}
 

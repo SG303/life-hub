@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { markAllReadLabel, taskMeta } from './format.ts';
+import { taskMeta } from './format.ts';
+import { tr } from './i18n/index.svelte.ts';
+
+const markAllReadLabel = tr.feeds.markAll;
 
 const today = '2026-11-26';
 

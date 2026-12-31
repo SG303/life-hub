@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
+  import { tr } from '../lib/i18n/index.svelte';
 
   /** Modal window: a bottom sheet on phones, a centred card on wide screens. */
   let {
@@ -43,7 +44,7 @@
     <div class="panel">
       <header>
         <h2 {id}>{title}</h2>
-        <button bind:this={closeButton} class="icon-button close" type="button" onclick={() => (open = false)} aria-label="Schliessen">
+        <button bind:this={closeButton} class="icon-button close" type="button" onclick={() => (open = false)} aria-label={tr.common.close}>
           <Icon name="close" size={20} />
         </button>
       </header>

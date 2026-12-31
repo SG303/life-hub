@@ -4,6 +4,7 @@
  */
 import type { Db } from '../../core/db.js';
 import { HttpError, input, Router } from '../../core/http.js';
+import { say } from '../../core/messages.js';
 import { safeFetch, type Fetcher } from '../feeds/index.js';
 import { BatzenService } from './batzen.js';
 import type { AppSettings, AppSettingsPatch } from './connection.js';
@@ -31,17 +32,17 @@ function settingsRoutes(app: {
     .patch('/settings', ({ body }) => {
       const data = input.object(body);
       if (data.url !== undefined && data.url !== null && typeof data.url !== 'string') {
-        throw new HttpError(400, 'invalid_field', 'Feld «Adresse» ist ungültig.');
+        throw new HttpError(400, 'invalid_field', say('field_invalid', { field: 'url' }));
       }
       return app.setSettings({
-        enabled: input.boolean(data.enabled, 'Aktiv'),
+        enabled: input.boolean(data.enabled, 'enabled'),
         url: data.url as string | null | undefined,
-        key: data.key === null ? null : input.string(data.key, 'API-Schlüssel', 1000),
+        key: data.key === null ? null : input.string(data.key, 'apiKey', 1000),
       });
     })
     .post('/check', ({ body }) => {
       const data = input.object(body);
-      return app.check(data.url, input.string(data.key, 'API-Schlüssel', 1000));
+      return app.check(data.url, input.string(data.key, 'apiKey', 1000));
     });
 }
 

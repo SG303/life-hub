@@ -3,7 +3,8 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Config } from './config.js';
 import { backupDatabase, openDatabase, type Db } from './core/db.js';
-import { type Access, type ApiCaller, handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson, type Session } from './core/http.js';
+import { type Access, type ApiCaller, errorBody, handleApi, HttpError, parseJson, readBody, readBytes, requestUrl, Router, sendJson, type Session } from './core/http.js';
+import { followsBrowser, requestLanguage } from './core/language.js';
 import { log } from './core/log.js';
 import {
   bearerToken,
@@ -45,15 +46,15 @@ export function readVersion(): string {
 /** Last-resort boundary: a failing request must never become an unhandled rejection that ends the process. */
 function failRequest(res: http.ServerResponse, error: unknown): void {
   log.error('request failed', { error: String(error) });
-  if (!res.headersSent) sendJson(res, 500, { error: { code: 'internal', message: 'Interner Fehler.' } });
+  if (!res.headersSent) sendJson(res, 500, errorBody(new HttpError(500, 'internal')));
   else res.destroy();
 }
 
 /** Refuses a request whose key is not valid or does not have the right the route asks for. */
 function checkKey(granted: KeyAccess | undefined, needed: Access | undefined): void {
-  if (!granted) throw new HttpError(401, 'invalid_key', 'Der API-Schlüssel ist ungültig oder widerrufen.');
-  if (!needed || needed === 'sign-in') throw new HttpError(403, 'session_required', 'Das geht nur angemeldet, nicht mit einem API-Schlüssel.');
-  if (needed === 'write' && granted !== 'write') throw new HttpError(403, 'key_read_only', 'Dieser API-Schlüssel darf nur lesen.');
+  if (!granted) throw new HttpError(401, 'invalid_key');
+  if (!needed || needed === 'sign-in') throw new HttpError(403, 'session_required');
+  if (needed === 'write' && granted !== 'write') throw new HttpError(403, 'key_read_only');
 }
 
 export interface AppOverrides {
@@ -112,6 +113,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     .mount('/api/v1/integrations', integrations.routes);
 
   const isTrustedProxy = ipMatcher(config.trustedProxies);
+  const byBrowser = followsBrowser(db);
 
   /** Closes an answer that is still open once its session has ended, e.g. on another device. */
   const endWithSession = (res: http.ServerResponse, session: Session) => {
@@ -131,16 +133,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const rawHostname = hostnameOf((req.headers.host ?? '').toLowerCase());
       if (!isAllowedHost(origin.hostname, config.allowedHosts) || !isAllowedHost(rawHostname, config.allowedHosts)) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Host nicht erlaubt (ALLOWED_HOSTS).');
+        res.end(requestLanguage(req, byBrowser) === 'en' ? 'Host not allowed (ALLOWED_HOSTS).' : 'Host nicht erlaubt (ALLOWED_HOSTS).');
         return;
       }
       const url = requestUrl(req, 'http://app.invalid');
       if (!url) {
-        sendJson(res, 400, { error: { code: 'bad_request', message: 'Ungültige Anfrage.' } });
+        sendJson(res, 400, errorBody(new HttpError(400, 'bad_request')));
         return;
       }
       if (!url.pathname.startsWith('/api/')) {
-        serveStatic(config.webDir, req, res, url);
+        serveStatic(config.webDir, req, res, url, requestLanguage(req, byBrowser));
         return;
       }
       const secure = origin.proto === 'https';
@@ -159,7 +161,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
           // A program with a key sends no Origin, and another site cannot make a browser send the key.
           // If there is an Origin, it has to match all the same.
           if ((key === undefined || req.headers.origin !== undefined) && !isSameOrigin(req, origin)) {
-            throw new HttpError(403, 'cross_origin', 'Anfrage von fremder Herkunft abgelehnt.');
+            throw new HttpError(403, 'cross_origin');
           }
         }
         if (!open && key === undefined) {
@@ -181,16 +183,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         if (isMutating(req.method)) {
           if (typeof route === 'object' && route.rawLimit !== undefined) {
             // Upload routes take the file itself as the body; the route checks its content.
-            body = await readBytes(req, route.rawLimit, 'Datei zu gross.');
+            body = await readBytes(req, route.rawLimit, 'upload_too_large');
             await handleApi(api, req, res, url, body, caller);
             return;
           }
           const text = await readBody(req, API_BODY_LIMIT);
           if (req.method !== 'DELETE' && !isJsonContentType(req)) {
-            throw new HttpError(415, 'json_required', 'Nur JSON-Anfragen werden akzeptiert.');
+            throw new HttpError(415, 'json_required');
           }
           if (req.method === 'DELETE' && text.trim() !== '' && !isJsonContentType(req)) {
-            throw new HttpError(415, 'json_required', 'Nur JSON-Anfragen werden akzeptiert.');
+            throw new HttpError(415, 'json_required');
           }
           body = parseJson(text);
         }
@@ -198,11 +200,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         if (caller.session && !res.writableEnded) endWithSession(res, caller.session);
       } catch (error) {
         if (error instanceof HttpError) {
-          sendJson(res, error.status, { error: { code: error.code, message: error.message } });
+          sendJson(res, error.status, errorBody(error));
           return;
         }
         log.error('request failed', { path: url.pathname, error: String(error) });
-        if (!res.headersSent) sendJson(res, 500, { error: { code: 'internal', message: 'Interner Fehler.' } });
+        if (!res.headersSent) sendJson(res, 500, errorBody(new HttpError(500, 'internal')));
       }
     })().catch((error: unknown) => failRequest(res, error));
   });

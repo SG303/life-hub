@@ -2,27 +2,28 @@
   import AuthPage from '../components/AuthPage.svelte';
   import FormField from '../components/FormField.svelte';
   import { api, ApiError } from '../lib/api';
+  import { tr } from '../lib/i18n/index.svelte';
 
   let code = $state('');
   let username = $state('');
   let password = $state('');
   let repeat = $state('');
   let busy = $state(false);
-  let error = $state<{ field: 'code' | 'username' | 'password' | 'repeat' | 'form'; message: string }>();
+  let error = $state<{ field: 'code' | 'username' | 'password' | 'repeat' | 'form'; message: () => string }>();
 
   const FIELD_OF: Record<string, 'code' | 'username' | 'password'> = {
     invalid_code: 'code',
     invalid_username: 'username',
     invalid_password: 'password',
   };
-  const errorOf = (field: string) => (error?.field === field ? error.message : undefined);
+  const errorOf = (field: string) => (error?.field === field ? error.message() : undefined);
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (busy) return;
     error = undefined;
     if (password !== repeat) {
-      error = { field: 'repeat', message: 'Die beiden Passwörter stimmen nicht überein.' };
+      error = { field: 'repeat', message: () => tr.account.different };
       return;
     }
     busy = true;
@@ -31,18 +32,18 @@
       // `Root` leaves this page once the browser is signed in.
     } catch (e) {
       const known = e instanceof ApiError && e.code ? FIELD_OF[e.code] : undefined;
-      error = { field: known ?? 'form', message: (e as Error).message };
+      error = { field: known ?? 'form', message: () => (e as Error).message };
     } finally {
       busy = false;
     }
   }
 </script>
 
-<AuthPage title="Konto einrichten" intro="Aufgaben, Feeds und Chats bleiben, wie sie sind.">
+<AuthPage title={tr.account.setup} intro={tr.account.setupIntro}>
   <form class="account-form" onsubmit={submit}>
     <FormField
-      label="Einrichtungscode"
-      hint="Steht nur auf deinem Server, in der Datei «setup-code». So kann niemand vor dir ein Konto anlegen."
+      label={tr.account.code}
+      hint={tr.account.codeHint}
       name="code"
       bind:value={code}
       placeholder="XXXX-XXXX"
@@ -52,7 +53,7 @@
       error={errorOf('code')}
     />
     <FormField
-      label="Benutzername"
+      label={tr.account.username}
       name="username"
       bind:value={username}
       autocomplete="username"
@@ -61,8 +62,8 @@
       error={errorOf('username')}
     />
     <FormField
-      label="Passwort"
-      hint="Mindestens 10 Zeichen."
+      label={tr.account.password}
+      hint={tr.account.passwordHint}
       name="password"
       type="password"
       bind:value={password}
@@ -71,7 +72,7 @@
       error={errorOf('password')}
     />
     <FormField
-      label="Passwort wiederholen"
+      label={tr.account.repeatPassword}
       name="repeat"
       type="password"
       bind:value={repeat}
@@ -79,6 +80,6 @@
       error={errorOf('repeat')}
     />
     {#if errorOf('form')}<p class="notice error" role="alert">{errorOf('form')}</p>{/if}
-    <button class="button primary" type="submit" disabled={busy}>Konto erstellen</button>
+    <button class="button primary" type="submit" disabled={busy}>{tr.account.create}</button>
   </form>
 </AuthPage>

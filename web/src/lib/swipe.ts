@@ -1,4 +1,5 @@
 import type { ChatThread, FeedItem, ThreadPatch } from './api';
+import { tr } from './i18n/index.svelte';
 
 /** Ignore touches starting near the screen edges so browser back-swipe stays intact. */
 export const SWIPE_EDGE_GUARD = 24;
@@ -57,7 +58,7 @@ export function resolveSwipeEnd(
 /** Prefills the «Neue Aufgabe» sheet from a feed item within backend field limits. */
 export function taskDraftFromFeedItem(item: Pick<FeedItem, 'title' | 'sourceTitle' | 'url'>): { title: string; note: string } {
   const title = item.title.trim().slice(0, 200);
-  const noteParts = [`Quelle: ${item.sourceTitle}`];
+  const noteParts = [tr.common.fromSource(item.sourceTitle)];
   if (item.url) noteParts.push(item.url);
   return { title, note: noteParts.join('\n').slice(0, 4000) };
 }

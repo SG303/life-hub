@@ -1,3 +1,5 @@
+import { tr } from './i18n/index.svelte';
+
 /** Civil dates (`YYYY-MM-DD`) for the quick due-date choices. */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -23,16 +25,14 @@ export function dueChoices(today: string): { label: string; date: string }[] {
   const tomorrow = addDays(today, 1);
   const monday = nextMonday(today);
   return [
-    { label: 'Heute', date: today },
-    { label: 'Morgen', date: tomorrow },
-    ...(monday === tomorrow ? [] : [{ label: 'Montag', date: monday }]),
+    { label: tr.time.today, date: today },
+    { label: tr.time.tomorrow, date: tomorrow },
+    ...(monday === tomorrow ? [] : [{ label: tr.time.monday, date: monday }]),
   ];
 }
 
 /** How old the last answer of a connected app is: «Stand von 09:12.», with the date when it is from another day. */
 export function sinceLabel(iso: string): string {
   const date = new Date(iso);
-  const time = new Intl.DateTimeFormat('de-CH', { hour: '2-digit', minute: '2-digit' }).format(date);
-  if (Date.now() - date.getTime() < 20 * 60 * 60_000) return `Stand von ${time}.`;
-  return `Stand vom ${new Intl.DateTimeFormat('de-CH', { day: 'numeric', month: 'numeric' }).format(date)}, ${time}.`;
+  return Date.now() - date.getTime() < 20 * 60 * 60_000 ? tr.time.asOf(date) : tr.time.asOfDay(date);
 }

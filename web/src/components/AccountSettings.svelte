@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, ApiError, type SessionInfo } from '../lib/api';
   import { clearDrafts, hasDrafts } from '../lib/chatDrafts';
+  import { tr } from '../lib/i18n/index.svelte';
   import { gate, session as browser } from '../lib/session.svelte';
   import ApiKeys from './ApiKeys.svelte';
   import FormField from './FormField.svelte';
@@ -10,8 +11,9 @@
   /** «Mehr → Konto». */
   let session = $state<SessionInfo>();
   let busy = $state(false);
-  let message = $state('');
-  let error = $state('');
+  /** Functions, so they follow the language. */
+  let message = $state<() => string>();
+  let error = $state<() => string>();
   let confirmOthers = $state(false);
   let confirmSignOut = $state(false);
   let changing = $state(false);
@@ -27,7 +29,7 @@
         session = s;
         if (s.state !== 'signed_in') void gate.refused('background'); // shows the bar
       },
-      (e: Error) => (error = e.message),
+      (e: Error) => (error = () => e.message),
     );
   });
 
@@ -36,12 +38,12 @@
   async function run(action: () => Promise<void>) {
     if (busy) return;
     busy = true;
-    message = '';
-    error = '';
+    message = undefined;
+    error = undefined;
     try {
       await action();
     } catch (e) {
-      error = (e as Error).message;
+      error = () => (e as Error).message;
     } finally {
       busy = false;
     }
@@ -66,7 +68,7 @@
     run(async () => {
       session = await api.signOutOthers();
       confirmOthers = false;
-      message = 'Die anderen Geräte sind abgemeldet.';
+      message = () => tr.account.othersSignedOut;
     });
 
   function openChange() {
@@ -80,16 +82,16 @@
     if (busy) return;
     changeError = undefined;
     if (password !== repeat) {
-      changeError = { field: 'repeat', message: 'Die beiden Passwörter stimmen nicht überein.' };
+      changeError = { field: 'repeat', message: tr.account.different };
       return;
     }
     busy = true;
-    message = '';
-    error = '';
+    message = undefined;
+    error = undefined;
     try {
       session = await api.changePassword({ current, password });
       changing = false;
-      message = 'Passwort geändert. Andere Geräte sind abgemeldet, API-Schlüssel gelten weiter.';
+      message = () => tr.account.passwordChanged;
     } catch (e) {
       const field = e instanceof ApiError && e.code === 'invalid_password' ? 'password' : 'current';
       changeError = { field, message: (e as Error).message };
@@ -100,50 +102,50 @@
 </script>
 
 <section aria-labelledby="h-account" data-testid="account">
-  <div class="section-head"><h2 id="h-account">Konto</h2></div>
+  <div class="section-head"><h2 id="h-account">{tr.account.title}</h2></div>
   {#if session?.state === 'signed_in'}
-    <dl class="rows"><div><dt>Angemeldet als</dt><dd>{session.username}</dd></div></dl>
+    <dl class="rows"><div><dt>{tr.account.signedInAs}</dt><dd>{session.username}</dd></div></dl>
     <ul class="rows">
-      <li><button type="button" onclick={openChange}>Passwort ändern<Icon name="next" size={18} /></button></li>
+      <li><button type="button" onclick={openChange}>{tr.account.changePassword}<Icon name="next" size={18} /></button></li>
       {#if session.otherSessions > 0}
         <li>
           {#if confirmOthers}
-            <span class="ask">Alle anderen Geräte abmelden? Auch eine angemeldete Handy-App wird samt Widget abgemeldet.</span>
+            <span class="ask">{tr.account.signOutOthersAsk}</span>
             <div class="toolbar ask">
-              <button class="button danger" type="button" disabled={busy} onclick={signOutOthers}>Abmelden</button>
-              <button class="button quiet" type="button" onclick={() => (confirmOthers = false)}>Abbrechen</button>
+              <button class="button danger" type="button" disabled={busy} onclick={signOutOthers}>{tr.account.signOut}</button>
+              <button class="button quiet" type="button" onclick={() => (confirmOthers = false)}>{tr.common.cancel}</button>
             </div>
           {:else}
             <button type="button" onclick={() => (confirmOthers = true)}>
-              Andere Geräte abmelden<span class="meta">{session.otherSessions === 1 ? '1 weiteres' : `${session.otherSessions} weitere`}</span>
+              {tr.account.signOutOthers}<span class="meta">{tr.account.others(session.otherSessions)}</span>
             </button>
           {/if}
         </li>
       {/if}
       <li>
         {#if confirmSignOut}
-          <span class="ask">Abmelden? Nicht gesendete Chat-Entwürfe auf diesem Gerät werden gelöscht.</span>
+          <span class="ask">{tr.account.signOutAsk}</span>
           <div class="toolbar ask">
-            <button class="button danger" type="button" disabled={busy} onclick={signOut}>Abmelden</button>
-            <button class="button quiet" type="button" onclick={() => (confirmSignOut = false)}>Abbrechen</button>
+            <button class="button danger" type="button" disabled={busy} onclick={signOut}>{tr.account.signOut}</button>
+            <button class="button quiet" type="button" onclick={() => (confirmSignOut = false)}>{tr.common.cancel}</button>
           </div>
         {:else}
-          <button type="button" disabled={busy} onclick={askSignOut}>Abmelden</button>
+          <button type="button" disabled={busy} onclick={askSignOut}>{tr.account.signOut}</button>
         {/if}
       </li>
     </ul>
   {/if}
-  {#if message}<p class="status" role="status">{message}</p>{/if}
-  {#if error}<p class="notice error" role="alert">{error}</p>{/if}
+  {#if message}<p class="status" role="status">{message()}</p>{/if}
+  {#if error}<p class="notice error" role="alert">{error()}</p>{/if}
 
-  <Sheet bind:open={changing} title="Passwort ändern">
+  <Sheet bind:open={changing} title={tr.account.changePassword}>
     <form class="account-form" onsubmit={changePassword}>
       <!-- Tells password managers which entry to update. -->
       <input class="visually-hidden" type="text" name="username" autocomplete="username" value={session?.state === 'signed_in' ? session.username : ''} readonly tabindex="-1" aria-hidden="true" />
-      <FormField label="Bisheriges Passwort" name="current" type="password" bind:value={current} autocomplete="current-password" error={errorOf('current')} />
+      <FormField label={tr.account.currentPassword} name="current" type="password" bind:value={current} autocomplete="current-password" error={errorOf('current')} />
       <FormField
-        label="Neues Passwort"
-        hint="Mindestens 10 Zeichen. Andere Geräte werden abgemeldet, auch eine Handy-App samt Widget."
+        label={tr.account.newPassword}
+        hint={tr.account.newPasswordHint}
         name="password"
         type="password"
         bind:value={password}
@@ -151,8 +153,8 @@
         minlength={10}
         error={errorOf('password')}
       />
-      <FormField label="Neues Passwort wiederholen" name="repeat" type="password" bind:value={repeat} autocomplete="new-password" error={errorOf('repeat')} />
-      <button class="button primary" type="submit" disabled={busy}>Passwort ändern</button>
+      <FormField label={tr.account.repeatNewPassword} name="repeat" type="password" bind:value={repeat} autocomplete="new-password" error={errorOf('repeat')} />
+      <button class="button primary" type="submit" disabled={busy}>{tr.account.changePassword}</button>
     </form>
   </Sheet>
 </section>

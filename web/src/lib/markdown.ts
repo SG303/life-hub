@@ -1,3 +1,4 @@
+import { tr } from './i18n/index.svelte';
 import MarkdownIt from 'markdown-it';
 
 /**
@@ -35,7 +36,7 @@ const COPY_ICON =
   '<path class="copy-idle" d="M9 8h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1ZM5 15V5a1 1 0 0 1 1-1h9"/>' +
   '<path class="copy-done" d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 
-const CHART_WAIT = '<p class="chart-wait">Grafik wird erstellt …</p>';
+const chartWait = () => `<p class="chart-wait">${tr.charts.drawing}</p>`;
 
 /** A fence is closed when its last source line is the closing marker (markdown-it keeps unclosed fences open to the end). */
 function fenceClosed(map: [number, number] | null, markup: string, lines: string[]): boolean {
@@ -55,12 +56,12 @@ md.renderer.rules.fence = (tokens, idx, options, env, self) => {
   if (token.info.trim() !== 'chart') {
     const code = defaultFence(tokens, idx, options, env, self);
     // The copy button comes with the finished reply (Chat.svelte handles the tap).
-    return lines ? code : `<div class="code-block">${code}<button class="copy-code" type="button" aria-label="Code kopieren">${COPY_ICON}</button></div>\n`;
+    return lines ? code : `<div class="code-block">${code}<button class="copy-code" type="button" aria-label="${tr.chat.copyCode}">${COPY_ICON}</button></div>\n`;
   }
   if (lines && !fenceClosed(token.map, token.markup, lines)) {
-    return `<div class="chart-block" data-chart-state="streaming">${CHART_WAIT}</div>\n`;
+    return `<div class="chart-block" data-chart-state="streaming">${chartWait()}</div>\n`;
   }
-  return `<div class="chart-block" data-chart-state="pending">${CHART_WAIT}<pre class="chart-src"><code>${md.utils.escapeHtml(token.content)}</code></pre></div>\n`;
+  return `<div class="chart-block" data-chart-state="pending">${chartWait()}<pre class="chart-src"><code>${md.utils.escapeHtml(token.content)}</code></pre></div>\n`;
 };
 
 // Wide tables scroll sideways inside the reply instead of widening the page.

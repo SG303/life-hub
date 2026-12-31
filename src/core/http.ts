@@ -1,16 +1,29 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
+import { germanText, say, type Field, type Message, type PlainCode } from './messages.js';
 
-/** An error with an HTTP status and a stable machine-readable code. */
+/**
+ * An error with an HTTP status and a stable machine-readable code. `detail` says what to tell
+ * people; it may be left out when the code is that of a message without values.
+ */
 export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly detail: Message;
 
-  constructor(status: number, code: string, message: string) {
-    super(message);
+  constructor(status: number, code: PlainCode);
+  constructor(status: number, code: string, detail: Message);
+  constructor(status: number, code: string, detail: Message = say(code as PlainCode)) {
+    super(germanText(detail));
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
+}
+
+/** Body of a failed request: `message` is German, `detail` is for clients that speak other languages, too. */
+export function errorBody({ code, message, detail }: HttpError): { error: { code: string; message: string; detail: Message } } {
+  return { error: { code, message, detail } };
 }
 
 /** A signed-in browser; created and checked by the auth module. */
@@ -202,12 +215,12 @@ export function sendJson(res: ServerResponse, status: number, body?: unknown): v
   res.end(bytes);
 }
 
-export async function readBytes(req: IncomingMessage, limit: number, tooLarge = 'Request body too large'): Promise<Buffer> {
+export async function readBytes(req: IncomingMessage, limit: number, tooLarge: PlainCode = 'payload_too_large'): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > limit) throw new HttpError(413, 'payload_too_large', tooLarge);
+    if (size > limit) throw new HttpError(413, 'payload_too_large', say(tooLarge));
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks);
@@ -222,7 +235,7 @@ export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    throw new HttpError(400, 'invalid_json', 'Request body is not valid JSON');
+    throw new HttpError(400, 'invalid_json');
   }
 }
 
@@ -238,8 +251,8 @@ export async function handleApi(
   const method = req.method ?? 'GET';
   try {
     const match = router.match(method, url.pathname);
-    if (match === undefined) throw new HttpError(404, 'not_found', 'Not found');
-    if (match === 'method') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    if (match === undefined) throw new HttpError(404, 'not_found');
+    if (match === 'method') throw new HttpError(405, 'method_not_allowed');
     const result = await match.handler({ method, path: url.pathname, params: match.params, query: url.searchParams, body, ...caller });
     if (isStreamReply(result)) await result.write(req, res);
     else if (isReply(result)) {
@@ -249,7 +262,7 @@ export async function handleApi(
     else sendJson(res, 200, result);
   } catch (error) {
     if (error instanceof HttpError) {
-      if (!res.headersSent) sendJson(res, error.status, { error: { code: error.code, message: error.message } });
+      if (!res.headersSent) sendJson(res, error.status, errorBody(error));
     } else {
       throw error;
     }
@@ -260,35 +273,35 @@ export async function handleApi(
 export const input = {
   object(value: unknown): Record<string, unknown> {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw new HttpError(400, 'invalid_body', 'Ungültige Anfrage.');
+      throw new HttpError(400, 'invalid_body');
     }
     return value as Record<string, unknown>;
   },
   id(value: string | undefined): number {
     const id = Number(value);
-    if (!Number.isSafeInteger(id) || id <= 0) throw new HttpError(400, 'invalid_id', 'Ungültige ID.');
+    if (!Number.isSafeInteger(id) || id <= 0) throw new HttpError(400, 'invalid_id');
     return id;
   },
-  string(value: unknown, field: string, max: number, required = false): string | undefined {
+  string(value: unknown, field: Field, max: number, required = false): string | undefined {
     if (value === undefined || value === null || value === '') {
-      if (required) throw new HttpError(400, 'invalid_field', `Feld «${field}» fehlt.`);
+      if (required) throw new HttpError(400, 'invalid_field', say('field_missing', { field }));
       return undefined;
     }
-    if (typeof value !== 'string') throw new HttpError(400, 'invalid_field', `Feld «${field}» ist ungültig.`);
+    if (typeof value !== 'string') throw new HttpError(400, 'invalid_field', say('field_invalid', { field }));
     const trimmed = value.trim();
-    if (required && trimmed === '') throw new HttpError(400, 'invalid_field', `Feld «${field}» fehlt.`);
-    if (trimmed.length > max) throw new HttpError(400, 'invalid_field', `Feld «${field}» ist zu lang (max. ${max} Zeichen).`);
+    if (required && trimmed === '') throw new HttpError(400, 'invalid_field', say('field_missing', { field }));
+    if (trimmed.length > max) throw new HttpError(400, 'invalid_field', say('field_too_long', { field, max }));
     return trimmed;
   },
-  boolean(value: unknown, field: string): boolean | undefined {
+  boolean(value: unknown, field: Field): boolean | undefined {
     if (value === undefined) return undefined;
-    if (typeof value !== 'boolean') throw new HttpError(400, 'invalid_field', `Feld «${field}» ist ungültig.`);
+    if (typeof value !== 'boolean') throw new HttpError(400, 'invalid_field', say('field_invalid', { field }));
     return value;
   },
   limit(value: string | null, fallback: number, max: number): number {
     if (value === null || value === '') return fallback;
     const n = Number(value);
-    if (!Number.isInteger(n) || n < 1) throw new HttpError(400, 'invalid_query', 'Ungültiger Parameter «limit».');
+    if (!Number.isInteger(n) || n < 1) throw new HttpError(400, 'invalid_query', say('invalid_limit'));
     return Math.min(n, max);
   },
 };

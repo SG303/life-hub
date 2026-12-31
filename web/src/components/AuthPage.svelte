@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import LanguageChoice from './LanguageChoice.svelte';
 
   /** Page without the dock: signing in and creating the account. */
   let { title, intro, children }: { title: string; intro?: string; children: Snippet } = $props();
@@ -12,6 +13,7 @@
   <h1>{title}</h1>
   {#if intro}<p class="intro">{intro}</p>{/if}
   {@render children()}
+  <div class="language"><LanguageChoice /></div>
 </main>
 
 <style>
@@ -39,5 +41,9 @@
   .intro {
     margin: 0.8rem 0 0;
     color: var(--soft);
+  }
+
+  .language {
+    margin-top: 2.4rem;
   }
 </style>

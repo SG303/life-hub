@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, type ApiKey, type KeyAccess } from '../lib/api';
   import { copyText } from '../lib/clipboard';
-  import { ago } from '../lib/format';
+  import { lastUsed } from '../lib/format';
+  import { tr } from '../lib/i18n/index.svelte';
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
 
@@ -9,8 +10,9 @@
   let { onsignedout }: { onsignedout: () => void } = $props();
 
   let keys = $state<ApiKey[]>();
-  let error = $state('');
-  let message = $state('');
+  let error = $state<() => string>();
+  /** Functions, so they follow the language. */
+  let message = $state<() => string>();
   let busy = $state(false);
   let creating = $state(false);
   let name = $state('');
@@ -23,18 +25,11 @@
   let selected = $state<ApiKey>();
   let showSelected = $state(false);
 
-  const ACCESS_LABEL: Record<KeyAccess, string> = { read: 'Nur lesen', write: 'Lesen und schreiben' };
-  const used = (key: ApiKey) => {
-    if (!key.lastUsedAt) return 'noch nie benutzt';
-    const when = ago(key.lastUsedAt);
-    return when === 'gerade eben' ? 'gerade benutzt' : /^\d/.test(when) ? `zuletzt am ${when} benutzt` : `${when} benutzt`;
-  };
-
   async function load() {
     try {
       keys = (await api.apiKeys()).items;
     } catch (e) {
-      error = (e as Error).message;
+      error = () => (e as Error).message;
     }
   }
 
@@ -48,7 +43,8 @@
   function openCreate() {
     name = '';
     access = 'read';
-    createError = message = error = '';
+    createError = '';
+    message = error = undefined;
     creating = true;
   }
 
@@ -73,7 +69,7 @@
 
   function open(key: ApiKey) {
     selected = key;
-    message = error = '';
+    message = error = undefined;
     showSelected = true;
   }
 
@@ -82,11 +78,11 @@
     busy = true;
     try {
       await api.revokeApiKey(key.id);
-      message = `«${key.name}» widerrufen.`;
+      message = () => tr.keys.revoked(key.name);
       // The key of this very device: its sign-in ended with it, as announced.
       if (key.device && (await api.session()).state !== 'signed_in') return onsignedout();
     } catch (e) {
-      error = (e as Error).message;
+      error = () => (e as Error).message;
     } finally {
       showSelected = false;
       busy = false;
@@ -97,11 +93,11 @@
 
 <section aria-labelledby="h-keys" data-testid="api-keys">
   <div class="section-head">
-    <h2 id="h-keys">API-Schlüssel</h2>
-    <button class="text-action" type="button" onclick={openCreate}>Neuer Schlüssel</button>
+    <h2 id="h-keys">{tr.keys.title}</h2>
+    <button class="text-action" type="button" onclick={openCreate}>{tr.keys.add}</button>
   </div>
   <p class="meta">
-    Damit greifen andere Programme auf Life Hub zu, ohne dein Passwort zu kennen.
+    {tr.keys.intro}
   </p>
   {#if keys?.length}
     <ul class="list">
@@ -109,34 +105,34 @@
         <li>
           <div>
             <p class="name">{key.name}</p>
-            <p class="meta">{ACCESS_LABEL[key.access]}, {used(key)}</p>
+            <p class="meta">{tr.keys.accessOf[key.access]}, {lastUsed(key.lastUsedAt)}</p>
           </div>
-          <button class="icon-button" type="button" onclick={() => open(key)} aria-label="Aktionen: {key.name}"><Icon name="more" size={20} /></button>
+          <button class="icon-button" type="button" onclick={() => open(key)} aria-label={tr.common.actionsFor(key.name)}><Icon name="more" size={20} /></button>
         </li>
       {/each}
     </ul>
   {/if}
-  {#if message}<p class="status" role="status">{message}</p>{/if}
-  {#if error}<p class="notice error" role="alert">{error}</p>{/if}
+  {#if message}<p class="status" role="status">{message()}</p>{/if}
+  {#if error}<p class="notice error" role="alert">{error()}</p>{/if}
 
-  <Sheet bind:open={creating} title="Neuer Schlüssel">
+  <Sheet bind:open={creating} title={tr.keys.add}>
     <form onsubmit={create}>
       <label class="field">
-        Name
-        <input class="input" bind:value={name} required maxlength="60" autocomplete="off" placeholder="Welches Programm?" />
+        {tr.keys.name}
+        <input class="input" bind:value={name} required maxlength="60" autocomplete="off" placeholder={tr.keys.namePlaceholder} />
       </label>
       <div class="field">
-        Zugriff
-        <div class="segments" role="group" aria-label="Zugriff">
-          <button type="button" aria-pressed={access === 'read'} onclick={() => (access = 'read')}>Nur lesen</button>
-          <button type="button" aria-pressed={access === 'write'} onclick={() => (access = 'write')}>Lesen, schreiben</button>
+        {tr.keys.access}
+        <div class="segments" role="group" aria-label={tr.keys.access}>
+          <button type="button" aria-pressed={access === 'read'} onclick={() => (access = 'read')}>{tr.keys.readOnly}</button>
+          <button type="button" aria-pressed={access === 'write'} onclick={() => (access = 'write')}>{tr.keys.readWrite}</button>
         </div>
       </div>
       <p class="meta">
-        {access === 'write' ? 'Liest und ändert Aufgaben und Feeds.' : 'Liest Aufgaben und Feeds.'} Von Chats sieht der Schlüssel nur die Titel.
+        {tr.keys.scope(access === 'write')}
       </p>
       {#if createError}<p class="notice error" role="alert">{createError}</p>{/if}
-      <button class="button primary" type="submit" disabled={busy}>Schlüssel erstellen</button>
+      <button class="button primary" type="submit" disabled={busy}>{tr.keys.create}</button>
     </form>
   </Sheet>
 
@@ -144,13 +140,13 @@
     {#if created}
       {const key = $derived(created.key)}
       <div class="stack">
-        <p class="meta">Kopiere den Schlüssel jetzt. Er wird nur dieses eine Mal angezeigt.</p>
+        <p class="meta">{tr.keys.copyNow}</p>
         <p class="secret" data-testid="new-key">{key}</p>
         <button class="button primary" type="button" onclick={async () => (copied = await copyText(key))}>
-          <Icon name={copied ? 'check' : 'copy'} size={18} />{copied ? 'Kopiert' : 'Kopieren'}
+          <Icon name={copied ? 'check' : 'copy'} size={18} />{copied ? tr.common.copied : tr.keys.copy}
         </button>
-        {#if copied === false}<p class="notice error" role="alert">Kopieren geht hier nicht. Markiere den Schlüssel von Hand.</p>{/if}
-        <button class="button" type="button" onclick={() => (showCreated = false)}>Fertig</button>
+        {#if copied === false}<p class="notice error" role="alert">{tr.keys.copyFailed}</p>{/if}
+        <button class="button" type="button" onclick={() => (showCreated = false)}>{tr.keys.done}</button>
       </div>
     {/if}
   </Sheet>
@@ -159,14 +155,14 @@
     {#if selected}
       {const key = $derived(selected)}
       <div class="stack">
-        <p class="meta">{ACCESS_LABEL[key.access]}, {used(key)}.</p>
+        <p class="meta">{tr.keys.accessOf[key.access]}, {lastUsed(key.lastUsedAt)}.</p>
         <p class="ask">
           {key.device
-            ? 'Widerrufen meldet auch die App auf dem Handy ab, samt Widget. Danach musst du dich dort neu anmelden.'
-            : 'Nach dem Widerrufen kommt das Programm nicht mehr an Life Hub. Das lässt sich nicht rückgängig machen.'}
+            ? tr.keys.revokeDevice
+            : tr.keys.revokeProgram}
         </p>
-        <button class="button danger" type="button" disabled={busy} onclick={() => revoke(key)}>Widerrufen</button>
-        <button class="button" type="button" onclick={() => (showSelected = false)}>Abbrechen</button>
+        <button class="button danger" type="button" disabled={busy} onclick={() => revoke(key)}>{tr.keys.revoke}</button>
+        <button class="button" type="button" onclick={() => (showSelected = false)}>{tr.common.cancel}</button>
       </div>
     {/if}
   </Sheet>

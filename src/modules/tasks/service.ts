@@ -1,5 +1,6 @@
 import type { Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
+import { say } from '../../core/messages.js';
 import { civilToday, isCivilDate, nowIso } from '../../core/time.js';
 
 export interface Task {
@@ -121,7 +122,7 @@ export class TaskService {
 
   require(id: number): Task {
     const task = this.get(id);
-    if (!task) throw new HttpError(404, 'task_not_found', 'Aufgabe nicht gefunden.');
+    if (!task) throw new HttpError(404, 'task_not_found');
     return task;
   }
 
@@ -133,7 +134,7 @@ export class TaskService {
   }
 
   create(input: TaskInput, options: { byAgent?: boolean; now?: Date } = {}): Task {
-    if (!input.title) throw new HttpError(400, 'invalid_field', 'Titel fehlt.');
+    if (!input.title) throw new HttpError(400, 'invalid_field', say('title_missing'));
     validate(input);
     const now = nowIso(options.now);
     const done = input.done === true;
@@ -158,7 +159,7 @@ export class TaskService {
 
   update(id: number, input: TaskInput): Task {
     const task = this.require(id);
-    if (input.title !== undefined && !input.title) throw new HttpError(400, 'invalid_field', 'Titel fehlt.');
+    if (input.title !== undefined && !input.title) throw new HttpError(400, 'invalid_field', say('title_missing'));
     validate(input);
     const now = nowIso();
     const done = input.done ?? task.done;
@@ -218,6 +219,6 @@ export class TaskService {
 
 function validate(input: TaskInput): void {
   if (input.dueDate && !isCivilDate(input.dueDate)) {
-    throw new HttpError(400, 'invalid_field', 'Fälligkeitsdatum muss im Format JJJJ-MM-TT sein.');
+    throw new HttpError(400, 'invalid_field', say('invalid_due_date'));
   }
 }

@@ -1,3 +1,5 @@
+import { tr } from './i18n/index.svelte';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function civilToUtc(date: string): number {
@@ -7,14 +9,12 @@ function civilToUtc(date: string): number {
 /** Human due label relative to `today` (both `YYYY-MM-DD`). */
 export function dueLabel(dueDate: string, today: string): string {
   const diff = Math.round((civilToUtc(dueDate) - civilToUtc(today)) / DAY_MS);
-  if (diff === 0) return 'Heute';
-  if (diff === 1) return 'Morgen';
-  if (diff === -1) return 'Gestern';
-  if (diff < 0) return `Seit ${-diff} Tagen`;
-  if (diff < 7) {
-    return new Intl.DateTimeFormat('de-CH', { weekday: 'long', timeZone: 'UTC' }).format(civilToUtc(dueDate));
-  }
-  return new Intl.DateTimeFormat('de-CH', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(civilToUtc(dueDate));
+  if (diff === 0) return tr.time.today;
+  if (diff === 1) return tr.time.tomorrow;
+  if (diff === -1) return tr.time.yesterday;
+  if (diff < 0) return tr.time.overdue(-diff);
+  const date = new Date(civilToUtc(dueDate));
+  return diff < 7 ? tr.time.weekday(date) : tr.time.day(date);
 }
 
 /**
@@ -28,7 +28,7 @@ export function taskMeta(
 ): { due: string; rest: string } {
   return {
     due: task.dueDate && !(onToday && task.dueDate === today) ? dueLabel(task.dueDate, today) : '',
-    rest: [task.category, task.createdByAgent ? 'Vom Agenten' : ''].filter(Boolean).join(', '),
+    rest: [task.category, task.createdByAgent ? tr.common.byAgent : ''].filter(Boolean).join(', '),
   };
 }
 
@@ -40,29 +40,20 @@ export function isOverdue(dueDate: string | null, today: string): boolean {
 export function ago(iso: string | null, now: number = Date.now()): string {
   if (!iso) return '';
   const diff = now - Date.parse(iso);
-  if (diff < 60_000) return 'gerade eben';
-  if (diff < 60 * 60_000) return `vor ${Math.floor(diff / 60_000)} Min.`;
-  if (diff < DAY_MS) return `vor ${Math.floor(diff / (60 * 60_000))} Std.`;
+  if (diff < 60_000) return tr.time.justNow;
+  if (diff < 60 * 60_000) return tr.time.minutesAgo(Math.floor(diff / 60_000));
+  if (diff < DAY_MS) return tr.time.hoursAgo(Math.floor(diff / (60 * 60_000)));
   if (diff < 7 * DAY_MS) {
     const days = Math.floor(diff / DAY_MS);
-    return days === 1 ? 'gestern' : `vor ${days} Tagen`;
+    return days === 1 ? tr.time.dayAgo : tr.time.daysAgo(days);
   }
-  return new Intl.DateTimeFormat('de-CH', { day: 'numeric', month: 'short', year: 'numeric' }).format(Date.parse(iso));
+  return tr.time.date(new Date(iso));
 }
 
-export const TYPE_LABEL = { news: 'News', video: 'Videos', podcast: 'Podcasts' } as const;
-export const TYPE_SINGULAR = { news: 'News', video: 'Video', podcast: 'Podcast' } as const;
-
-const SINGULAR_READ_LABEL: Record<keyof typeof TYPE_LABEL, string> = {
-  news: 'News-Eintrag',
-  video: 'Video',
-  podcast: 'Podcast',
-};
-
-/** Button label for marking all unread items of the active feed filter as read. */
-export function markAllReadLabel(type: keyof typeof TYPE_LABEL | '', count: number): string {
-  if (count === 1) {
-    return `1 ${type ? SINGULAR_READ_LABEL[type] : 'Eintrag'} als gelesen markieren`;
-  }
-  return type ? `Alle ${count} ${TYPE_LABEL[type]} als gelesen markieren` : `Alle ${count} als gelesen markieren`;
+/** When a key was used last, as part of a line. */
+export function lastUsed(iso: string | null, now: number = Date.now()): string {
+  if (!iso) return tr.keys.neverUsed;
+  const diff = now - Date.parse(iso);
+  if (diff < 60_000) return tr.keys.usedNow;
+  return diff < 7 * DAY_MS ? tr.keys.used(ago(iso, now)) : tr.keys.usedOn(ago(iso, now));
 }

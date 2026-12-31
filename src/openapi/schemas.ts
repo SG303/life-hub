@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Message } from '../core/messages.js';
 import type { ChatThread } from '../modules/chat/index.js';
 import { THREAD_STATES } from '../modules/chat/index.js';
 import { BOOKMARK_EXPIRY_OPTIONS, FEED_TYPES, type FeedItem, type FeedSource } from '../modules/feeds/index.js';
@@ -26,12 +27,23 @@ const expiryDays = z
   .union([z.literal(BOOKMARK_EXPIRY_OPTIONS.filter((days) => days !== null)), z.null()])
   .describe('Days until a bookmark asks for a review; null = never');
 
+const message = named(
+  'Message',
+  z
+    .strictObject({
+      code: z.string(),
+      values: z.record(z.string(), z.unknown()).optional(),
+    })
+    .describe('What a German text says, for other languages. Codes may be added') as unknown as z.ZodType<Message>,
+);
+
 export const error = named(
   'Error',
   z.strictObject({
     error: z.strictObject({
       code: z.string().describe('Stable, for programs, e.g. `invalid_key`'),
       message: z.string().describe('For people, in German; may change'),
+      detail: message,
     }),
   }),
 );
@@ -103,6 +115,7 @@ export const feedSource = named(
     type: feedType,
     lastFetchedAt: time.nullable(),
     lastError: z.string().nullable().describe('In German'),
+    lastErrorDetail: message.nullable().describe('null also for errors from before 0.37'),
     createdAt: time,
     itemCount: count,
     unreadCount: count,
@@ -242,6 +255,7 @@ export const scio = named(
       enabled: z.literal(true),
       state: z.enum(['ok', 'error']),
       error: z.string().nullable().describe('In German'),
+      detail: message.nullable().describe('What `error` says, for other languages'),
       code: z.enum(['key_rejected', 'key_required']).nullable(),
       updatedAt: time.nullable(),
       data: z

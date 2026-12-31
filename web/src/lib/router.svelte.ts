@@ -1,12 +1,12 @@
 /** Minimal History API router for the five top-level views. */
 
-/** In dock order. */
+/** In dock order; `icon` is also the key of the name in `tr.nav`. */
 export const NAV = [
-  { path: '/', label: 'Heute', icon: 'today' },
-  { path: '/aufgaben', label: 'Aufgaben', icon: 'tasks' },
-  { path: '/chat', label: 'Chat', icon: 'chat' },
-  { path: '/feeds', label: 'Feeds', icon: 'feeds' },
-  { path: '/mehr', label: 'Mehr', icon: 'more' },
+  { path: '/', icon: 'today' },
+  { path: '/aufgaben', icon: 'tasks' },
+  { path: '/chat', icon: 'chat' },
+  { path: '/feeds', icon: 'feeds' },
+  { path: '/mehr', icon: 'more' },
 ] as const;
 
 /** Old paths that moved; replaced on load so bookmarks and installed shortcuts keep working. */

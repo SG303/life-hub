@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.svelte';
 import './charts.css';
 
 /*
@@ -21,7 +22,7 @@ export function hydrateCharts(root: HTMLElement, animate: boolean): void {
         block.dataset.chartState = 'invalid';
         const note = document.createElement('p');
         note.className = 'chart-error';
-        note.textContent = 'Grafik konnte nicht angezeigt werden.';
+        note.textContent = tr.charts.failed;
         block.prepend(note);
       }
     },

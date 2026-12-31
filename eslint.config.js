@@ -47,7 +47,7 @@ export default tseslint.config(
       parserOptions: { parser: tseslint.parser, extraFileExtensions: ['.svelte'] },
     },
     rules: {
-      'no-restricted-imports': ['error', { patterns: [{ regex: '(^|/)src/(?!lib|components|views)', message: 'The web client must not import server code.' }] }],
+      'no-restricted-imports': ['error', { patterns: [{ regex: '(^|/)src/(?!lib|components|views|core/messages$)', message: 'The web client must not import server code (except the types of its messages).' }] }],
     },
   },
 );

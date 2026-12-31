@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { AgentItem } from '../lib/api';
   import { dueLabel, isOverdue } from '../lib/format';
+  import { tr } from '../lib/i18n/index.svelte';
   import { router } from '../lib/router.svelte';
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
@@ -23,12 +24,10 @@
   const late = $derived(open && isOverdue(item.followUpDate, today));
   const outcome = $derived(
     item.status === 'taken_over'
-      ? 'Von dir übernommen'
-      : item.status === 'done'
-        ? `Erledigt${item.closeReason ? `: ${item.closeReason}` : ''}`
-        : item.status === 'dropped'
-          ? `Verworfen${item.closeReason ? `: ${item.closeReason}` : ''}`
-          : '',
+      ? tr.agentList.takenOver
+      : item.status === 'open'
+        ? ''
+        : [tr.agentList[item.status], item.closeReason].filter(Boolean).join(': '),
   );
 
   function openChat(event: MouseEvent) {
@@ -49,27 +48,27 @@
     <p class="title">{item.title}</p>
     <p class="meta">
       {#if open && item.followUpDate}
-        <span class="date">Nachfassen: {dueLabel(item.followUpDate, today)}</span>
+        <span class="date">{tr.agentList.followUp(dueLabel(item.followUpDate, today))}</span>
       {/if}
       {#if outcome}<span class="outcome">{outcome}</span>{/if}
       {#if item.chatId !== null && item.chatTitle !== null}
-        <a class="text-action" href="/chat?thread={item.chatId}" onclick={openChat}>Aus Chat «{item.chatTitle}»</a>
+        <a class="text-action" href="/chat?thread={item.chatId}" onclick={openChat}>{tr.agentList.fromChat(item.chatTitle)}</a>
       {/if}
     </p>
     {#if item.note && open}<p class="note">{item.note}</p>{/if}
   </div>
-  <button class="icon-button menu" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {item.title}">
+  <button class="icon-button menu" type="button" onclick={() => (menuOpen = true)} aria-label={tr.common.actionsFor(item.title)}>
     <Icon name="more" size={20} />
   </button>
   <Sheet bind:open={menuOpen} title={item.title}>
     <ul class="menu-list">
       {#if open}
         <li>
-          <button type="button" onclick={() => fromMenu(() => onconvert(item))}><Icon name="tasks" />In Aufgabe umwandeln</button>
+          <button type="button" onclick={() => fromMenu(() => onconvert(item))}><Icon name="tasks" />{tr.agentList.convert}</button>
         </li>
       {/if}
       <li>
-        <button class="danger" type="button" onclick={() => fromMenu(() => onstrike(item))}><Icon name="trash" />Streichen</button>
+        <button class="danger" type="button" onclick={() => fromMenu(() => onstrike(item))}><Icon name="trash" />{tr.agentList.strike}</button>
       </li>
     </ul>
   </Sheet>

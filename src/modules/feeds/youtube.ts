@@ -1,3 +1,4 @@
+import { germanText, say } from '../../core/messages.js';
 import type { FetchOptions, Fetcher } from './net.js';
 
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com']);
@@ -5,9 +6,7 @@ const CHANNEL_ID = /^UC[\w-]{22}$/;
 
 export class YouTubeResolveError extends Error {}
 
-export const YOUTUBE_FALLBACK_MESSAGE =
-  'YouTube-Kanal konnte nicht automatisch aufgelöst werden. Bitte die RSS-Adresse direkt eintragen: ' +
-  'https://www.youtube.com/feeds/videos.xml?channel_id=UC… (Kanal-ID aus der Kanal-Seite unter «Teilen» → «Kanal-ID kopieren»).';
+export const YOUTUBE_FALLBACK_MESSAGE = germanText(say('youtube_unresolved'));
 
 const YOUTUBE_PATH = /^\/(channel\/|@|c\/|user\/|feeds\/videos\.xml$)/;
 

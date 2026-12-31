@@ -8,15 +8,13 @@
   import UndoToast from '../components/UndoToast.svelte';
   import { api, type AgentItem, type Task, type TaskPatch } from '../lib/api';
   import { nextMonday } from '../lib/dates';
+  import { tr } from '../lib/i18n/index.svelte';
   import { lastSeen } from '../lib/lastSeen';
   import { router } from '../lib/router.svelte';
 
   type Status = 'open' | 'done' | 'all';
-  const STATUS: { value: Status; label: string }[] = [
-    { value: 'open', label: 'Offen' },
-    { value: 'done', label: 'Erledigt' },
-    { value: 'all', label: 'Alle' },
-  ];
+  const STATUS: Status[] = ['open', 'done', 'all'];
+  const statusLabel = (value: Status) => (value === 'all' ? tr.common.all : tr.tasks[value]);
 
   let status = $state<Status>('open');
   let category = $state('');
@@ -91,7 +89,7 @@
     struck = [...struck, item.id];
     undo = {
       id: ++undoSeq,
-      message: 'Eintrag gestrichen',
+      message: tr.agentList.struck,
       onundo: async () => {
         pending.cancelled = true;
         struck = struck.filter((id) => id !== item.id);
@@ -142,11 +140,11 @@
   }
 
   function toggleDone(task: Task) {
-    void changeTask(task, { done: !task.done }, task.done ? 'Aufgabe wieder geöffnet' : 'Aufgabe erledigt', { done: task.done });
+    void changeTask(task, { done: !task.done }, task.done ? tr.tasks.reopened : tr.tasks.completed, { done: task.done });
   }
 
   function postpone(task: Task, dueDate: string) {
-    const message = dueDate === nextMonday(today) ? 'Auf Montag verschoben' : 'Auf morgen verschoben';
+    const message = dueDate === nextMonday(today) ? tr.tasks.movedToMonday : tr.tasks.movedToTomorrow;
     void changeTask(task, { dueDate }, message, { dueDate: task.dueDate });
   }
 
@@ -157,14 +155,14 @@
 </script>
 
 <header class="page-head">
-  <h1>Aufgaben</h1>
+  <h1>{tr.nav.tasks}</h1>
   <div class="icons">
     {#if categories.length}
       <button
         class="icon-button"
         type="button"
-        aria-label="Liste wählen"
-        title="Liste wählen"
+        aria-label={tr.tasks.chooseList}
+        title={tr.tasks.chooseList}
         aria-pressed={category !== ''}
         onclick={() => (choosingList = true)}
       >
@@ -174,7 +172,7 @@
   </div>
 </header>
 
-<button class="create" type="button" onclick={() => (creating = true)}><Icon name="plus" size={21} />Neue Aufgabe</button>
+<button class="create" type="button" onclick={() => (creating = true)}><Icon name="plus" size={21} />{tr.tasks.add}</button>
 
 <TaskCreateSheet bind:open={creating} {categories} keepCategory oncreated={load} />
 <TaskCreateSheet
@@ -187,12 +185,12 @@
   oncreated={load}
 />
 
-<Sheet bind:open={choosingList} title="Liste">
+<Sheet bind:open={choosingList} title={tr.common.list}>
   <ul class="menu-list">
     {#each ['', ...categories] as option (option)}
       <li>
         <button type="button" aria-pressed={category === option} onclick={() => chooseList(option)}>
-          {option || 'Alle Listen'}
+          {option || tr.tasks.allLists}
           {#if category === option}<span class="state"><Icon name="check" size={20} /></span>{/if}
         </button>
       </li>
@@ -200,14 +198,14 @@
   </ul>
 </Sheet>
 
-<div class="tabs" role="group" aria-label="Status">
-  {#each STATUS as option (option.value)}
-    <button type="button" aria-pressed={status === option.value} onclick={() => (status = option.value)}>{option.label}</button>
+<div class="tabs" role="group" aria-label={tr.common.status}>
+  {#each STATUS as option (option)}
+    <button type="button" aria-pressed={status === option} onclick={() => (status = option)}>{statusLabel(option)}</button>
   {/each}
 </div>
 
 {#if category}
-  <button class="chip active-filter" type="button" aria-label="{category}, Filter aufheben" onclick={() => (category = '')}>
+  <button class="chip active-filter" type="button" aria-label={tr.common.clearFilter(category)} onclick={() => (category = '')}>
     {category}<Icon name="close" size={15} />
   </button>
 {/if}
@@ -231,14 +229,14 @@
   </ul>
 {:else if loaded}
   <p class="empty">
-    {status === 'done' ? 'Noch nichts erledigt.' : 'Keine offenen Aufgaben. Mit «Neue Aufgabe» eine erfassen.'}
+    {status === 'done' ? tr.tasks.noneDone : tr.tasks.noneOpen}
   </p>
 {/if}
 
 {#if visibleAgent.length}
   <section class="agent" aria-labelledby="h-agent">
-    <div class="section-head"><h2 id="h-agent">Agent</h2></div>
-    <p class="meta note">Was sich der Agent für dich merkt</p>
+    <div class="section-head"><h2 id="h-agent">{tr.common.agent}</h2></div>
+    <p class="meta note">{tr.agentList.intro}</p>
     {#if openAgent.length}
       <ul class="list">
         {#each openAgent as item (item.id)}
@@ -246,11 +244,11 @@
         {/each}
       </ul>
     {:else}
-      <p class="empty">Gerade nichts offen.</p>
+      <p class="empty">{tr.agentList.empty}</p>
     {/if}
     {#if closedAgent.length}
       <details class="closed">
-        <summary>Abgeschlossen ({closedAgent.length})</summary>
+        <summary>{tr.agentList.closed(closedAgent.length)}</summary>
         <ul class="list">
           {#each closedAgent as item (item.id)}
             <AgentItemRow {item} {today} onconvert={startConvert} onstrike={strike} />

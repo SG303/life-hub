@@ -3,6 +3,8 @@
 import { untrack } from 'svelte';
 import { gate, rememberSession, session } from './session.svelte';
 import type { RequestKind } from './sessionGate';
+import type { Message } from '../../../src/core/messages';
+import { serverText, tr } from './i18n/index.svelte';
 
 export type FeedType = 'news' | 'video' | 'podcast';
 export type BookmarkExpiryDays = 7 | 14 | 30 | null;
@@ -55,6 +57,7 @@ export interface FeedSource {
   type: FeedType;
   lastFetchedAt: string | null;
   lastError: string | null;
+  lastErrorDetail: Message | null;
   createdAt: string;
   itemCount: number;
   unreadCount: number;
@@ -125,6 +128,8 @@ export interface ToolTraceStep {
   label: string;
   status: 'running' | 'done' | 'error';
   source: 'mcp' | 'agent';
+  /** What `label` says, for other languages than German. */
+  message?: Message;
 }
 
 /** A file sent with a chat message, served same-origin at `url`. */
@@ -142,6 +147,8 @@ export interface ChatMessage {
   threadId: number;
   role: 'user' | 'assistant' | 'error';
   content: string;
+  /** What an error says, for other languages than German. */
+  detail: Message | null;
   toolTrace: ToolTraceStep[];
   /** Reply cut short by a cancel, timeout or failure. */
   incomplete: boolean;
@@ -152,7 +159,7 @@ export interface ChatMessage {
 /** A chat found by the search, with up to three excerpts, newest first. */
 export interface ChatSearchHit {
   thread: ChatThread;
-  snippets: { messageId: number; role: 'user' | 'assistant'; text: string }[];
+  snippets: { messageId: number; role: 'user' | 'assistant'; text: string; attachment?: Pick<ChatAttachment, 'name' | 'kind'> }[];
 }
 
 export interface Cockpit {
@@ -215,7 +222,7 @@ export interface ScioData {
 
 type AppSummary<Data> =
   | { enabled: false }
-  | { enabled: true; state: 'ok' | 'error'; error: string | null; code: 'key_rejected' | 'key_required' | null; updatedAt: string | null; data: Data | null };
+  | { enabled: true; state: 'ok' | 'error'; error: string | null; detail: Message | null; code: 'key_rejected' | 'key_required' | null; updatedAt: string | null; data: Data | null };
 
 export type ScioSummary = AppSummary<ScioData>;
 
@@ -239,10 +246,18 @@ export class ApiError extends Error {
   /** Machine-readable error code from the API, e.g. `approval_expired`. */
   readonly code: string | undefined;
 
-  constructor(status: number, message: string, code?: string) {
-    super(message);
+  private readonly text: () => string;
+
+  constructor(status: number, text: () => string, code?: string) {
+    super();
     this.status = status;
+    this.text = text;
     this.code = code;
+  }
+
+  /** In the language of the moment. */
+  override get message(): string {
+    return this.text();
   }
 }
 
@@ -277,7 +292,7 @@ async function attempt<T>(method: string, path: string, body: unknown, kind: Req
   }
 }
 
-const expired = () => new ApiError(401, 'Nicht gespeichert, weil du nicht mehr angemeldet bist.', 'not_signed_in');
+const expired = () => new ApiError(401, () => tr.errors.notSaved, 'not_signed_in');
 
 async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
@@ -293,11 +308,14 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
       credentials: 'same-origin',
     });
   } catch {
-    throw new ApiError(0, 'Life Hub ist nicht erreichbar. Bitte Verbindung prüfen.');
+    throw new ApiError(0, () => tr.errors.unreachable);
   }
   if (response.status === 204) return undefined as T;
-  const data = (await response.json().catch(() => undefined)) as { error?: { message?: string; code?: string } } | undefined;
-  if (!response.ok) throw new ApiError(response.status, data?.error?.message ?? `Fehler ${response.status}`, data?.error?.code);
+  const data = (await response.json().catch(() => undefined)) as { error?: { message?: string; code?: string; detail?: Message } } | undefined;
+  if (!response.ok) {
+    const { message, detail, code } = data?.error ?? {};
+    throw new ApiError(response.status, () => serverText(message ?? tr.errors.status(response.status), detail), code);
+  }
   return data as T;
 }
 

@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { ScioSummary } from '../lib/api';
   import { sinceLabel } from '../lib/dates';
+  import { serverText, tr } from '../lib/i18n/index.svelte';
   import { router } from '../lib/router.svelte';
 
   let { summary }: { summary: Extract<ScioSummary, { enabled: true }> } = $props();
 
   const data = $derived(summary.data);
+  const error = $derived(serverText(summary.error ?? '', summary.detail));
   const stale = $derived(summary.state === 'error');
 
   function openSettings(event: MouseEvent) {
@@ -16,22 +18,22 @@
 
   const countLabel = $derived.by(() => {
     if (!data) return '';
-    if (data.dueToday > 0) return `${data.dueToday} fällig, ${data.reviewsToday}/${data.dailyGoal} heute`;
-    return data.currentStreak > 0 ? `Serie ${data.currentStreak} ${data.currentStreak === 1 ? 'Tag' : 'Tage'}` : '';
+    if (data.dueToday > 0) return tr.scio.due(data.dueToday, data.reviewsToday, data.dailyGoal);
+    return data.currentStreak > 0 ? tr.scio.streak(data.currentStreak) : '';
   });
 </script>
 
 <section class="scio" aria-labelledby="h-scio" data-testid="scio-shelf">
   <div class="section-head">
-    <h2 id="h-scio">Lernen</h2>
+    <h2 id="h-scio">{tr.scio.title}</h2>
     {#if countLabel}<span class="meta">{countLabel}</span>{/if}
   </div>
 
   {#if stale}
     <p class="notice error" role="status">
-      {summary.updatedAt ? `${summary.error} ${sinceLabel(summary.updatedAt)}` : summary.error}
+      {summary.updatedAt ? `${error} ${sinceLabel(summary.updatedAt)}` : error}
       {#if summary.code}
-        <a href="/mehr?scio" onclick={openSettings}>{summary.code === 'key_rejected' ? 'Neuen Schlüssel eintragen' : 'Schlüssel eintragen'}</a>
+        <a href="/mehr?scio" onclick={openSettings}>{summary.code === 'key_rejected' ? tr.apps.newKey : tr.apps.enterKey}</a>
       {/if}
     </p>
   {/if}
@@ -43,31 +45,31 @@
           {#each data.decks as deck (deck.id)}
             <li>
               <a class="deck" href={deck.studyUrl} target="_blank" rel="noopener noreferrer" data-testid="scio-deck">
-                <span class="due">{deck.due}<span class="visually-hidden"> fällig</span></span>
+                <span class="due">{deck.due}<span class="visually-hidden">{tr.scio.dueCards}</span></span>
                 <span class="title">{deck.title}</span>
                 {#if deck.subject}<span class="meta">{deck.subject}</span>{/if}
                 <span class="split" aria-hidden="true">
                   {#if deck.dueReviews}<i style:flex-grow={deck.dueReviews}></i>{/if}
                   {#if deck.newAvailable}<u style:flex-grow={deck.newAvailable}></u>{/if}
                 </span>
-                <span class="visually-hidden">: {deck.dueReviews} zum Wiederholen, {deck.newAvailable} neu</span>
+                <span class="visually-hidden">{tr.scio.split(deck.dueReviews, deck.newAvailable)}</span>
               </a>
             </li>
           {/each}
           <li>
             <a class="deck all" href={data.decksUrl} target="_blank" rel="noopener noreferrer">
-              <span class="title">Alle Decks in Scio</span>
-              <span class="meta">{data.deckCount === 1 ? '1 Deck' : `${data.deckCount} Decks`}</span>
+              <span class="title">{tr.scio.allDecks}</span>
+              <span class="meta">{tr.scio.decks(data.deckCount)}</span>
             </a>
           </li>
         </ul>
         <p class="legend" aria-hidden="true">
-          <span><i></i>Wiederholen</span>
-          <span><u></u>Neu</span>
+          <span><i></i>{tr.scio.review}</span>
+          <span><u></u>{tr.scio.new}</span>
         </p>
       {:else}
-        <a class="text-action" href={data.decksUrl} target="_blank" rel="noopener noreferrer">Alles gelernt für heute.</a>
-        {#if data.dailyGoal}<p class="meta goal">Tagesziel {data.reviewsToday} von {data.dailyGoal}</p>{/if}
+        <a class="text-action" href={data.decksUrl} target="_blank" rel="noopener noreferrer">{tr.scio.allLearned}</a>
+        {#if data.dailyGoal}<p class="meta goal">{tr.scio.goal(data.reviewsToday, data.dailyGoal)}</p>{/if}
       {/if}
     </div>
   {/if}

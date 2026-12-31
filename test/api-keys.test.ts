@@ -386,7 +386,8 @@ describe('secrets and migration', () => {
   it('migration 14 keeps account and sessions of 0.31.0 and makes a backup', async () => {
     const dump = () => JSON.stringify(['users', 'sessions'].map((table) => app.db.prepare(`SELECT * FROM ${table}`).all()));
     const before = dump();
-    app.db.exec('DROP TABLE api_keys; PRAGMA user_version = 13');
+    app.db.exec(`DROP TABLE api_keys; PRAGMA user_version = 13;
+      ALTER TABLE chat_messages DROP COLUMN detail; ALTER TABLE feed_sources DROP COLUMN last_error_detail`);
     await app.stop();
     const later = migrations.splice(migrations.findIndex((m) => m.version === 14));
     openDatabase(config.dataDir).close(); // 0.31.0 accepts this file

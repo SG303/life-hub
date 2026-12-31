@@ -1,10 +1,6 @@
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
-export const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Hell' },
-  { value: 'dark', label: 'Dunkel' },
-];
+export const THEME_OPTIONS: ThemeChoice[] = ['system', 'light', 'dark'];
 
 /** Browser bar colours; keep them in sync with --bg in app.css. */
 export const THEME_COLOR = { light: '#f0f0ed', dark: '#191a18' } as const;

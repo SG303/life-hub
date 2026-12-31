@@ -15,18 +15,6 @@ export interface LinkAppChoice {
 
 export type LinkAppSettings = Record<FeedType, LinkAppChoice>;
 
-export const LINK_APP_LABEL: Record<LinkAppId, string> = {
-  default: 'Standard',
-  brave: 'Brave',
-  firefox: 'Firefox',
-  chrome: 'Chrome',
-  newpipe: 'NewPipe',
-  youtube: 'YouTube',
-  antennapod: 'AntennaPod',
-  spotify: 'In Spotify suchen',
-  custom: 'Andere App …',
-};
-
 const PACKAGE: Partial<Record<LinkAppId, string>> = {
   brave: 'com.brave.browser',
   firefox: 'org.mozilla.firefox',

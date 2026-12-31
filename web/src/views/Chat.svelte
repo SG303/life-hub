@@ -11,7 +11,6 @@
   import {
     ACCEPT,
     MAX_ATTACHMENTS,
-    UNSUPPORTED,
     attachmentKind,
     formatSize,
     jpegName,
@@ -25,6 +24,7 @@
   import { copyText } from '../lib/clipboard';
   import { ago } from '../lib/format';
   import { charts } from '../lib/charts';
+  import { serverText, tr } from '../lib/i18n/index.svelte';
   import { renderMarkdown } from '../lib/markdown';
   import { lastSeen } from '../lib/lastSeen';
   import { isHeadline, splitQuestion } from '../lib/question';
@@ -343,8 +343,8 @@
   });
 
   function confirmCopy(ok: boolean) {
-    copyNotice = ok ? 'Kopiert' : '';
-    if (!ok) error = 'Kopieren hat nicht geklappt. Markiere den Text und kopiere ihn von Hand.';
+    copyNotice = ok ? tr.common.copied : '';
+    if (!ok) error = tr.chat.copyFailed;
     clearTimeout(copyTimer);
     copyTimer = setTimeout(() => {
       copyNotice = '';
@@ -488,12 +488,12 @@
     error = '';
     for (const picked of files) {
       if (draftFiles.length >= MAX_ATTACHMENTS) {
-        error = `Höchstens ${MAX_ATTACHMENTS} Anhänge pro Nachricht.`;
+        error = tr.files.max(MAX_ATTACHMENTS);
         return;
       }
       const kind = attachmentKind(picked);
       if (!kind) {
-        error = UNSUPPORTED;
+        error = tr.files.unsupported;
         continue;
       }
       const key = ++draftFileSeq;
@@ -517,7 +517,7 @@
       draftFiles = draftFiles.map((entry) => (entry.key === key ? { ...entry, file } : entry));
     } catch (e) {
       draftFiles = draftFiles.filter((entry) => entry.key !== key);
-      error = `«${name}»: ${(e as Error).message}`;
+      error = tr.files.failed(name, (e as Error).message);
     }
   }
 
@@ -590,6 +590,7 @@
           threadId: target.id,
           role: 'user',
           content: preview,
+          detail: null,
           toolTrace: [],
           incomplete: false,
           attachments,
@@ -620,7 +621,7 @@
       void loadThreads();
     }
     if (failure && (targetId === undefined || targetId === threadId)) {
-      error = notSignedIn(failure) ? 'Nicht gesendet, weil du nicht mehr angemeldet bist.' : failure.message;
+      error = notSignedIn(failure) ? tr.errors.notSent : failure.message;
       // The message was not taken: give text and files back so they can be sent again.
       messages = messages.filter((message) => message.id !== -1);
       if (!draftFiles.length) draftFiles = sentFiles;
@@ -701,9 +702,9 @@
     void loadThreads();
   }
 
-  function traceSummary(steps: ToolTraceStep[]): string {
-    return steps.length === 1 ? '1 Abfrage' : `${steps.length} Abfragen`;
-  }
+  /** The server names a chat like this until its first message arrives. */
+  const UNTITLED = 'Neuer Chat'; // stays German
+  const titleOf = (item: ChatThread) => (item.title === UNTITLED ? tr.chat.new : item.title);
 
   function openMenu(target: ChatThread, view: 'main' | 'snooze' = 'main') {
     openSwipeId = null;
@@ -733,7 +734,7 @@
       const token = ++undoSeq;
       undo = {
         id: token,
-        message: reactivate ? 'Chat wieder aktiviert' : 'Chat erledigt',
+        message: reactivate ? tr.chat.reactivated : tr.chat.settledNow,
         onundo: async () => {
           try {
             applyThreadUpdate(await api.updateThread(item.id, threadUndoPatch(previous)));
@@ -764,9 +765,9 @@
   }
 
   function rowMeta(item: ChatThread): string {
-    if (item.pending) return 'Agent antwortet …';
-    if (item.state === 'snoozed') return `bis ${wakeLabel(item.snoozedUntil!)}`;
-    if (item.state === 'settled') return `erledigt ${ago(item.settledAt)}`;
+    if (item.pending) return tr.chat.answering;
+    if (item.state === 'snoozed') return tr.chat.until(wakeLabel(item.snoozedUntil!));
+    if (item.state === 'settled') return tr.chat.settledAgo(ago(item.settledAt));
     return ago(item.updatedAt);
   }
 
@@ -808,26 +809,26 @@
     open={openSwipeId === item.id}
     onopen={(isOpen) => (openSwipeId = isOpen ? item.id : openSwipeId === item.id ? null : openSwipeId)}
     right={{
-      label: item.state === 'settled' ? 'Aktivieren' : 'Erledigt',
+      label: item.state === 'settled' ? tr.chat.activate : tr.chat.settle,
       icon: item.state === 'settled' ? 'undo' : 'check',
       onclick: () => void swipeSettle(item),
     }}
     left={[
       item.state === 'snoozed'
         ? {
-            label: 'Aufwecken',
+            label: tr.chat.wake,
             icon: 'clock',
             tone: 'accent',
             onclick: () => void swipePatch(item, { snoozedUntil: null }),
           }
         : {
-            label: 'Schlummern',
+            label: tr.chat.snooze,
             icon: 'clock',
             tone: 'accent',
             onclick: () => openMenu(item, 'snooze'),
           },
       {
-        label: item.state === 'pinned' ? 'Lösen' : 'Anheften',
+        label: item.state === 'pinned' ? tr.chat.unpin : tr.chat.pin,
         icon: 'pin',
         tone: 'neutral',
         pressed: item.state === 'pinned',
@@ -838,14 +839,14 @@
   >
     <div class={['row', { current: item.id === thread?.id }]}>
       <a href="/chat?thread={item.id}" onclick={(e) => open(e, `/chat?thread=${item.id}`)}>
-        <span class="row-title">{item.title}</span>
+        <span class="row-title">{titleOf(item)}</span>
         <span class="meta">
-          {#if item.unread}<span class="signal">Neu</span>{/if}{item.unread ? ', ' : ''}{#if item.woke}<span class="signal">Wieder da</span>{/if}{item.woke ? ', ' : ''}{item.startedByAgent ? 'Vom Agenten, ' : ''}<span
+          {#if item.unread}<span class="signal">{tr.chat.unread}</span>{/if}{item.unread ? ', ' : ''}{#if item.woke}<span class="signal">{tr.chat.woke}</span>{/if}{item.woke ? ', ' : ''}{item.startedByAgent ? `${tr.common.byAgent}, ` : ''}<span
             class={{ shimmer: item.pending }}>{rowMeta(item)}</span
           >
         </span>
       </a>
-      <button class="icon-button" type="button" onclick={() => openMenu(item)} aria-label="Aktionen: {item.title}">
+      <button class="icon-button" type="button" onclick={() => openMenu(item)} aria-label={tr.common.actionsFor(titleOf(item))}>
         <Icon name="more" size={20} />
       </button>
     </div>
@@ -900,8 +901,8 @@
           {#if turnFailed}<span class="dot-pulse warn"></span>{/if}
         {/if}
       </span>
-      {status.configured ? status.model : 'Kein Agent'}
-      <span class="visually-hidden">{!status.configured ? '' : status.reachable ? ', erreichbar' : ', nicht erreichbar'}</span>
+      {status.configured ? status.model : tr.chat.noAgent}
+      <span class="visually-hidden">{!status.configured ? '' : `, ${status.reachable ? tr.agent.reachable : tr.agent.unreachable}`}</span>
     </span>
   {/if}
 {/snippet}
@@ -909,17 +910,17 @@
 <div class={['chat', { open: conversationOpen }]}>
   <section class="list-pane" aria-labelledby="h-chat">
     <header class="page-head">
-      <h1 id="h-chat">Chat</h1>
+      <h1 id="h-chat">{tr.nav.chat}</h1>
       {@render agentBadge(false)}
     </header>
-    <a class="create" href="/chat?neu" onclick={(e) => open(e, '/chat?neu')}><Icon name="plus" size={21} />Neuer Chat</a>
+    <a class="create" href="/chat?neu" onclick={(e) => open(e, '/chat?neu')}><Icon name="plus" size={21} />{tr.chat.new}</a>
 
     <div class="search" role="search">
       <Icon name="search" size={19} />
       <input
         type="search"
-        aria-label="Chats durchsuchen"
-        placeholder="Chats durchsuchen"
+        aria-label={tr.chat.search}
+        placeholder={tr.chat.search}
         maxlength="200"
         enterkeyhint="search"
         autocomplete="off"
@@ -931,53 +932,53 @@
         }}
       />
       {#if search}
-        <button class="icon-button" type="button" aria-label="Suche leeren" onclick={() => (search = '')}><Icon name="close" size={18} /></button>
+        <button class="icon-button" type="button" aria-label={tr.chat.clearSearch} onclick={() => (search = '')}><Icon name="close" size={18} /></button>
       {/if}
     </div>
 
     {#if searching}
       {#if hits}
         <p class="search-count" role="status">
-          {hits.total === 0 ? `Nichts gefunden zu «${hits.query}».` : hits.total === 1 ? '1 Chat' : `${hits.total} Chats`}
+          {hits.total === 0 ? tr.chat.nothingFound(hits.query) : tr.chat.found(hits.total)}
         </p>
         <ul class="list" data-testid="chat-search">
           {#each hits.items as hit (hit.thread.id)}
             {const path = $derived(`/chat?thread=${hit.thread.id}`)}
             <li class="hit">
               <a class="hit-title" href={path} onclick={(e) => open(e, path)}>
-                <span class="row-title">{@render excerpt(hit.thread.title, hits.query)}</span>
+                <span class="row-title">{@render excerpt(titleOf(hit.thread), hits.query)}</span>
                 <span class="meta">{rowMeta(hit.thread)}</span>
               </a>
               {#each hit.snippets as snippet, index (index)}
                 {const target = $derived(`${path}&nachricht=${snippet.messageId}`)}
                 <a class="hit-text" href={target} onclick={(e) => open(e, target)}>
-                  {#if snippet.role === 'user'}<span class="hit-you">Du:</span>{/if}
-                  {@render excerpt(snippet.text, hits.query)}
+                  {#if snippet.role === 'user'}<span class="hit-you">{tr.chat.you}</span>{/if}
+                  {@render excerpt(snippet.attachment ? tr.files.match(snippet.attachment.name, snippet.attachment.kind) : snippet.text, hits.query)}
                 </a>
               {/each}
             </li>
           {/each}
         </ul>
         {#if hits.total > hits.items.length}
-          <p class="search-count">Nur die neusten {hits.items.length} Chats. Suche genauer, um ältere zu finden.</p>
+          <p class="search-count">{tr.chat.onlyNewest(hits.items.length)}</p>
         {/if}
       {/if}
     {:else}
       {#if pinned.length}
-        <h2 class="group">Angeheftet</h2>
+        <h2 class="group">{tr.chat.pinned}</h2>
         <ul class="list bleed">{#each pinned as item (item.id)}{@render row(item)}{/each}</ul>
       {/if}
 
-      <h2 class="group">Aktiv</h2>
+      <h2 class="group">{tr.chat.active}</h2>
       {#if active.length}
         <ul class="list bleed">{#each active as item (item.id)}{@render row(item)}{/each}</ul>
       {:else}
-        <p class="empty">Keine aktiven Chats.</p>
+        <p class="empty">{tr.chat.noActive}</p>
       {/if}
 
       {#if snoozed.length}
         <button class="shelf" type="button" aria-expanded={showSnoozed} onclick={() => (showSnoozed = !showSnoozed)}>
-          <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Schlummernd <span class="count">{snoozed.length}</span>
+          <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>{tr.chat.snoozed} <span class="count">{snoozed.length}</span>
         </button>
         {#if showSnoozed}
           <ul class="list bleed">{#each snoozed as item (item.id)}{@render row(item)}{/each}</ul>
@@ -986,13 +987,13 @@
 
       {#if settled.length}
         <button class="shelf" type="button" aria-expanded={showSettled} onclick={() => (showSettled = !showSettled)}>
-          <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>Erledigt <span class="count">{settled.length}</span>
+          <span class="chevron" aria-hidden="true"><Icon name="next" size={17} /></span>{tr.chat.settled} <span class="count">{settled.length}</span>
         </button>
         {#if showSettled}
           <ul class="list bleed">{#each settled.slice(0, settledShown) as item (item.id)}{@render row(item)}{/each}</ul>
           {#if settled.length > settledShown}
             <button class="button quiet" type="button" onclick={() => (settledShown += SETTLED_PAGE)}>
-              Mehr anzeigen ({settled.length - settledShown})
+              {tr.chat.showMore(settled.length - settledShown)}
             </button>
           {/if}
         {/if}
@@ -1000,17 +1001,17 @@
     {/if}
   </section>
 
-  <section class="conversation" aria-label="Unterhaltung">
+  <section class="conversation" aria-label={tr.chat.conversation}>
     <header class="conv-head">
-      <a class="icon-button back" href="/chat" onclick={(e) => open(e, '/chat')} aria-label="Zurück zur Chat-Liste">
+      <a class="icon-button back" href="/chat" onclick={(e) => open(e, '/chat')} aria-label={tr.chat.backToList}>
         <Icon name="back" size={22} />
       </a>
       <div class="conv-title">
-        <p class="title">{thread?.title ?? 'Neuer Chat'}</p>
+        <p class="title">{thread ? titleOf(thread) : tr.chat.new}</p>
         {@render agentBadge(true)}
       </div>
       {#if thread}
-        <button class="icon-button" type="button" onclick={() => openMenu(thread!)} aria-label="Aktionen: {thread.title}">
+        <button class="icon-button" type="button" onclick={() => openMenu(thread!)} aria-label={tr.common.actionsFor(titleOf(thread))}>
           <Icon name="more" size={20} />
         </button>
       {/if}
@@ -1026,19 +1027,19 @@
               {#if question}
                 <div class="question">
                   <div class={['message', 'user', { headline: isHeadline(question) }]} data-testid="message-user"><p>{question}</p></div>
-                  <button class="icon-button" type="button" disabled={pending} aria-label="Nachricht bearbeiten" onclick={() => startEdit(message)}>
+                  <button class="icon-button" type="button" disabled={pending} aria-label={tr.chat.editMessage} onclick={() => startEdit(message)}>
                     <Icon name="edit" size={18} />
                   </button>
                 </div>
               {/if}
               {#if sentContext}
                 <details class="sent-context">
-                  <summary><span class="chevron" aria-hidden="true"><Icon name="next" size={15} /></span>Mitgesendeter Inhalt</summary>
+                  <summary><span class="chevron" aria-hidden="true"><Icon name="next" size={15} /></span>{tr.chat.sentContext}</summary>
                   <pre>{sentContext}</pre>
                 </details>
               {/if}
               {#if message.attachments.length}
-                <ul class={['sent-files', { single: message.attachments.length === 1 }]} aria-label="Anhänge" data-testid="message-attachments">
+                <ul class={['sent-files', { single: message.attachments.length === 1 }]} aria-label={tr.files.sent} data-testid="message-attachments">
                   {#each message.attachments as file (file.id)}
                     <li>{@render attachmentLink(file)}</li>
                   {/each}
@@ -1051,13 +1052,13 @@
                 <details class="tool-trace" data-testid="tool-trace">
                   <summary>
                     <span class="chevron" aria-hidden="true"><Icon name="next" size={15} /></span>
-                    {traceSummary(message.toolTrace)}
+                    {tr.chat.steps(message.toolTrace.length)}
                   </summary>
                   <ul class="tool-list">
                     {#each message.toolTrace as step (step.id)}
                       <li class={['tool-step', { error: step.status === 'error' }]} data-testid="tool-step">
                         <span class="step-dot" aria-hidden="true"></span>
-                        <span>{step.label}</span>
+                        <span>{serverText(step.label, step.message)}</span>
                       </li>
                     {/each}
                   </ul>
@@ -1066,16 +1067,16 @@
               <!-- Assistant replies go only through the sanitizing renderer (no raw HTML, no images, http(s) links only). -->
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
               {@html renderMarkdown(message.content)}
-              {#if message.incomplete}<p class="incomplete" data-testid="message-incomplete">(unvollständig)</p>{/if}
-              <button class={['icon-button', 'copy-reply', { done: copiedId === message.id }]} type="button" aria-label="Antwort kopieren" onclick={() => copyReply(message)}>
+              {#if message.incomplete}<p class="incomplete" data-testid="message-incomplete">{tr.chat.incomplete}</p>{/if}
+              <button class={['icon-button', 'copy-reply', { done: copiedId === message.id }]} type="button" aria-label={tr.chat.copyReply} onclick={() => copyReply(message)}>
                 <Icon name={copiedId === message.id ? 'check' : 'copy'} size={18} />
               </button>
             </div>
           {:else}
             <div class="notice error message-error" role="alert" data-testid="message-error">
-              <p>{message.content}</p>
+              <p>{serverText(message.content, message.detail)}</p>
               {#if message === messages.at(-1)}
-                <button class="button" type="button" onclick={retry} disabled={pending}>Erneut versuchen</button>
+                <button class="button" type="button" onclick={retry} disabled={pending}>{tr.common.retry}</button>
               {/if}
             </div>
           {/if}
@@ -1083,11 +1084,11 @@
         {#if pending}
           <div class="live-turn" data-testid="live-turn" bind:this={liveTurn}>
             {#if liveSteps.length}
-              <ul class="tool-list live" aria-label="Abfragen des Agenten" data-testid="live-tool-trace">
+              <ul class="tool-list live" aria-label={tr.chat.liveSteps} data-testid="live-tool-trace">
                 {#each liveSteps as step (step.id)}
                   <li class={['tool-step', { running: step.status === 'running', error: step.status === 'error' }]} data-testid="tool-step">
                     <span class="step-dot" aria-hidden="true"></span>
-                    <span>{step.label}</span>
+                    <span>{serverText(step.label, step.message)}</span>
                   </li>
                 {/each}
               </ul>
@@ -1096,13 +1097,13 @@
               <!-- streamMarkdown renders through the sanitizing renderer and appends new words so they can fade in. -->
               <div class="message assistant streaming" data-testid="message-assistant-streaming" {@attach fromAction(streamMarkdown, () => liveText)}></div>
             {:else}
-              <p class="thinking shimmer" role="status">{approvals.length ? 'Wartet auf deine Freigabe …' : 'Agent antwortet …'}</p>
+              <p class="thinking shimmer" role="status">{approvals.length ? tr.chat.waiting : tr.chat.answering}</p>
             {/if}
           </div>
         {/if}
       </div>
       {#if !atEnd}
-        <button class="jump" type="button" onclick={jumpToEnd}><Icon name="down" size={16} />Neuster Text</button>
+        <button class="jump" type="button" onclick={jumpToEnd}><Icon name="down" size={16} />{tr.chat.newest}</button>
       {/if}
     </div>
 
@@ -1113,8 +1114,8 @@
     {#each pending ? approvals.slice(0, 1) : [] as approval (approval.id)}
       <section class="gate" aria-labelledby="gate-title" data-testid="approval">
         <div class="gate-head">
-          <h2 id="gate-title">Der Agent möchte einen Befehl ausführen</h2>
-          {#if approvals.length > 1}<span class="gate-count">1 von {approvals.length}</span>{/if}
+          <h2 id="gate-title">{tr.chat.approval}</h2>
+          {#if approvals.length > 1}<span class="gate-count">{tr.chat.approvalCount(approvals.length)}</span>{/if}
         </div>
         {#if approval.description}<p class="gate-why">{approval.description}</p>{/if}
         {#if approval.command}
@@ -1122,25 +1123,25 @@
           <pre class="gate-command" dir="ltr" data-testid="approval-command">{approval.command}</pre>
         {/if}
         {#if !approval.complete}
-          <p class="gate-note">Der Befehl ist zu lang, um ihn ganz anzuzeigen. Du kannst ihn nur ablehnen.</p>
+          <p class="gate-note">{tr.chat.tooLong}</p>
         {/if}
         <div class="gate-actions">
           {#if approval.choices.includes('deny')}
-            <button class="button" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'deny')}>Ablehnen</button>
+            <button class="button" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'deny')}>{tr.chat.deny}</button>
           {/if}
           {#if approval.choices.includes('once')}
-            <button class="button" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'once')}>Einmal erlauben</button>
+            <button class="button" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'once')}>{tr.chat.allowOnce}</button>
           {/if}
         </div>
         {#if approval.choices.includes('session')}
           <div class="gate-session">
             <button class="text-action" type="button" disabled={approval.answering} onclick={() => answerApproval(approval, 'session')}>
-              Für diese Sitzung erlauben
+              {tr.chat.allowSession}
             </button>
-            <span>Gilt für diese Art Befehl, solange Hermes die Sitzung kennt.</span>
+            <span>{tr.chat.allowSessionHint}</span>
           </div>
         {/if}
-        {#if approval.answering}<p class="gate-status" role="status">Antwort wird gesendet …</p>{/if}
+        {#if approval.answering}<p class="gate-status" role="status">{tr.chat.sendingAnswer}</p>{/if}
         {#if approvalError?.id === approval.id}<p class="gate-status error" role="alert">{approvalError.message}</p>{/if}
       </section>
     {/each}
@@ -1155,11 +1156,11 @@
       {#if context}
         <div class="context" data-testid="chat-context">
           <div class="context-head">
-            <span>Wird mitgesendet: {context.type === 'task' ? 'Aufgabe' : 'Feed-Eintrag'} «{context.title}»</span>
+            <span>{tr.chat.sending(context.type, context.title)}</span>
             <button
               class="icon-button"
               type="button"
-              aria-label="Kontext entfernen"
+              aria-label={tr.chat.removeContext}
               onclick={() => router.go(thread ? `/chat?thread=${thread.id}` : '/chat?neu', { replace: true })}
             >
               <Icon name="close" size={18} />
@@ -1171,26 +1172,24 @@
       {#if editing}
         <div class="context edit-bar" data-testid="edit-bar">
           <div class="context-head">
-            <span>Nachricht bearbeiten</span>
-            <button class="icon-button" type="button" aria-label="Bearbeiten abbrechen" onclick={stopEdit}><Icon name="close" size={18} /></button>
+            <span>{tr.chat.editMessage}</span>
+            <button class="icon-button" type="button" aria-label={tr.chat.stopEditing} onclick={stopEdit}><Icon name="close" size={18} /></button>
           </div>
           <p>
-            {editDrops > 1
-              ? `Beim Senden werden die ${editDrops} Nachrichten danach gelöscht und der Agent antwortet neu.`
-              : 'Beim Senden antwortet der Agent neu.'}
+            {editDrops > 1 ? tr.chat.editDrops(editDrops) : tr.chat.editAnswers}
           </p>
         </div>
       {:else if draftFiles.length}
-        <ul class="draft-files" aria-label="Ausgewählte Anhänge" data-testid="draft-attachments">
+        <ul class="draft-files" aria-label={tr.files.chosen} data-testid="draft-attachments">
           {#each draftFiles as entry (entry.key)}
             <li class={['draft-file', entry.kind, { loading: !entry.file }]} data-testid="draft-attachment">
               {#if entry.kind === 'image' && entry.file}
                 <img src={entry.file.url} alt={entry.name} />
               {:else}
-                {@render fileTile(entry.kind, entry.name, entry.file ? formatSize(entry.file.size) : 'Lädt …')}
+                {@render fileTile(entry.kind, entry.name, entry.file ? formatSize(entry.file.size) : tr.files.loading)}
               {/if}
-              {#if entry.kind === 'image' && !entry.file}<span class="image-loading" role="status">Lädt …</span>{/if}
-              <button class="remove" type="button" aria-label="Anhang «{entry.name}» entfernen" onclick={() => removeDraftFile(entry)}>
+              {#if entry.kind === 'image' && !entry.file}<span class="image-loading" role="status">{tr.files.loading}</span>{/if}
+              <button class="remove" type="button" aria-label={tr.files.remove(entry.name)} onclick={() => removeDraftFile(entry)}>
                 <Icon name="close" size={14} />
               </button>
             </li>
@@ -1212,13 +1211,13 @@
         <button
           class="icon-button"
           type="button"
-          aria-label="Foto oder Datei anhängen"
+          aria-label={tr.files.attach}
           disabled={Boolean(editing) || draftFiles.length >= MAX_ATTACHMENTS}
           onclick={() => filePicker?.click()}
         >
           <Icon name="attach" size={21} />
         </button>
-        <label class="visually-hidden" for="chat-input">Nachricht</label>
+        <label class="visually-hidden" for="chat-input">{tr.chat.message}</label>
         <textarea
           id="chat-input"
           class="input"
@@ -1229,14 +1228,14 @@
           onpaste={paste}
           maxlength="8000"
           rows="1"
-          placeholder={context ? 'Was möchtest du wissen?' : 'Nachricht'}
+          placeholder={context ? tr.chat.ask : tr.chat.message}
         ></textarea>
         {#if pending}
-          <button class="send" type="button" onclick={cancel} disabled={!thread?.pending} aria-label="Antwort abbrechen">
+          <button class="send" type="button" onclick={cancel} disabled={!thread?.pending} aria-label={tr.chat.stop}>
             <Icon name="stop" size={20} />
           </button>
         {:else}
-          <button class="send" type="submit" disabled={!canSend} aria-label="Senden">
+          <button class="send" type="submit" disabled={!canSend} aria-label={tr.chat.send}>
             <Icon name="send" size={20} />
           </button>
         {/if}
@@ -1245,7 +1244,7 @@
   </section>
 </div>
 
-<Sheet bind:open={menuOpen} title={menuThread?.title ?? 'Chat'}>
+<Sheet bind:open={menuOpen} title={menuThread ? titleOf(menuThread) : tr.nav.chat}>
   {#if menuThread}
     <ThreadMenu thread={menuThread} initialView={menuInitialView} onchanged={menuChanged} ondeleted={menuDeleted} />
   {/if}

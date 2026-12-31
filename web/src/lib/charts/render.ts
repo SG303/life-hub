@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.svelte';
 import {
   ArcElement,
   BarController,
@@ -86,10 +87,10 @@ function sourceLine(spec: ChartSpec): HTMLElement {
   const line = el('p', 'chart-source');
   if (!spec.source) {
     line.classList.add('missing');
-    line.textContent = 'Keine Quelle angegeben';
+    line.textContent = tr.charts.noSource;
     return line;
   }
-  line.append('Quelle: ');
+  line.append(tr.charts.source);
   if (spec.source.url) {
     const link = el('a', undefined, spec.source.label);
     link.href = spec.source.url;
@@ -125,7 +126,7 @@ function valueTable(spec: SeriesChart): HTMLElement {
   if (spec.type === 'doughnut') {
     const values = spec.series[0]!.values;
     const total = values.reduce((sum, v) => sum + v, 0);
-    head.append(el('th'), el('th', 'n', spec.unit ?? 'Wert'), el('th', 'n', 'Anteil'));
+    head.append(el('th'), el('th', 'n', spec.unit ?? tr.charts.value), el('th', 'n', tr.charts.share));
     spec.x.forEach((label, i) => {
       const row = el('tr');
       row.append(el('td', undefined, label), el('td', 'n', formatValue(values[i]!)), el('td', 'n', total ? `${formatValue(Math.round((values[i]! / total) * 1000) / 10)} %` : '–'));
@@ -260,7 +261,7 @@ function mountSeries(block: HTMLElement, spec: SeriesChart, animate: boolean): M
   const legendItems = spec.type === 'doughnut' ? spec.x : spec.series.length > 1 ? spec.series.map((s) => s.name) : [];
   const legend = el('div', 'chart-legend');
   legend.setAttribute('role', 'group');
-  legend.setAttribute('aria-label', 'Legende');
+  legend.setAttribute('aria-label', tr.charts.legend);
   if (legendItems.length) figure.append(legend);
 
   const plot = el('div', 'chart-plot');
@@ -273,7 +274,7 @@ function mountSeries(block: HTMLElement, spec: SeriesChart, animate: boolean): M
   tip.setAttribute('role', 'status');
   plot.append(canvas, tip);
 
-  const toggle = el('button', 'chart-values-toggle', 'Werte anzeigen');
+  const toggle = el('button', 'chart-values-toggle', tr.charts.showValues);
   toggle.type = 'button';
   toggle.setAttribute('aria-expanded', 'false');
   const table = valueTable(spec);
@@ -281,7 +282,7 @@ function mountSeries(block: HTMLElement, spec: SeriesChart, animate: boolean): M
   toggle.addEventListener('click', () => {
     table.hidden = !table.hidden;
     toggle.setAttribute('aria-expanded', String(!table.hidden));
-    toggle.textContent = table.hidden ? 'Werte anzeigen' : 'Werte ausblenden';
+    toggle.textContent = table.hidden ? tr.charts.showValues : tr.charts.hideValues;
   });
   const foot = el('div', 'chart-foot');
   foot.append(sourceLine(spec), toggle);
@@ -355,7 +356,7 @@ function watchTheme(): void {
 
 function fail(block: HTMLElement): void {
   block.dataset.chartState = 'invalid';
-  block.prepend(el('p', 'chart-error', 'Grafik konnte nicht angezeigt werden.'));
+  block.prepend(el('p', 'chart-error', tr.charts.failed));
 }
 
 /** Mounts every pending `chart` block below `root`, in document order; only the first five are drawn. */

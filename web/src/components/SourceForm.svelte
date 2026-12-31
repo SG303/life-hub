@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type FeedSource, type FeedType } from '../lib/api';
-  import { TYPE_SINGULAR } from '../lib/format';
+  import { tr } from '../lib/i18n/index.svelte';
 
   /** Subscribes to a new feed or YouTube channel; used inside the «Neue Quelle» sheet. */
   let { onadded }: { onadded: (source: FeedSource) => void } = $props();
@@ -26,33 +26,33 @@
   }
 </script>
 
-<form class="form" onsubmit={add} aria-label="Quelle hinzufügen">
+<form class="form" onsubmit={add} aria-label={tr.sources.form}>
   <label class="field">
-    Adresse (RSS/Atom-Feed oder YouTube-Kanal)
+    {tr.sources.url}
     <!-- svelte-ignore a11y_autofocus -->
     <input
       class="input"
       type="url"
       bind:value={draft.url}
       required
-      placeholder="https://www.youtube.com/@kanal oder https://…/feed.xml"
+      placeholder={tr.sources.urlPlaceholder}
       autocomplete="off"
       autofocus
     />
   </label>
   <div class="row">
     <label class="field">
-      Typ
+      {tr.common.type}
       <select class="input" bind:value={draft.type}>
-        <option value="">Automatisch erkennen</option>
-        {#each TYPES as t (t)}<option value={t}>{TYPE_SINGULAR[t]}</option>{/each}
+        <option value="">{tr.sources.detectType}</option>
+        {#each TYPES as t (t)}<option value={t}>{tr.feeds.typeOf[t]}</option>{/each}
       </select>
     </label>
-    <label class="field">Titel (optional)<input class="input" bind:value={draft.title} maxlength="200" /></label>
+    <label class="field">{tr.sources.titleOptional}<input class="input" bind:value={draft.title} maxlength="200" /></label>
   </div>
   {#if error}<p class="notice error" role="alert">{error}</p>{/if}
   <button class="button primary" type="submit" disabled={adding}>
-    {adding ? 'Wird geprüft …' : 'Abonnieren'}
+    {adding ? tr.sources.checking : tr.sources.subscribe}
   </button>
 </form>
 

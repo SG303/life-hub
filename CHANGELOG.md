@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-31
+
+### Added
+
+- Life Hub speaks English. Choose the language per device under **Mehr → Darstellung** («Sprache / Language»), when signing in or during the setup. Texts change at once and nothing you are typing is lost. Existing installations stay German until you choose; new ones follow the browser.
+- API: errors carry `detail` with a code and values next to the German `message`, so programs can show them in other languages. Feed sources have `lastErrorDetail`, the Scio summary has `detail`.
+
+### Changed
+
+- The database gets two new columns (migration 15), and a copy is made before, as always. 0.36.2 can still open it afterwards.
+
 ## [0.36.2] - 2026-12-30
 
 ### Changed
@@ -400,7 +411,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.36.2...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/SG303/life-hub/compare/v0.36.2...v0.37.0
 [0.36.2]: https://github.com/SG303/life-hub/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/SG303/life-hub/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/SG303/life-hub/compare/v0.35.0...v0.36.0

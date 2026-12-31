@@ -4,6 +4,7 @@ import type { Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
 import { nowIso } from '../../core/time.js';
+import { say } from '../../core/messages.js';
 import { pdfAsText } from './pdf.js';
 
 export type AttachmentKind = 'image' | 'pdf' | 'text';
@@ -82,27 +83,23 @@ export function cleanFileName(raw: string | null | undefined): string {
 
 /** Classifies an upload by its content (and, for text, its extension) and enforces the per-type size limit. */
 export function classify(bytes: Buffer, name: string): { kind: AttachmentKind; mime: string } {
-  if (bytes.length === 0) throw new HttpError(400, 'empty_file', 'Die Datei ist leer.');
+  if (bytes.length === 0) throw new HttpError(400, 'empty_file');
   const image = sniffImage(bytes);
   if (image) {
-    if (bytes.length > ATTACHMENT_LIMITS.imageBytes) throw new HttpError(413, 'file_too_large', 'Bild zu gross (max. 5 MB).');
+    if (bytes.length > ATTACHMENT_LIMITS.imageBytes) throw new HttpError(413, 'file_too_large', say('image_too_large'));
     return { kind: 'image', mime: image };
   }
   if (bytes.subarray(0, 5).toString('latin1') === '%PDF-') {
-    if (bytes.length > ATTACHMENT_LIMITS.pdfBytes) throw new HttpError(413, 'file_too_large', 'PDF zu gross (max. 20 MB).');
+    if (bytes.length > ATTACHMENT_LIMITS.pdfBytes) throw new HttpError(413, 'file_too_large', say('pdf_too_large'));
     return { kind: 'pdf', mime: 'application/pdf' };
   }
   const extension = name.includes('.') ? name.split('.').at(-1)!.toLowerCase() : '';
   if (TEXT_EXTENSIONS.has(extension)) {
-    if (bytes.length > ATTACHMENT_LIMITS.textBytes) throw new HttpError(413, 'file_too_large', 'Textdatei zu gross (max. 200 KB).');
-    if (!isUtf8Text(bytes)) throw new HttpError(415, 'unsupported_file', 'Die Textdatei ist kein gültiger UTF-8-Text.');
+    if (bytes.length > ATTACHMENT_LIMITS.textBytes) throw new HttpError(413, 'file_too_large', say('text_too_large'));
+    if (!isUtf8Text(bytes)) throw new HttpError(415, 'unsupported_file', say('text_not_utf8'));
     return { kind: 'text', mime: 'text/plain; charset=utf-8' };
   }
-  throw new HttpError(
-    415,
-    'unsupported_file',
-    'Dateityp nicht unterstützt. Erlaubt sind Bilder (JPEG, PNG, WebP), PDF und Textdateien (txt, md, csv, json).',
-  );
+  throw new HttpError(415, 'unsupported_file');
 }
 
 /**
@@ -140,7 +137,7 @@ export class AttachmentStore {
     } catch (error) {
       this.db.prepare('DELETE FROM chat_attachments WHERE id = ?').run(id);
       log.error('chat attachment write failed', { error: String(error) });
-      throw new HttpError(500, 'attachment_write_failed', 'Die Datei konnte nicht gespeichert werden.');
+      throw new HttpError(500, 'attachment_write_failed');
     }
     return this.get(id)!;
   }
@@ -179,8 +176,8 @@ export class AttachmentStore {
   /** Removes an upload that was not sent yet; sent attachments go only with their chat. */
   discard(id: number): void {
     const row = this.db.prepare('SELECT * FROM chat_attachments WHERE id = ?').get(id) as AttachmentRow | undefined;
-    if (!row) throw new HttpError(404, 'attachment_not_found', 'Anhang nicht gefunden.');
-    if (row.message_id !== null) throw new HttpError(409, 'attachment_sent', 'Der Anhang wurde bereits gesendet.');
+    if (!row) throw new HttpError(404, 'attachment_not_found');
+    if (row.message_id !== null) throw new HttpError(409, 'attachment_sent');
     this.db.prepare('DELETE FROM chat_attachments WHERE id = ?').run(id);
     this.removeFile(id);
   }
@@ -188,16 +185,16 @@ export class AttachmentStore {
   /** Checks that the given uploads exist, are unsent and stay within the per-message limits. */
   requireUnsent(ids: number[]): ChatAttachment[] {
     if (ids.length > ATTACHMENT_LIMITS.perMessage) {
-      throw new HttpError(400, 'too_many_attachments', `Höchstens ${ATTACHMENT_LIMITS.perMessage} Anhänge pro Nachricht.`);
+      throw new HttpError(400, 'too_many_attachments', say('too_many_attachments', { max: ATTACHMENT_LIMITS.perMessage }));
     }
-    if (new Set(ids).size !== ids.length) throw new HttpError(400, 'invalid_field', 'Ein Anhang ist doppelt.');
+    if (new Set(ids).size !== ids.length) throw new HttpError(400, 'invalid_field', say('attachment_twice'));
     const rows = ids.map((id) => this.db.prepare('SELECT * FROM chat_attachments WHERE id = ?').get(id) as AttachmentRow | undefined);
     if (rows.some((row) => !row || row.message_id !== null)) {
-      throw new HttpError(400, 'attachment_not_found', 'Ein Anhang ist nicht mehr vorhanden. Bitte erneut anhängen.');
+      throw new HttpError(400, 'attachment_not_found', say('attachment_gone'));
     }
     const total = rows.reduce((sum, row) => sum + row!.size, 0);
     if (total > ATTACHMENT_LIMITS.totalBytes) {
-      throw new HttpError(413, 'attachments_too_large', `Anhänge zusammen zu gross (max. ${ATTACHMENT_LIMITS.totalBytes / MB} MB pro Nachricht).`);
+      throw new HttpError(413, 'attachments_too_large', say('attachments_too_large', { max: ATTACHMENT_LIMITS.totalBytes / MB }));
     }
     return rows.map((row) => toAttachment(row!));
   }

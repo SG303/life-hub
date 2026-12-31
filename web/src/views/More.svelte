@@ -3,11 +3,13 @@
   import AccountSettings from '../components/AccountSettings.svelte';
   import ConnectedApp from '../components/ConnectedApp.svelte';
   import Icon from '../components/Icon.svelte';
+  import LanguageChoice from '../components/LanguageChoice.svelte';
   import Sheet from '../components/Sheet.svelte';
   import SourceForm from '../components/SourceForm.svelte';
   import { api, type BookmarkExpiryDays, type FeedSource, type FeedType } from '../lib/api';
-  import { ago, TYPE_LABEL, TYPE_SINGULAR } from '../lib/format';
-  import { isPackageName, LINK_APP_LABEL, LINK_APPS, type LinkAppId } from '../lib/linkApps';
+  import { ago } from '../lib/format';
+  import { serverText, tr } from '../lib/i18n/index.svelte';
+  import { isPackageName, LINK_APPS, type LinkAppId } from '../lib/linkApps';
   import { linkApps, setLinkApp } from '../lib/linkApps.svelte';
   import { router } from '../lib/router.svelte';
   import { THEME_OPTIONS } from '../lib/theme';
@@ -16,12 +18,7 @@
   import { setTheme, theme } from '../lib/theme.svelte';
 
   const TYPES: FeedType[] = ['news', 'video', 'podcast'];
-  const EXPIRY_OPTIONS: { value: BookmarkExpiryDays; label: string }[] = [
-    { value: 7, label: '7 Tage' },
-    { value: 14, label: '14 Tage' },
-    { value: 30, label: '30 Tage' },
-    { value: null, label: 'Aus' },
-  ];
+  const EXPIRY_OPTIONS: BookmarkExpiryDays[] = [7, 14, 30, null];
 
   let sources = $state<FeedSource[]>([]);
   let loaded = $state(false);
@@ -30,13 +27,14 @@
   let agent = $state<{ configured: boolean; model: string | null; reachable: boolean | null } | undefined>();
   let bookmarkExpiryDays = $state<BookmarkExpiryDays>(14);
   let savingExpiry = $state(false);
-  let expiryMessage = $state('');
-  let expiryError = $state('');
-  let message = $state('');
-  let error = $state('');
+  /** Messages are functions, so they follow the language when it changes on this page. */
+  let expiryMessage = $state<() => string>();
+  let expiryError = $state<() => string>();
+  let message = $state<() => string>();
+  let error = $state<() => string>();
   let editingId = $state<number | null>(null);
   let edit = $state({ url: '', type: 'news' as FeedType, title: '' });
-  let editError = $state('');
+  let editError = $state<() => string>();
   let confirmDelete = $state<number | null>(null);
   let menuSource = $state<FeedSource | undefined>();
   let menuOpen = $state(false);
@@ -50,20 +48,21 @@
     video: linkApps.video.package ?? '',
     podcast: linkApps.podcast.package ?? '',
   });
-  let linkError = $state<Partial<Record<FeedType, string>>>({});
+  let linkError = $state<Partial<Record<FeedType, boolean>>>({});
+
   async function checkScio(url: string, key?: string) {
     const { deckCount } = await api.checkScio(url, key);
-    return `Verbindung ok: ${deckCount === 1 ? '1 Deck' : `${deckCount} Decks`} gefunden.`;
+    return () => tr.scio.found(deckCount);
   }
 
   async function checkBatzen(url: string, key?: string) {
     await api.checkBatzen(url, key);
-    return 'Verbindung ok.';
+    return () => tr.apps.ok;
   }
 
   function chooseLinkApp(type: FeedType, app: LinkAppId) {
     linkSelection[type] = app;
-    linkError[type] = '';
+    linkError[type] = false;
     if (app !== 'custom') setLinkApp(type, { app });
     else if (isPackageName(customPackage[type].trim())) saveCustomPackage(type);
   }
@@ -71,19 +70,19 @@
   function saveCustomPackage(type: FeedType) {
     const value = customPackage[type].trim();
     if (!isPackageName(value)) {
-      linkError[type] = 'Bitte einen Paketnamen wie «org.example.app» eingeben.';
+      linkError[type] = true;
       return;
     }
-    linkError[type] = '';
+    linkError[type] = false;
     setLinkApp(type, { app: 'custom', package: value });
   }
 
   async function load() {
     try {
       sources = (await api.sources()).items;
-      error = '';
+      error = undefined;
     } catch (e) {
-      error = (e as Error).message;
+      error = () => (e as Error).message;
     } finally {
       loaded = true;
     }
@@ -109,17 +108,15 @@
   async function setBookmarkExpiry(days: BookmarkExpiryDays) {
     if (savingExpiry || days === bookmarkExpiryDays) return;
     savingExpiry = true;
-    expiryError = '';
-    expiryMessage = '';
+    expiryError = undefined;
+    expiryMessage = undefined;
     try {
       const updated = await api.updateFeedSettings({ bookmarkExpiryDays: days });
       bookmarkExpiryDays = updated.bookmarkExpiryDays;
-      expiryMessage =
-        updated.bookmarkExpiryDays === null
-          ? 'Ablauf-Frist deaktiviert (gilt für neue Lesezeichen).'
-          : `Standard-Frist auf ${updated.bookmarkExpiryDays} Tage gesetzt.`;
+      const set = updated.bookmarkExpiryDays;
+      expiryMessage = () => (set === null ? tr.bookmarks.expiryOff : tr.bookmarks.expirySet(set));
     } catch (e) {
-      expiryError = (e as Error).message;
+      expiryError = () => (e as Error).message;
     } finally {
       savingExpiry = false;
     }
@@ -127,7 +124,7 @@
 
   async function added(source: FeedSource) {
     adding = false;
-    message = `«${source.title}» abonniert: ${source.itemCount} Einträge, davon ${source.unreadCount} ungelesen.`;
+    message = () => tr.common.subscribed(source.title, source.itemCount, source.unreadCount);
     await load();
   }
 
@@ -136,21 +133,19 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    message = '';
-    error = '';
+    message = undefined;
+    error = undefined;
     if (file.size > 1024 * 1024) {
-      error = 'Die OPML-Datei ist grösser als 1 MB.';
+      error = () => tr.sources.opmlTooLarge;
       return;
     }
     try {
       const result = await api.importOpml(await file.text());
-      message = `OPML importiert: ${result.added} neu, ${result.skipped} übersprungen (schon vorhanden)${
-        result.invalid ? `, ${result.invalid} ungültig` : ''
-      }. Neue Quellen werden im Hintergrund abgerufen.`;
+      message = () => tr.sources.imported(result.added, result.skipped, result.invalid);
       await load();
       setTimeout(() => void load(), 3000);
     } catch (e) {
-      error = (e as Error).message;
+      error = () => (e as Error).message;
     }
   }
 
@@ -164,12 +159,12 @@
     confirmDelete = null;
     editingId = source.id;
     edit = { url: source.url, type: source.type, title: source.title };
-    editError = '';
+    editError = undefined;
   }
 
   async function save(event: SubmitEvent, source: FeedSource) {
     event.preventDefault();
-    editError = '';
+    editError = undefined;
     try {
       await api.updateSource(source.id, {
         title: edit.title,
@@ -179,7 +174,7 @@
       editingId = null;
       await load();
     } catch (e) {
-      editError = (e as Error).message;
+      editError = () => (e as Error).message;
     }
   }
 
@@ -187,35 +182,35 @@
     try {
       await api.deleteSource(source.id);
       confirmDelete = null;
-      message = `«${source.title}» entfernt.`;
+      message = () => tr.sources.removed(source.title);
       await load();
     } catch (e) {
-      error = (e as Error).message;
+      error = () => (e as Error).message;
     }
   }
 </script>
 
 <header class="page-head">
-  <h1>Mehr</h1>
+  <h1>{tr.nav.more}</h1>
 </header>
 
 <section aria-labelledby="h-sources">
   <div class="section-head">
-    <h2 id="h-sources">Quellen</h2>
-    <button class="text-action" type="button" onclick={() => (adding = true)}>Neue Quelle</button>
+    <h2 id="h-sources">{tr.sources.title}</h2>
+    <button class="text-action" type="button" onclick={() => (adding = true)}>{tr.sources.add}</button>
   </div>
 
-  <Sheet bind:open={adding} title="Neue Quelle">
+  <Sheet bind:open={adding} title={tr.sources.add}>
     <SourceForm onadded={added} />
   </Sheet>
 
-  <Sheet bind:open={menuOpen} title={menuSource?.title ?? 'Quelle'}>
+  <Sheet bind:open={menuOpen} title={menuSource?.title ?? tr.common.source}>
     {#if menuSource}
       {const source = $derived(menuSource)}
       <p class="meta url">{source.url}</p>
-      <p class="meta">{source.lastFetchedAt ? `Zuletzt abgerufen ${ago(source.lastFetchedAt)}` : 'Noch nicht abgerufen'}</p>
+      <p class="meta">{source.lastFetchedAt ? tr.sources.fetched(ago(source.lastFetchedAt)) : tr.sources.neverFetched}</p>
       <ul class="menu-list">
-        <li><button type="button" onclick={() => startEdit(source)}><Icon name="edit" />Bearbeiten</button></li>
+        <li><button type="button" onclick={() => startEdit(source)}><Icon name="edit" />{tr.common.edit}</button></li>
         <li>
           <button
             class="danger"
@@ -225,56 +220,56 @@
               confirmDelete = source.id;
             }}
           >
-            <Icon name="trash" />Entfernen
+            <Icon name="trash" />{tr.common.remove}
           </button>
         </li>
       </ul>
     {/if}
   </Sheet>
 
-  <p class="status" role="status">{message}</p>
-  {#if error}<p class="notice error" role="alert">{error}</p>{/if}
+  <p class="status" role="status">{message?.()}</p>
+  {#if error}<p class="notice error" role="alert">{error()}</p>{/if}
 
   {#each TYPES as type (type)}
     {const group = $derived(sources.filter((s) => s.type === type))}
     {#if group.length}
       <section class="group" aria-labelledby="h-{type}">
-        <h3 id="h-{type}">{TYPE_LABEL[type]} <span>{group.length}</span></h3>
+        <h3 id="h-{type}">{tr.feeds.types[type]} <span>{group.length}</span></h3>
         <ul class="list">
           {#each group as source (source.id)}
             <li class="source" data-testid="source">
               {#if editingId === source.id}
                 <form class="edit" onsubmit={(e) => save(e, source)}>
-                  <label class="field">Titel<input class="input" bind:value={edit.title} required maxlength="200" /></label>
-                  <label class="field">Adresse<input class="input" type="url" bind:value={edit.url} required /></label>
+                  <label class="field">{tr.common.title}<input class="input" bind:value={edit.title} required maxlength="200" /></label>
+                  <label class="field">{tr.common.address}<input class="input" type="url" bind:value={edit.url} required /></label>
                   <label class="field">
-                    Typ
+                    {tr.common.type}
                     <select class="input" bind:value={edit.type}>
-                      {#each TYPES as t (t)}<option value={t}>{TYPE_SINGULAR[t]}</option>{/each}
+                      {#each TYPES as t (t)}<option value={t}>{tr.feeds.typeOf[t]}</option>{/each}
                     </select>
                   </label>
                   <div class="toolbar">
-                    <button class="button primary" type="submit">Speichern</button>
-                    <button class="button quiet" type="button" onclick={() => (editingId = null)}>Abbrechen</button>
+                    <button class="button primary" type="submit">{tr.common.save}</button>
+                    <button class="button quiet" type="button" onclick={() => (editingId = null)}>{tr.common.cancel}</button>
                   </div>
-                  {#if editError}<p class="notice error" role="alert">{editError}</p>{/if}
+                  {#if editError}<p class="notice error" role="alert">{editError()}</p>{/if}
                 </form>
               {:else}
                 <div class="body">
                   <p class="title">{source.title}</p>
                   <p class="meta">
-                    {source.itemCount === 1 ? '1 Eintrag' : `${source.itemCount} Einträge`}, {source.unreadCount} ungelesen
+                    {tr.sources.entries(source.itemCount, source.unreadCount)}
                   </p>
-                  {#if source.lastError}<p class="problem">{source.lastError}</p>{/if}
+                  {#if source.lastError}<p class="problem">{serverText(source.lastError, source.lastErrorDetail)}</p>{/if}
                   {#if confirmDelete === source.id}
-                    <p class="meta confirm">Quelle und ihre Einträge löschen?</p>
+                    <p class="meta confirm">{tr.sources.deleteAsk}</p>
                     <div class="toolbar">
-                      <button class="button danger" type="button" onclick={() => remove(source)}>Löschen</button>
-                      <button class="button quiet" type="button" onclick={() => (confirmDelete = null)}>Abbrechen</button>
+                      <button class="button danger" type="button" onclick={() => remove(source)}>{tr.common.delete}</button>
+                      <button class="button quiet" type="button" onclick={() => (confirmDelete = null)}>{tr.common.cancel}</button>
                     </div>
                   {/if}
                 </div>
-                <button class="icon-button" type="button" onclick={() => openMenu(source)} aria-label="Aktionen: {source.title}">
+                <button class="icon-button" type="button" onclick={() => openMenu(source)} aria-label={tr.common.actionsFor(source.title)}>
                   <Icon name="more" size={20} />
                 </button>
               {/if}
@@ -286,69 +281,71 @@
   {/each}
 
   {#if loaded && sources.length === 0}
-    <p class="empty">Noch keine Quellen. Mit «Neue Quelle» eine Feed-Adresse oder einen YouTube-Kanal abonnieren, oder eine OPML-Datei importieren.</p>
+    <p class="empty">{tr.sources.empty}</p>
   {/if}
   <label class="text-action import">
-    OPML importieren
+    {tr.sources.importOpml}
     <input class="visually-hidden" type="file" accept=".opml,.xml,text/xml,application/xml" onchange={importOpml} />
   </label>
 </section>
 
 <section aria-labelledby="h-appearance">
-  <div class="section-head"><h2 id="h-appearance">Darstellung</h2></div>
-  <p class="meta">Gilt nur auf diesem Gerät. «System» folgt der Einstellung des Geräts.</p>
-  <div class="segments" role="group" aria-label="Darstellung">
-    {#each THEME_OPTIONS as option (option.value)}
-      <button type="button" aria-pressed={theme.choice === option.value} onclick={() => setTheme(option.value)}>{option.label}</button>
+  <div class="section-head"><h2 id="h-appearance">{tr.appearance.title}</h2></div>
+  <p class="meta">{tr.appearance.hint}</p>
+  <div class="segments" role="group" aria-label={tr.appearance.title}>
+    {#each THEME_OPTIONS as option (option)}
+      <button type="button" aria-pressed={theme.choice === option} onclick={() => setTheme(option)}>{tr.appearance[option]}</button>
     {/each}
   </div>
-  <p class="title setting">Schriftgrösse</p>
-  <div class="segments" role="group" aria-label="Schriftgrösse">
-    {#each TEXT_SIZE_OPTIONS as option (option.value)}
-      <button type="button" aria-pressed={textSize.choice === option.value} onclick={() => setTextSize(option.value)}>
-        {option.label}
+  <p class="title setting">{tr.appearance.textSize}</p>
+  <div class="segments" role="group" aria-label={tr.appearance.textSize}>
+    {#each TEXT_SIZE_OPTIONS as option (option)}
+      <button type="button" aria-pressed={textSize.choice === option} onclick={() => setTextSize(option)}>
+        {tr.appearance[option]}
       </button>
     {/each}
   </div>
+  <p class="title setting">{tr.language.title}</p>
+  <LanguageChoice />
 </section>
 
 <section aria-labelledby="h-bookmarks">
-  <div class="section-head"><h2 id="h-bookmarks">Lesezeichen</h2></div>
-  <p class="title">Ablauf-Frist</p>
-  <p class="meta">Gemerkte Einträge fragen nach dieser Frist freundlich nach. Änderungen gelten für neue und verlängerte Lesezeichen.</p>
-  <div class="segments" role="group" aria-label="Ablauf-Frist">
-    {#each EXPIRY_OPTIONS as option (option.label)}
+  <div class="section-head"><h2 id="h-bookmarks">{tr.bookmarks.title}</h2></div>
+  <p class="title">{tr.bookmarks.expiry}</p>
+  <p class="meta">{tr.bookmarks.hint}</p>
+  <div class="segments" role="group" aria-label={tr.bookmarks.expiry}>
+    {#each EXPIRY_OPTIONS as option (option)}
       <button
         type="button"
         disabled={savingExpiry}
-        aria-pressed={bookmarkExpiryDays === option.value}
-        onclick={() => setBookmarkExpiry(option.value)}
+        aria-pressed={bookmarkExpiryDays === option}
+        onclick={() => setBookmarkExpiry(option)}
       >
-        {option.label}
+        {option === null ? tr.common.off : tr.bookmarks.days(option)}
       </button>
     {/each}
   </div>
-  {#if expiryMessage}<p class="setting-status" role="status">{expiryMessage}</p>{/if}
-  {#if expiryError}<p class="notice error" role="alert">{expiryError}</p>{/if}
+  {#if expiryMessage}<p class="setting-status" role="status">{expiryMessage()}</p>{/if}
+  {#if expiryError}<p class="notice error" role="alert">{expiryError()}</p>{/if}
 </section>
 
 <section aria-labelledby="h-links">
-  <div class="section-head"><h2 id="h-links">Links öffnen</h2></div>
-  <p class="meta">Gilt nur auf diesem Gerät und nur unter Android. Ist die gewählte App nicht installiert, öffnet sich der Link im Browser.</p>
+  <div class="section-head"><h2 id="h-links">{tr.links.title}</h2></div>
+  <p class="meta">{tr.links.hint}</p>
   {#each TYPES as type (type)}
     <div class="link-row" data-testid="link-app-{type}">
-      <label class="title" for="link-app-{type}">{TYPE_LABEL[type]}</label>
+      <label class="title" for="link-app-{type}">{tr.feeds.types[type]}</label>
       <select
         id="link-app-{type}"
         class="input"
         value={linkSelection[type]}
         onchange={(e) => chooseLinkApp(type, e.currentTarget.value as LinkAppId)}
       >
-        {#each LINK_APPS[type] as app (app)}<option value={app}>{LINK_APP_LABEL[app]}</option>{/each}
+        {#each LINK_APPS[type] as app (app)}<option value={app}>{tr.links.apps[app]}</option>{/each}
       </select>
       {#if linkSelection[type] === 'custom'}
         <label class="field custom-package">
-          Paketname der App
+          {tr.links.package}
           <input
             class="input"
             bind:value={customPackage[type]}
@@ -359,37 +356,37 @@
             spellcheck="false"
             aria-invalid={linkError[type] ? 'true' : undefined}
           />
-          <span class="meta">Steht in der Play-Store-Adresse der App nach «id=».</span>
+          <span class="meta">{tr.links.packageHint}</span>
         </label>
-        {#if linkError[type]}<p class="notice error custom-package" role="alert">{linkError[type]}</p>{/if}
+        {#if linkError[type]}<p class="notice error custom-package" role="alert">{tr.links.packageInvalid}</p>{/if}
       {/if}
     </div>
   {/each}
 </section>
 
 <section aria-labelledby="h-apps" data-testid="app-scio">
-  <div class="section-head"><h2 id="h-apps">Verbundene Apps</h2></div>
+  <div class="section-head"><h2 id="h-apps">{tr.apps.title}</h2></div>
   <ConnectedApp
     name="Scio"
-    description="Zeigt in «Heute», welche Lernkarten fällig sind. life-hub liest nur und ändert in Scio nichts."
+    description={tr.scio.description}
     placeholder="http://192.0.2.10:8001"
-    keyLabel="API-Schlüssel aus Scio (optional)"
-    keyHint="Nur nötig, wenn Scio einen verlangt. «Nur lesen» genügt."
-    enabledMessage="Die fälligen Lernkarten erscheinen in «Heute»."
+    keyLabel={tr.scio.key}
+    keyHint={tr.scio.keyHint}
+    enabledMessage={tr.scio.enabled}
     load={api.scioSettings}
     update={api.updateScioSettings}
     check={checkScio}
   />
 </section>
 
-<section class="next-app" id="app-batzen" aria-label="Verbundene App Batzen" data-testid="app-batzen">
+<section class="next-app" id="app-batzen" aria-label={tr.apps.app('Batzen')} data-testid="app-batzen">
   <ConnectedApp
     name="Batzen"
-    description="Zeigt in «Heute», was in diesem Monat fällig ist (vom 1. bis 7.) und wenn ein Check-in ansteht. Ohne Beträge."
+    description={tr.batzen.description}
     placeholder="https://batzen.example.com"
-    keyLabel="API-Schlüssel aus Batzen"
-    keyHint="In Batzen unter Einstellungen → API-Schlüssel erstellen."
-    enabledMessage="Hinweise erscheinen in «Heute», wenn etwas ansteht."
+    keyLabel={tr.batzen.key}
+    keyHint={tr.batzen.keyHint}
+    enabledMessage={tr.batzen.enabled}
     load={api.batzenSettings}
     update={api.updateBatzenSettings}
     check={checkBatzen}
@@ -399,13 +396,13 @@
 <AccountSettings />
 
 <section aria-labelledby="h-info">
-  <div class="section-head"><h2 id="h-info">Info</h2></div>
+  <div class="section-head"><h2 id="h-info">{tr.info.title}</h2></div>
   <dl class="info">
-    <div><dt>Version</dt><dd>{version || '–'}</dd></div>
+    <div><dt>{tr.info.version}</dt><dd>{version || '–'}</dd></div>
     <div>
-      <dt>Agent</dt>
+      <dt>{tr.common.agent}</dt>
       <dd>
-        {#if !agent}–{:else if !agent.configured}Nicht konfiguriert{:else}{agent.model}, {agent.reachable ? 'erreichbar' : 'nicht erreichbar'}{/if}
+        {#if !agent}–{:else if !agent.configured}{tr.info.notConfigured}{:else}{agent.model}, {agent.reachable ? tr.agent.reachable : tr.agent.unreachable}{/if}
       </dd>
     </div>
   </dl>
