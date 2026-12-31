@@ -90,9 +90,15 @@ function appEnv(hostForApp: string): Record<string, string> {
 }
 
 function nodeApp(): AppController {
-  const newDataDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'life-hub-e2e-'));
+  // One parent for all data directories, removed when the process ends, also after a failed start.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'life-hub-e2e-'));
+  const newDataDir = () => fs.mkdtempSync(path.join(root, 'data-'));
   let dataDir = newDataDir();
   let child: ChildProcess | undefined;
+  process.once('exit', () => {
+    child?.kill('SIGKILL');
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   const env = {
     ...process.env,
     ...appEnv('127.0.0.1'),
