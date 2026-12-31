@@ -218,6 +218,7 @@ describe('Scio API key', () => {
     valid.key = 'new-key';
     expect(await scio.summary(new Date(t0 + 5 * 60_000))).toEqual({
       enabled: true, state: 'error', error: 'Scio nimmt den Schlüssel nicht mehr an.', code: 'key_rejected', updatedAt: null, data: null,
+      detail: { code: 'app_key_rejected', values: { app: 'Scio' } },
     });
     scio.setSettings({ key: 'new-key' }); // no waiting for the retry
     expect(await scio.summary(new Date(t0 + 5 * 60_000 + 1000))).toMatchObject({ state: 'ok', code: null });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n/index.svelte';
   let {
     id,
     message,
@@ -36,7 +37,7 @@
 
 <div class="undo-toast" role="status" aria-live="polite" data-testid="undo-toast">
   <span class="label">{message}</span>
-  <button type="button" disabled={undoing} onclick={handleUndo}>Rückgängig</button>
+  <button type="button" disabled={undoing} onclick={handleUndo}>{tr.common.undo}</button>
 </div>
 
 <style>

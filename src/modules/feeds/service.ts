@@ -2,6 +2,7 @@ import type { FeedConfig } from '../../config.js';
 import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
+import { germanText, parseMessage, say, type Message } from '../../core/messages.js';
 import { nowIso } from '../../core/time.js';
 import { canonicalItemUrl } from '../../core/url.js';
 import { FetchError, safeFetch, type FetchOptions, type Fetcher } from './net.js';
@@ -35,7 +36,9 @@ export interface FeedSource {
   siteUrl: string | null;
   type: FeedType;
   lastFetchedAt: string | null;
+  /** German; `lastErrorDetail` has the same for other languages, unless it was stored before 0.37. */
   lastError: string | null;
+  lastErrorDetail: Message | null;
   createdAt: string;
   itemCount: number;
   unreadCount: number;
@@ -118,6 +121,7 @@ interface SourceRow {
   last_fetched_at: string | null;
   last_attempt_at: string | null;
   last_error: string | null;
+  last_error_detail: string | null;
   created_at: string;
   item_count?: number;
   unread_count?: number;
@@ -141,6 +145,12 @@ interface ItemRow {
   source_image_url: string | null;
 }
 
+/** Only while it matches the text: an older version, after going back to it, writes nothing but the text. */
+function errorDetail({ last_error: text, last_error_detail: stored }: SourceRow): Message | null {
+  const detail = stored ? parseMessage(JSON.parse(stored)) : undefined;
+  return detail && germanText(detail) === text ? detail : null;
+}
+
 function toSource(row: SourceRow): FeedSource {
   return {
     id: row.id,
@@ -150,6 +160,7 @@ function toSource(row: SourceRow): FeedSource {
     type: row.type,
     lastFetchedAt: row.last_fetched_at,
     lastError: row.last_error,
+    lastErrorDetail: errorDetail(row),
     createdAt: row.created_at,
     itemCount: row.item_count ?? 0,
     unreadCount: row.unread_count ?? 0,
@@ -202,29 +213,29 @@ type FetchedFeed =
   | { notModified: true }
   | { notModified: false; feed: ParsedFeed; etag: string | null; lastModified: string | null };
 
-/** Maps fetch and parse failures to a short German message (safe to store and show). */
-export function describeFeedError(error: unknown): string {
-  if (error instanceof YouTubeResolveError) return error.message;
-  if (error instanceof FeedParseError) return 'Kein gültiger RSS- oder Atom-Feed.';
+/** Maps fetch and parse failures to a short message (safe to store and show). */
+function describeFeedError(error: unknown): Message {
+  if (error instanceof YouTubeResolveError) return say('youtube_unresolved');
+  if (error instanceof FeedParseError) return say('feed_not_a_feed');
   if (error instanceof FetchError) {
     switch (error.reason) {
       case 'blocked':
-        return 'Adresse nicht erlaubt (privates oder reserviertes Netz).';
+        return say('feed_blocked');
       case 'timeout':
-        return 'Zeitüberschreitung beim Abrufen.';
+        return say('feed_timeout');
       case 'too_large':
-        return 'Antwort ist zu gross.';
+        return say('feed_too_large');
       case 'redirects':
-        return 'Zu viele Weiterleitungen.';
+        return say('feed_redirects');
       case 'scheme':
-        return 'Nur http- und https-Adressen sind erlaubt.';
+        return say('feed_scheme');
       case 'status':
-        return `Server antwortete mit Status ${error.status ?? '?'}.`;
+        return say('feed_status', { status: error.status ?? '?' });
       default:
-        return 'Abruf fehlgeschlagen (Netzwerkfehler).';
+        return say('feed_network');
     }
   }
-  return 'Abruf fehlgeschlagen.';
+  return say('feed_failed');
 }
 
 function escapeLike(value: string): string {
@@ -273,16 +284,16 @@ export class FeedService {
 
   private requireSourceRow(id: number): SourceRow {
     const row = this.sourceRow(id);
-    if (!row) throw new HttpError(404, 'source_not_found', 'Quelle nicht gefunden.');
+    if (!row) throw new HttpError(404, 'source_not_found');
     return row;
   }
 
   /** Validates the URL and resolves YouTube channel URLs to their RSS feed. */
   async normalizeUrl(raw: string): Promise<string> {
     const valid = safeHttpUrl(raw);
-    if (!valid) throw new HttpError(400, 'invalid_url', 'Bitte eine gültige http- oder https-Adresse eingeben.');
+    if (!valid) throw new HttpError(400, 'invalid_url');
     const url = new URL(valid);
-    if (url.username || url.password) throw new HttpError(400, 'invalid_url', 'Zugangsdaten in Adressen sind nicht erlaubt.');
+    if (url.username || url.password) throw new HttpError(400, 'invalid_url', say('url_credentials'));
     if (!isYouTubeUrl(url, this.config.youtubeBaseUrl)) return url.toString();
     try {
       return await resolveYouTubeFeed(url, this.config.youtubeBaseUrl, this.fetcher, this.fetchOptions());
@@ -338,7 +349,7 @@ export class FeedService {
 
   private assertUniqueUrl(url: string, exceptId?: number): void {
     const row = this.db.prepare('SELECT id FROM feed_sources WHERE url = ?').get(url) as { id: number } | undefined;
-    if (row && row.id !== exceptId) throw new HttpError(409, 'duplicate_source', 'Diese Quelle ist bereits abonniert.');
+    if (row && row.id !== exceptId) throw new HttpError(409, 'duplicate_source');
   }
 
   /** Subscribes to a feed: resolves YouTube URLs, fetches once and stores the items. */
@@ -351,7 +362,7 @@ export class FeedService {
     } catch (error) {
       throw new HttpError(422, 'feed_unavailable', describeFeedError(error));
     }
-    if (fetched.notModified) throw new HttpError(422, 'feed_unavailable', 'Abruf fehlgeschlagen.');
+    if (fetched.notModified) throw new HttpError(422, 'feed_unavailable', say('feed_failed'));
     const { feed, etag, lastModified } = fetched;
     const now = nowIso();
     const id = transaction(this.db, () => {
@@ -424,7 +435,7 @@ export class FeedService {
     try {
       parsed = parseOpml(text);
     } catch {
-      throw new HttpError(422, 'invalid_opml', 'Ungültige oder zu grosse OPML-Datei (max. 1 MB, 500 Einträge).');
+      throw new HttpError(422, 'invalid_opml');
     }
     const result: OpmlImportResult = { added: 0, skipped: 0, invalid: parsed.invalid };
     const now = nowIso();
@@ -534,7 +545,7 @@ export class FeedService {
       });
     } catch (error) {
       const message = describeFeedError(error);
-      this.db.prepare('UPDATE feed_sources SET last_error = ? WHERE id = ?').run(truncate(message, 300), id);
+      this.db.prepare('UPDATE feed_sources SET last_error = ?, last_error_detail = ? WHERE id = ?').run(germanText(message), JSON.stringify(message), id);
       log.warn('feed refresh failed', { sourceId: id, reason: error instanceof FetchError ? error.reason : 'parse' });
       return -1;
     }
@@ -620,7 +631,7 @@ export class FeedService {
     const row = this.db
       .prepare('SELECT s.type, i.image_url, s.image_url AS source_image_url FROM feed_items i JOIN feed_sources s ON s.id = i.source_id WHERE i.id = ?')
       .get(id) as Pick<ItemRow, 'type' | 'image_url' | 'source_image_url'> | undefined;
-    if (!row) throw new HttpError(404, 'item_not_found', 'Eintrag nicht gefunden.');
+    if (!row) throw new HttpError(404, 'item_not_found');
     return originalImage(row);
   }
 
@@ -650,7 +661,7 @@ export class FeedService {
 
   setBookmarkSettings(input: BookmarkSettings): BookmarkSettings {
     if (!BOOKMARK_EXPIRY_OPTIONS.includes(input.bookmarkExpiryDays)) {
-      throw new HttpError(400, 'invalid_field', 'Ablauf-Frist muss 7, 14, 30 Tage oder «Aus» sein.');
+      throw new HttpError(400, 'invalid_field', say('invalid_expiry_days'));
     }
     const stored = input.bookmarkExpiryDays === null ? 'off' : String(input.bookmarkExpiryDays);
     this.db
@@ -720,7 +731,7 @@ export class FeedService {
 
   requireItem(id: number, now: Date = new Date()): FeedItem {
     const item = this.getItem(id, now);
-    if (!item) throw new HttpError(404, 'item_not_found', 'Eintrag nicht gefunden.');
+    if (!item) throw new HttpError(404, 'item_not_found');
     return item;
   }
 
@@ -729,7 +740,7 @@ export class FeedService {
     const nextRead = state.read ?? item.read;
     const nextBookmarked = state.bookmarked ?? item.bookmarked;
     if (!nextBookmarked && state.bookmarkExpiry !== undefined) {
-      throw new HttpError(400, 'invalid_field', 'Ablaufdatum kann nur für gemerkte Einträge gesetzt werden.');
+      throw new HttpError(400, 'invalid_field', say('expiry_needs_bookmark'));
     }
 
     let nextExpiresAt: string | null;
@@ -742,7 +753,7 @@ export class FeedService {
     } else if (typeof state.bookmarkExpiry === 'string') {
       const parsed = Date.parse(state.bookmarkExpiry);
       if (!Number.isFinite(parsed)) {
-        throw new HttpError(400, 'invalid_field', 'Ungültiges Ablaufdatum.');
+        throw new HttpError(400, 'invalid_field', say('invalid_expiry_date'));
       }
       nextExpiresAt = new Date(parsed).toISOString();
     } else if (!item.bookmarked) {

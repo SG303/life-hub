@@ -8,8 +8,8 @@
   import { api, type BatzenSummary, type Cockpit, type FeedItem, type FeedType, type ScioSummary, type Task } from '../lib/api';
   import { feedRefresh } from '../lib/feedRefresh.svelte';
   import { showFeedType } from '../lib/feedsView.svelte';
-  import { TYPE_LABEL } from '../lib/format';
   import { nextMonday } from '../lib/dates';
+  import { tr } from '../lib/i18n/index.svelte';
   import { lastSeen } from '../lib/lastSeen';
   import { linkFor } from '../lib/linkApps.svelte';
   import { router } from '../lib/router.svelte';
@@ -69,7 +69,7 @@
   // Unreachable without anything to show is no news here; «Mehr» tells when checking the connection.
   const showBatzen = $derived(batzen?.enabled === true && (batzen.code || batzen.data?.due || batzen.data?.checkInDue) ? batzen : undefined);
   const showReview = $derived(Boolean(expiredBookmarks && expiredBookmarks.total > 0));
-  const STATE_LABEL = { up: 'erreichbar', down: 'nicht erreichbar', off: 'nicht konfiguriert' } as const;
+  const stateLabel = $derived({ up: tr.agent.reachable, down: tr.agent.unreachable, off: tr.agent.notConfigured });
   const types: FeedType[] = ['news', 'video', 'podcast'];
   // Types without unread entries are left out; the whole feeds area goes when every type is empty.
   // The first type opens with a lead story, preferably one with a picture.
@@ -119,7 +119,7 @@
   function swipeRead(item: FeedItem) {
     void change(
       () => api.updateItem(item.id, { read: true }),
-      'Als gelesen markiert',
+      tr.feeds.markedRead,
       () => api.updateItem(item.id, { read: false }),
     );
   }
@@ -127,7 +127,7 @@
   function releaseBookmark(item: FeedItem) {
     void change(
       () => api.updateItem(item.id, { bookmarked: false, read: true }),
-      'Lesezeichen losgelassen',
+      tr.feeds.released,
       () => api.updateItem(item.id, { bookmarked: true, read: item.read, bookmarkExpiry: item.bookmarkExpiresAt }),
     );
   }
@@ -135,7 +135,7 @@
   function toggleDone(task: Task) {
     void change(
       () => api.updateTask(task.id, { done: !task.done }),
-      task.done ? 'Aufgabe wieder geöffnet' : 'Aufgabe erledigt',
+      task.done ? tr.tasks.reopened : tr.tasks.completed,
       () => api.updateTask(task.id, { done: task.done }),
     );
   }
@@ -143,7 +143,7 @@
   function postpone(task: Task, dueDate: string) {
     void change(
       () => api.updateTask(task.id, { dueDate }),
-      dueDate === nextMonday(cockpit!.tasks.today) ? 'Auf Montag verschoben' : 'Auf morgen verschoben',
+      dueDate === nextMonday(cockpit!.tasks.today) ? tr.tasks.movedToMonday : tr.tasks.movedToTomorrow,
       () => api.updateTask(task.id, { dueDate: task.dueDate }),
     );
   }
@@ -199,11 +199,11 @@
 {/snippet}
 
 <header class="page-head">
-  <h1>Heute</h1>
+  <h1>{tr.nav.today}</h1>
   {#if agent}
     {const state = $derived(!agent.configured ? 'off' : agent.reachable ? 'up' : 'down')}
-    <p class="agent {state}" title={STATE_LABEL[state]}>
-      Agent<span class="visually-hidden">: {STATE_LABEL[state]}</span>
+    <p class="agent {state}" title={stateLabel[state]}>
+      {tr.common.agent}<span class="visually-hidden">: {stateLabel[state]}</span>
     </p>
   {/if}
 </header>
@@ -216,7 +216,7 @@
   <div class={['layout', { single: !sections.length || !(due.length || showBatzen || showScio || showReview) }]}>
     {#if due.length}
       <section class="tasks" aria-labelledby="h-tasks">
-        <h2 id="h-tasks" class="visually-hidden">Aufgaben</h2>
+        <h2 id="h-tasks" class="visually-hidden">{tr.nav.tasks}</h2>
         {@render taskList(due, cockpit.tasks.today)}
       </section>
     {/if}
@@ -231,17 +231,17 @@
 
     {#if sections.length}
       <section class="feeds" aria-labelledby="h-feeds">
-        <h2 id="h-feeds" class="visually-hidden">Neu in deinen Feeds</h2>
+        <h2 id="h-feeds" class="visually-hidden">{tr.today.newInFeeds}</h2>
         {#each sections as section (section.type)}
           <div class="shelf" data-testid="today-{section.type}">
-            <h3 class={{ 'visually-hidden': section.lead }}>{TYPE_LABEL[section.type]}</h3>
+            <h3 class={{ 'visually-hidden': section.lead }}>{tr.feeds.types[section.type]}</h3>
             <ul class="list bleed">
               {#if section.lead}{@render entry(section.lead, 'lead')}{/if}
               {#each section.rows as item (item.id)}{@render entry(item, 'row')}{/each}
             </ul>
             {#if section.more}
               <a class="text-action" href="/feeds" onclick={(e) => allOf(e, section.type)}>
-                Alle {section.unreadCount} ungelesenen {TYPE_LABEL[section.type]}
+                {tr.today.allUnread(section.unreadCount, section.type)}
               </a>
             {/if}
           </div>
@@ -252,8 +252,8 @@
     {#if showReview && expiredBookmarks}
       <section class="review" aria-labelledby="h-review" data-testid="expired-bookmarks">
         <div class="section-head">
-          <h2 id="h-review">Lesezeichen prüfen</h2>
-          <span class="meta expired">{expiredBookmarks.total} abgelaufen</span>
+          <h2 id="h-review">{tr.today.review}</h2>
+          <span class="meta expired">{tr.today.expired(expiredBookmarks.total)}</span>
         </div>
         <ul class="list">
           {#each expiredBookmarks.items as item (item.id)}
@@ -277,45 +277,45 @@
                   class="text-action"
                   type="button"
                   title={expiredBookmarks.defaultExpiryDays
-                    ? `Um ${expiredBookmarks.defaultExpiryDays} Tage verlängern`
-                    : 'Dauerhaft behalten'}
+                    ? tr.feeds.extendBy(expiredBookmarks.defaultExpiryDays)
+                    : tr.feeds.keep}
                   onclick={() => change(() => api.updateItem(item.id, { bookmarkExpiry: 'extend' }))}
                 >
-                  Verlängern
+                  {tr.feeds.extend}
                 </button>
                 <button
                   class="text-action"
                   type="button"
-                  onclick={() => change(() => api.updateItem(item.id, { bookmarkExpiry: 'permanent' }))}>Dauerhaft</button
+                  onclick={() => change(() => api.updateItem(item.id, { bookmarkExpiry: 'permanent' }))}>{tr.feeds.permanent}</button
                 >
-                <button class="text-action" type="button" onclick={() => releaseBookmark(item)}>Loslassen</button>
-                <button class="text-action" type="button" onclick={() => openTaskSheet(item)}>Aufgabe</button>
+                <button class="text-action" type="button" onclick={() => releaseBookmark(item)}>{tr.feeds.release}</button>
+                <button class="text-action" type="button" onclick={() => openTaskSheet(item)}>{tr.common.task}</button>
               </div>
             </li>
           {/each}
         </ul>
         {#if expiredBookmarks.total > expiredBookmarks.items.length}
           <a class="text-action" href="/feeds?gemerkt=1" onclick={(e) => go(e, '/feeds?gemerkt=1')}>
-            Alle {expiredBookmarks.total} in «Gemerkt» ansehen
+            {tr.today.allBookmarked(expiredBookmarks.total)}
           </a>
         {/if}
       </section>
     {/if}
 
     {#if due.length}
-      <section class="upcoming" aria-label="Demnächst">
+      <section class="upcoming" aria-label={tr.today.upcoming}>
         {#if upcoming.length}
-          <div class="section-head"><h2>Demnächst</h2></div>
+          <div class="section-head"><h2>{tr.today.upcoming}</h2></div>
           {@render taskList(upcoming, cockpit.tasks.today)}
         {/if}
         <a class="text-action all-tasks" href="/aufgaben" onclick={(e) => go(e, '/aufgaben')}>
-          {cockpit.tasks.openCount === 1 ? '1 offene Aufgabe' : `Alle ${cockpit.tasks.openCount} offenen Aufgaben`}
+          {tr.today.openTasks(cockpit.tasks.openCount)}
         </a>
       </section>
     {/if}
   </div>
 {:else if cockpit && scioLoaded && batzenLoaded}
-  <p class="all-clear" data-testid="all-clear">Alles erledigt</p>
+  <p class="all-clear" data-testid="all-clear">{tr.today.allClear}</p>
 {/if}
 
 <TaskCreateSheet

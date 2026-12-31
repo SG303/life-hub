@@ -116,6 +116,7 @@ describe('Batzen hint', () => {
     state.key = null;
     expect(await at('2027-01-05T08:01:00')).toEqual({
       enabled: true, state: 'error', error: 'Batzen nimmt den Schlüssel nicht mehr an.', code: 'key_rejected', updatedAt: null, data: null,
+      detail: { code: 'app_key_rejected', values: { app: 'Batzen' } },
     });
     batzen.setSettings({ key: null });
     expect(await at('2027-01-05T08:01:01')).toMatchObject({ error: 'Batzen verlangt einen API-Schlüssel.', code: 'key_required', data: null });

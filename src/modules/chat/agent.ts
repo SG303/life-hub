@@ -1,4 +1,5 @@
 import type { AgentConfig } from '../../config.js';
+import { germanText, say, type Message } from '../../core/messages.js';
 
 /** OpenAI Chat Completions content parts. No `file` part: PDFs go as text (see pdf.ts), many servers reject it. */
 export type AgentContentPart =
@@ -10,14 +11,6 @@ export interface AgentMessage {
   role: 'system' | 'user' | 'assistant';
   /** Plain text, or content parts for a user message with attachments. */
   content: string | AgentContentPart[];
-}
-
-/** German duration for error messages, e.g. «2 Minuten», «90 Sekunden», «1 Stunde». */
-export function formatDuration(ms: number): string {
-  const seconds = Math.max(1, Math.round(ms / 1000));
-  if (seconds % 3600 === 0) return seconds === 3600 ? '1 Stunde' : `${seconds / 3600} Stunden`;
-  if (seconds % 60 === 0) return seconds === 60 ? '1 Minute' : `${seconds / 60} Minuten`;
-  return seconds === 1 ? '1 Sekunde' : `${seconds} Sekunden`;
 }
 
 export class AgentError extends Error {
@@ -34,24 +27,29 @@ export class AgentError extends Error {
     this.limitMs = limitMs;
   }
 
-  /** German message shown in the chat. Never includes upstream bodies or secrets. */
-  get userMessage(): string {
+  /** What the chat says about it. Never includes upstream bodies or secrets. */
+  get detail(): Message {
+    const seconds = Math.max(1, Math.round((this.limitMs ?? 0) / 1000));
     switch (this.reason) {
       case 'not_configured':
-        return 'Kein Agent konfiguriert. Bitte AGENT_BASE_URL und AGENT_MODEL setzen.';
+        return say('agent_not_configured');
       case 'timeout':
-        return this.limitMs ? `Der Agent hat seit ${formatDuration(this.limitMs)} nichts mehr gesendet.` : 'Der Agent hat nicht rechtzeitig geantwortet.';
+        return this.limitMs ? say('agent_silent', { seconds }) : say('agent_timeout');
       case 'max_duration':
-        return `Der Agent hat die maximale Dauer von ${formatDuration(this.limitMs ?? 0)} überschritten.`;
+        return say('agent_max_duration', { seconds });
       case 'cancelled':
-        return 'Abgebrochen.';
+        return say('agent_cancelled');
       case 'unreachable':
-        return 'Der Agent ist nicht erreichbar.';
+        return say('agent_unreachable');
       case 'http':
-        return `Der Agent hat einen Fehler gemeldet (HTTP ${this.status ?? '?'}).`;
+        return say('agent_http', { status: this.status ?? '?' });
       default:
-        return 'Die Antwort des Agenten war ungültig.';
+        return say('agent_invalid');
     }
+  }
+
+  get userMessage(): string {
+    return germanText(this.detail);
   }
 }
 

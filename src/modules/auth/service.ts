@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { transaction, type Db } from '../../core/db.js';
 import { HttpError, type Session } from '../../core/http.js';
 import { log } from '../../core/log.js';
+import { say } from '../../core/messages.js';
 import { Attempts } from './attempts.js';
 import { hashPassword, PASSWORD_LIMITS, verifyPassword } from './password.js';
 import { normalizeSetupCode, SetupCode } from './setupCode.js';
@@ -26,14 +27,14 @@ const sessionId = (token: string) => sha256(token).toString('hex');
 const sessionEnd = (now: Date) => new Date(now.getTime() + SESSION_DAYS * DAY_MS).toISOString();
 const normalizeUsername = (value: string) => value.trim().toLowerCase();
 
-export const notSignedIn = () => new HttpError(401, 'not_signed_in', 'Du bist nicht angemeldet.');
+export const notSignedIn = () => new HttpError(401, 'not_signed_in');
 
 function checkPassword(password: string): void {
   if (password.length < PASSWORD_LIMITS.min) {
-    throw new HttpError(400, 'invalid_password', `Das Passwort braucht mindestens ${PASSWORD_LIMITS.min} Zeichen.`);
+    throw new HttpError(400, 'invalid_password', say('password_too_short', { min: PASSWORD_LIMITS.min }));
   }
   if (password.length > PASSWORD_LIMITS.max) {
-    throw new HttpError(400, 'invalid_password', `Das Passwort darf höchstens ${PASSWORD_LIMITS.max} Zeichen lang sein.`);
+    throw new HttpError(400, 'invalid_password', say('password_too_long', { max: PASSWORD_LIMITS.max }));
   }
 }
 
@@ -70,15 +71,11 @@ export class AuthService {
 
   /** Creates the account with the code from the server and returns the token of its first session. */
   async setup(client: string, data: { code: string; username: string; password: string }): Promise<string> {
-    const exists = () => new HttpError(409, 'account_exists', 'Es gibt schon ein Konto. Melde dich damit an.');
+    const exists = () => new HttpError(409, 'account_exists');
     if (this.user()) throw exists();
     const username = normalizeUsername(data.username);
     if (!/^[a-z0-9._-]{2,32}$/.test(username)) {
-      throw new HttpError(
-        400,
-        'invalid_username',
-        'Der Benutzername braucht 2 bis 32 Zeichen: Buchstaben a–z, Ziffern, Punkt, Binde- oder Unterstrich.',
-      );
+      throw new HttpError(400, 'invalid_username');
     }
     checkPassword(data.password);
 
@@ -86,7 +83,7 @@ export class AuthService {
     this.takeAttempt(keys);
     const code = this.setupCode.value;
     if (!code || !timingSafeEqual(sha256(normalizeSetupCode(data.code)), sha256(code))) {
-      throw new HttpError(400, 'invalid_code', 'Der Einrichtungscode stimmt nicht.');
+      throw new HttpError(400, 'invalid_code');
     }
     this.attempts.clear(keys);
 
@@ -114,7 +111,7 @@ export class AuthService {
     const user = this.user();
     const known = user?.username === username ? user : undefined;
     const ok = await verifyPassword(data.password, known?.password_hash ?? (await this.dummyHash));
-    const wrong = () => new HttpError(400, 'invalid_credentials', 'Benutzername oder Passwort ist falsch.');
+    const wrong = () => new HttpError(400, 'invalid_credentials');
     if (!known || !ok) throw wrong();
     // The password may have been changed or reset during the check: the session is issued only while
     // the checked hash is still the stored one, in one transaction because the reset is another process.
@@ -135,7 +132,7 @@ export class AuthService {
     const keys = [`ip:${client}`, `user:${session.username}`];
     this.takeAttempt(keys);
     const user = this.user();
-    const wrong = () => new HttpError(400, 'wrong_password', 'Das bisherige Passwort ist falsch.');
+    const wrong = () => new HttpError(400, 'wrong_password');
     if (!user || !(await verifyPassword(data.current, user.password_hash))) throw wrong();
     const passwordHash = await hashPassword(data.password);
     // As in `login`: another change, a reset or a sign-out may have happened meanwhile and wins.
@@ -211,6 +208,6 @@ export class AuthService {
 
   private takeAttempt(keys: string[]): void {
     const wait = this.attempts.take(keys);
-    if (wait) throw new HttpError(429, 'too_many_attempts', `Zu viele Fehlversuche. Versuche es in ${wait} Sekunden wieder.`);
+    if (wait) throw new HttpError(429, 'too_many_attempts', say('too_many_attempts', { seconds: wait }));
   }
 }

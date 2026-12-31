@@ -88,6 +88,7 @@ export function parseChart(raw: string): ChartSpec | undefined {
   return result.success ? result.data : undefined;
 }
 
+// The same in German and English.
 const numberFormat = new Intl.NumberFormat('de-CH', { maximumFractionDigits: 2 });
 
 /** Swiss number format with the chart's unit, e.g. «1’234.5 Rp./kWh». */

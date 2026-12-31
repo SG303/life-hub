@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n/index.svelte';
   import { gate, session } from '../lib/session.svelte';
   import Sheet from './Sheet.svelte';
   import SignInForm from './SignInForm.svelte';
@@ -11,17 +12,17 @@
 <svelte:document onvisibilitychange={() => document.visibilityState === 'visible' && look()} />
 
 <!-- Over the open page, so nothing that was typed there is lost. Closing it means «Später». -->
-<Sheet bind:open={() => session.asking, (open) => !open && gate.later()} title="Bitte neu anmelden">
-  <p class="meta">Deine Anmeldung ist abgelaufen. Was du geschrieben hast, bleibt stehen.</p>
+<Sheet bind:open={() => session.asking, (open) => !open && gate.later()} title={tr.session.title}>
+  <p class="meta">{tr.session.text}</p>
   <SignInForm username={session.username}>
-    <button class="button quiet later" type="button" onclick={() => gate.later()}>Später</button>
+    <button class="button quiet later" type="button" onclick={() => gate.later()}>{tr.session.later}</button>
   </SignInForm>
 </Sheet>
 
 {#if session.expired && !session.asking}
   <div class="bar" role="status" data-testid="signed-out-bar">
-    <span>Nicht mehr angemeldet</span>
-    <button type="button" onclick={() => gate.ask()}>Anmelden</button>
+    <span>{tr.session.signedOut}</span>
+    <button type="button" onclick={() => gate.ask()}>{tr.account.signIn}</button>
   </div>
 {/if}
 

@@ -1,15 +1,16 @@
 import { HttpError, Router, input, reply } from '../../core/http.js';
+import { say } from '../../core/messages.js';
 import { AgentItemError, type AgentItemService } from './agentItems.js';
 import { TASK_LIMITS, type TaskInput, type TaskService } from './service.js';
 
 function parseTaskInput(body: unknown, partial: boolean): TaskInput {
   const data = input.object(body);
   const result: TaskInput = {};
-  if (!partial || 'title' in data) result.title = input.string(data.title, 'Titel', TASK_LIMITS.title, true);
-  if ('note' in data) result.note = input.string(data.note, 'Notiz', TASK_LIMITS.note) ?? null;
-  if ('dueDate' in data) result.dueDate = input.string(data.dueDate, 'Fällig', 10) ?? null;
-  if ('category' in data) result.category = input.string(data.category, 'Liste', TASK_LIMITS.category) ?? null;
-  if ('done' in data) result.done = input.boolean(data.done, 'Erledigt');
+  if (!partial || 'title' in data) result.title = input.string(data.title, 'title', TASK_LIMITS.title, true);
+  if ('note' in data) result.note = input.string(data.note, 'note', TASK_LIMITS.note) ?? null;
+  if ('dueDate' in data) result.dueDate = input.string(data.dueDate, 'dueDate', 10) ?? null;
+  if ('category' in data) result.category = input.string(data.category, 'category', TASK_LIMITS.category) ?? null;
+  if ('done' in data) result.done = input.boolean(data.done, 'done');
   return result;
 }
 
@@ -17,7 +18,7 @@ export function taskRoutes(tasks: TaskService): Router {
   return new Router()
     .get('/', ({ query }) => {
       const status = query.get('status') ?? 'all';
-      if (!['open', 'done', 'all'].includes(status)) throw new HttpError(400, 'invalid_query', 'Ungültiger Status-Filter.');
+      if (!['open', 'done', 'all'].includes(status)) throw new HttpError(400, 'invalid_query', say('invalid_status_filter'));
       const result = tasks.list({
         status: status as 'open' | 'done' | 'all',
         category: query.get('category') || undefined,
@@ -38,9 +39,9 @@ export function taskRoutes(tasks: TaskService): Router {
 
 function agentItemHttpError(error: unknown): unknown {
   if (!(error instanceof AgentItemError)) return error;
-  if (error.reason === 'not_found') return new HttpError(404, 'agent_item_not_found', 'Eintrag nicht gefunden.');
-  if (error.reason === 'closed') return new HttpError(409, 'agent_item_closed', 'Der Eintrag ist bereits abgeschlossen.');
-  return new HttpError(400, 'invalid_field', 'Ungültiger Eintrag.');
+  if (error.reason === 'not_found') return new HttpError(404, 'agent_item_not_found');
+  if (error.reason === 'closed') return new HttpError(409, 'agent_item_closed');
+  return new HttpError(400, 'invalid_field', say('agent_item_invalid'));
 }
 
 /** The agent's follow-up list as the user sees it: read, strike, convert into a task. */

@@ -4,7 +4,7 @@
 
 ![life-hub on a phone: start page, feeds and a chat (demo data)](assets/screenshot.png)
 
-<p align="center"><sub>The user interface is in German.</sub></p>
+<p align="center"><sub>The user interface is in English and German.</sub></p>
 
 > [!NOTE]
 > Personal project, built with AI coding agents under my supervision. Review the code carefully before you use it.
@@ -21,15 +21,15 @@
 
 Personal, self-hosted daily cockpit (PWA) bringing together tasks, RSS/Atom feeds (News, YouTube, Podcasts), and a swappable external AI agent over OpenAI-compatible chat and MCP.
 
-`life-hub` is a single-user TypeScript (Node.js LTS) web application backed by embedded SQLite and designed for private LAN and Tailscale self-hosting. The UI is German (Swiss spelling) and installable as a PWA over HTTPS.
+`life-hub` is a single-user TypeScript (Node.js LTS) web application backed by embedded SQLite and designed for private LAN and Tailscale self-hosting. The UI speaks English and German and is installable as a PWA over HTTPS.
 
 | View | What it does |
 | --- | --- |
-| **Heute** | Agent status dot, overdue and due-today tasks (evaluated in `TZ`), a **Lernen** row with the decks that have due flashcards when [Scio](https://github.com/SG303/scio) is connected, a line under **Geld** when [Batzen](#connected-apps-batzen) has something due, the newest unread News, Videos and Podcasts (a lead story with a large picture, then headlines with thumbnails; bounded per type; types without new entries are left out), a compact **Lesezeichen prüfen** review block when bookmarks have expired, and the next open tasks at the end. Only sections with something open appear: tasks need an overdue or due-today task, Geld something due in Batzen (or a refused key), Lernen due cards (or a connection error), the feeds area unread entries; otherwise the page shows «Alles erledigt». On touch devices, swipe a task right to tick it off or left for **Morgen** and **Nächste Woche**, and a story right to mark it read or left for **Merken** and **Aufgabe**, with Undo. |
-| **Aufgaben** | Create (via the **Neue Aufgabe** sheet, with one-tap due dates), edit, check off, delete and filter tasks (title, note, `YYYY-MM-DD` due date, list). Each task's **⋯** menu holds moving it to tomorrow or next week, **Agent fragen**, **Bearbeiten** and **Löschen**. On touch devices, swipe right to complete/reopen (with Undo) or swipe left for **Bearbeiten** and **Löschen**. Tasks the agent created are marked **Vom Agenten** (also on Heute). Below your tasks, the **Agent** section shows what the agent keeps track of for you (see [Agent list](#agent-list-and-tasks-from-the-agent)): strike an entry (with Undo) or turn it into your own task. |
-| **Feeds** | Unified reader: feeds are fetched on a schedule and whenever Life Hub is opened or returns to the foreground; new entries appear right away at the top of the list and are otherwise offered with a button. Filter by type on top, and by unread or bookmarked (automatically showing read bookmarks too) in the **Filter und Ansicht** sheet; entries pointing to the same normalized article URL across multiple feeds are deduplicated automatically; bookmark or ask the agent directly and mark read/unread or create a task from the **⋯** menu, mark everything read with the check button in the header or the button at the bottom of the unread list, review expired bookmarks (**Verlängern**, **Dauerhaft**, **Loslassen** with Undo), turn any entry into a task via the prefilled **Neue Aufgabe** sheet, or swipe right on touch devices to mark read/unread (with Undo) and swipe left for **Merken** and **Aufgabe**. Items open the original `http(s)` link (no embedded player), on Android optionally in the app chosen under **Mehr → Links öffnen**. Excerpts are plain text. **Karten** shows each entry's picture from the feed above the text (YouTube thumbnails, podcast episode or cover images; small pictures as a thumbnail beside the title); **Liste** is the text-only list. The choice is made in **Filter und Ansicht** and stored per filter on this device. Pictures are fetched and cached by Life Hub, never loaded by the browser from the original site. **Neue Quelle** (same sheet) subscribes to a feed or YouTube channel. |
-| **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live German trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Neuster Text** jumps to the end). Replies and code blocks can be copied, a sent message can be edited (what follows it is deleted and the agent answers again), and the field above the list searches all chats. Threads are stored in Life Hub and listed as Angeheftet, Aktiv, Schlummernd and Erledigt: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Schlummern**/**Aufwecken** and **Anheften**/**Lösen**. On phones a chat opens full screen with the composer at the bottom; an unsent message is kept per chat on this device. Your message is shown as a headline with the reply as an article below it. The paperclip attaches photos, PDFs and text files (see [Attachments](#attachments-photos-pdfs-text-files)). **Agent fragen** on any task or feed item opens the composer with a visible, bounded snapshot. Replies can contain charts and tables (see [Charts and tables in replies](#charts-and-tables-in-replies)). An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **Vom Agenten** and **Neu** until opened, and **Chat** in the dock shows how many are waiting (a long press on it starts a new chat). |
-| **Mehr** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Links öffnen**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); pick **Darstellung** (System, Hell or Dunkel) and **Schriftgrösse** (per device); connect other self-hosted apps under **Verbundene Apps** (Scio and Batzen: on/off, address, API key, **Verbindung prüfen**); change the password and sign out under **Konto** (see [Account](#account)) and manage keys for other programs under **API-Schlüssel** (see [API keys](#api-keys)); shows the version and agent status. The old `/quellen` address redirects here. |
+| **Today** | Agent status dot, overdue and due-today tasks (evaluated in `TZ`), a **Learning** row with the decks that have due flashcards when [Scio](https://github.com/SG303/scio) is connected, a line under **Money** when [Batzen](#connected-apps-batzen) has something due, the newest unread News, Videos and Podcasts (a lead story with a large picture, then headlines with thumbnails; bounded per type; types without new entries are left out), a compact **Review bookmarks** review block when bookmarks have expired, and the next open tasks at the end. Only sections with something open appear: tasks need an overdue or due-today task, Money something due in Batzen (or a refused key), Learning due cards (or a connection error), the feeds area unread entries; otherwise the page shows “All done”. On touch devices, swipe a task right to tick it off or left for **Tomorrow** and **Next week**, and a story right to mark it read or left for **Bookmark** and **Task**, with Undo. |
+| **Tasks** | Create (via the **New task** sheet, with one-tap due dates), edit, check off, delete and filter tasks (title, note, `YYYY-MM-DD` due date, list). Each task's **⋯** menu holds moving it to tomorrow or next week, **Ask the agent**, **Edit** and **Delete**. On touch devices, swipe right to complete/reopen (with Undo) or swipe left for **Edit** and **Delete**. Tasks the agent created are marked **From the agent** (also on Today). Below your tasks, the **Agent** section shows what the agent keeps track of for you (see [Agent list](#agent-list-and-tasks-from-the-agent)): strike an entry (with Undo) or turn it into your own task. |
+| **Feeds** | Unified reader: feeds are fetched on a schedule and whenever Life Hub is opened or returns to the foreground; new entries appear right away at the top of the list and are otherwise offered with a button. Filter by type on top, and by unread or bookmarked (automatically showing read bookmarks too) in the **Filter and view** sheet; entries pointing to the same normalized article URL across multiple feeds are deduplicated automatically; bookmark or ask the agent directly and mark read/unread or create a task from the **⋯** menu, mark everything read with the check button in the header or the button at the bottom of the unread list, review expired bookmarks (**Extend**, **Keep**, **Let go** with Undo), turn any entry into a task via the prefilled **New task** sheet, or swipe right on touch devices to mark read/unread (with Undo) and swipe left for **Bookmark** and **Task**. Items open the original `http(s)` link (no embedded player), on Android optionally in the app chosen under **More → Open links**. Excerpts are plain text. **Cards** shows each entry's picture from the feed above the text (YouTube thumbnails, podcast episode or cover images; small pictures as a thumbnail beside the title); **List** is the text-only list. The choice is made in **Filter and view** and stored per filter on this device. Pictures are fetched and cached by Life Hub, never loaded by the browser from the original site. **New source** (same sheet) subscribes to a feed or YouTube channel. |
+| **Chat** | Chat with any OpenAI-compatible agent configured via environment variables. Replies stream live over SSE (with automatic fallback for non-streaming agents) while showing a live trace of the agent's Life Hub MCP reads, stored collapsed on the finished reply. New words fade in, the status dot in the conversation header shows thinking, reads and writing, and a long reply stays at its start (**Latest text** jumps to the end). Replies and code blocks can be copied, a sent message can be edited (what follows it is deleted and the agent answers again), and the field above the list searches all chats. Threads are stored in Life Hub and listed as Pinned, Active, Snoozed and Done: snooze a chat until a chosen time, settle it by hand, or let it settle automatically after 7 days without activity (per chat: never). On touch devices, swipe right to settle/reactivate (with Undo) or swipe left for **Snooze**/**Wake up** and **Pin**/**Unpin**. On phones a chat opens full screen with the composer at the bottom; an unsent message is kept per chat on this device. Your message is shown as a headline with the reply as an article below it. The paperclip attaches photos, PDFs and text files (see [Attachments](#attachments-photos-pdfs-text-files)). **Ask the agent** on any task or feed item opens the composer with a visible, bounded snapshot. Replies can contain charts and tables (see [Charts and tables in replies](#charts-and-tables-in-replies)). An external agent (for example a scheduled morning briefing) can also start a chat on its own; such chats are marked **From the agent** and **New** until opened, and **Chat** in the dock shows how many are waiting (a long press on it starts a new chat). |
+| **More** | Manage sources: add/edit/remove RSS/Atom feeds and YouTube channels (`/channel/UC…`, `@handle`, `/c/…`, `/user/…` are resolved to the channel's RSS feed of regular uploads; Shorts are always left out) and import OPML; configure the default bookmark expiry (7, 14, 30 days or Off); choose per type which Android app opens feed links on this device (**Open links**, e.g. Brave, NewPipe, AntennaPod or a Spotify search; Android only, falls back to the browser); pick **Appearance** (System, Light or Dark), **Text size** and [language](#language) (per device); connect other self-hosted apps under **Connected apps** (Scio and Batzen: on/off, address, API key, **Test connection**); change the password and sign out under **Account** (see [Account](#account)) and manage keys for other programs under **API keys** (see [API keys](#api-keys)); shows the version and agent status. The old `/quellen` address redirects here. |
 
 The agent reads Life Hub through a separate, token-protected **MCP endpoint** (stateless Streamable HTTP, read-only tools `list_tasks`, `get_task`, `list_feed_items`, `get_feed_item`, `search`, and `list_chats`, `get_chat`, `search_chats` so it can pick up earlier conversations). It also reads its own follow-up list (`list_agent_items`). The writing tools `post_to_chat`, `add_agent_item`, `update_agent_item`, `close_agent_item` and `create_task` are available only with their own token (see [Agent posts](#agent-posts-post_to_chat) and [Agent list](#agent-list-and-tasks-from-the-agent)).
 
@@ -60,10 +60,10 @@ Life Hub has one account, and every device signs in with it once. Without signin
    docker compose exec life-hub cat /data/setup-code
    ```
 
-2. Open Life Hub, which shows **Konto einrichten** until the account exists, and enter the code, a user name and a password (at least 10 characters). The file is deleted afterwards. Until then, every start writes a new code.
+2. Open Life Hub, which shows **Set up your account** until the account exists, and enter the code, a user name and a password (at least 10 characters). The file is deleted afterwards. Until then, every start writes a new code.
 
-- A device stays signed in until it has not used Life Hub for 90 days. **Mehr → Konto** changes the password and signs out this device or all others; changing the password signs out all others, too.
-- When the sign-in expires while a page is open, a sheet asks to sign in again over it. What was typed stays, and what was being saved is saved then. With **Später** the page stays open and a bar offers to sign in.
+- A device stays signed in until it has not used Life Hub for 90 days. **More → Account** changes the password and signs out this device or all others; changing the password signs out all others, too.
+- When the sign-in expires while a page is open, a sheet asks to sign in again over it. What was typed stays, and what was being saved is saved then. With **Later** the page stays open and a bar offers to sign in.
 - After five wrong attempts, signing in pauses for a minute. Behind a reverse proxy this counts for all devices together; devices that are signed in are not affected.
 - Forgotten password: this sets a new random one, prints it and signs out every device:
 
@@ -71,15 +71,24 @@ Life Hub has one account, and every device signs in with it once. Without signin
    docker compose exec life-hub node dist/server/tools/reset-password.js
    ```
 
+### Language
+
+The app is in German or English. Choose it under **More → Appearance**, or on the pages for signing in and for the setup. The choice is stored in a cookie on that device and changes the texts at once; what you are typing stays.
+
+- Without a choice, a new installation follows the browser (German when it asks for neither). Installations from before 0.37 stay German until you choose.
+- What you, your feeds and the agent write is never translated. Also in German for now: the snapshot sent along with **Ask the agent**, the notes about attachments for the agent, the addresses of the pages (such as `/aufgaben`) and the command line tools.
+- The API answers in German and adds `detail` with a code and values to every error, for programs in other languages.
+- Steps and errors stored before 0.37 have no code and stay German.
+
 ### API keys
 
-Other programs use `/api/v1` with a key of their own instead of your password. While signed in, create one under **Mehr → API-Schlüssel**, copy it (it is shown only once) and send it as a header:
+Other programs use `/api/v1` with a key of their own instead of your password. While signed in, create one under **More → API keys**, copy it (it is shown only once) and send it as a header:
 
 ```sh
 curl -H "Authorization: Bearer lifehub_…" https://life-hub.example.ts.net/api/v1/tasks
 ```
 
-- **Nur lesen** (default) reads tasks, the agent's list, feeds, the **Heute** summary and Scio's due cards. **Lesen, schreiben** also changes tasks, feed sources and entries, and strikes entries of the agent's list or turns them into tasks.
+- **Read only** (default) reads tasks, the agent's list, feeds, the **Today** summary and Scio's due cards. **Read and write** also changes tasks, feed sources and entries, and strikes entries of the agent's list or turns them into tasks.
 - Of chats a key sees only the titles and which ones are new, never messages. It cannot write in chats, answer approvals, change settings or manage the account and keys.
 - Each key can be revoked on its own, which takes effect at once. The list shows when it was last used. Keys keep working after a password change or reset.
 - A request with a key is judged by the key alone: a wrong or revoked one gets `401 invalid_key`, a missing right `403 key_read_only` or `403 session_required`. Without a key the answer is `401 not_signed_in`.
@@ -114,18 +123,18 @@ Privacy: tasks and feed items the agent reads may be sent to the LLM provider th
 
 #### Approvals for dangerous commands (Hermes Agent)
 
-Hermes Agent asks before it runs a dangerous command (for example `rm -r`, `sudo …`). With `AGENT_APPROVALS=true` that question shows up in the Life Hub chat as a card above the composer: what Hermes wants to run and why, with **Ablehnen**, **Einmal erlauben** and **Für diese Sitzung erlauben**. Life Hub forwards the answer server-side to `POST /v1/runs/{run_id}/approval`; the agent key and Hermes' ids never reach the browser.
+Hermes Agent asks before it runs a dangerous command (for example `rm -r`, `sudo …`). With `AGENT_APPROVALS=true` that question shows up in the Life Hub chat as a card above the composer: what Hermes wants to run and why, with **Deny**, **Allow once** and **Allow for this session**. Life Hub forwards the answer server-side to `POST /v1/runs/{run_id}/approval`; the agent key and Hermes' ids never reach the browser.
 
 - Off by default. Only a signed-in browser can answer, never an API key or the agent itself. Whoever is signed in can approve commands, so keep `3000` unreachable from the agent's host all the same.
-- **Für diese Sitzung** approves this kind of command (Hermes' pattern, for example «delete in root path»), not just this one command, for as long as Hermes keeps the session. Hermes derives the session from the first messages it receives, so it can end earlier than the Life Hub chat. Hermes' **always** is not offered; add permanent rules in Hermes' own config.
+- **Allow for this session** approves this kind of command (Hermes' pattern, for example “delete in root path”), not just this one command, for as long as Hermes keeps the session. Hermes derives the session from the first messages it receives, so it can end earlier than the Life Hub chat. Hermes' **always** is not offered; add permanent rules in Hermes' own config.
 - A command too long to show in full (over 4000 characters) can only be denied. Invisible and control characters are shown as `⟨U+…⟩`.
 - Hermes denies on its own after `approvals.timeout` (Hermes config, default 300 s). Life Hub checks every 15 s which approvals are still open and closes the others. The chat's tool trace records every decision with Hermes' description, never the command.
-- You can answer only while Life Hub is open; there is no notification (also not in the Android app). **Stop** ends the whole turn and asks Hermes to stop the run; **Ablehnen** lets the agent continue without the command.
-- Requires Hermes Agent with the session authority (v0.23 or newer); requests without request id are ignored. With `AGENT_APPROVALS` off, the trace notes «Freigabe nötig, in Life Hub ausgeschaltet» and Hermes denies after its timeout.
+- You can answer only while Life Hub is open; there is no notification (also not in the Android app). **Stop** ends the whole turn and asks Hermes to stop the run; **Deny** lets the agent continue without the command.
+- Requires Hermes Agent with the session authority (v0.23 or newer); requests without request id are ignored. With `AGENT_APPROVALS` off, the trace notes “Approval needed, turned off in Life Hub” and Hermes denies after its timeout.
 
 #### Earlier chats (`list_chats`, `get_chat`, `search_chats`)
 
-The agent can read chats stored in Life Hub to pick up earlier conversations. It sees chats in all states (Angeheftet, Aktiv, Schlummernd, Erledigt) with your messages and its replies, never error messages or the stored tool trace. A chat whose reply is still running (usually the current one) is left out. Reads are bounded: up to 50 chats or messages per page, messages cut at 4000 characters, search results with at most 3 short snippets per chat. Reading never clears **Neu**. With `MCP_EXPOSE_TASK_NOTES=false`, task notes in «Agent fragen» snapshots are left out too and cannot be found by search. Each read shows up in the tool trace (for example «Chats gelesen (12)»).
+The agent can read chats stored in Life Hub to pick up earlier conversations. It sees chats in all states (Pinned, Active, Snoozed, Done) with your messages and its replies, never error messages or the stored tool trace. A chat whose reply is still running (usually the current one) is left out. Reads are bounded: up to 50 chats or messages per page, messages cut at 4000 characters, search results with at most 3 short snippets per chat. Reading never clears **New**. With `MCP_EXPOSE_TASK_NOTES=false`, task notes in “Ask the agent” snapshots are left out too and cannot be found by search. Each read shows up in the tool trace (for example “Read chats (12)”).
 
 Chat content already went to the agent's LLM provider when you chatted; if you switch to another provider, these tools can send earlier chats there as well. Set `MCP_EXPOSE_CHATS=false` to turn them off.
 
@@ -136,9 +145,9 @@ The paperclip in the chat composer attaches files to a message. On Android it of
 - Types and limits: pictures (JPEG, PNG, WebP; other pictures the browser can read are converted), PDF and text files (`txt`, `md`, `csv`, `json`). At most 4 files and 20 MB together per message; pictures up to 5 MB, PDFs up to 20 MB, text files up to 200 KB. Word, Excel, ZIP and other types are refused.
 - Pictures are scaled down in the browser to at most 2048 px and saved again as JPEG before upload. This drops all metadata, including the GPS position.
 - The agent receives them in the OpenAI Chat Completions format: pictures as `image_url` (base64), PDFs and text files as text. Life Hub reads the text of a PDF itself, because many agents (Hermes Agent among them) refuse PDF files: up to 60'000 characters per PDF and 250'000 per request, page by page. Graphics in a PDF are lost, and a scanned PDF without a text layer cannot be read; the agent is told so. If the agent refuses pictures, the chat says so instead of answering without the files.
-- Follow-up questions work: attachments go along again as long as their message is within the history sent to the agent, at most 20 MB per request, newest first. Older ones are replaced by a short note («[Anhang «rechnung.pdf» nicht mehr mitgeschickt]»). Every resend counts as input for the LLM provider again.
+- Follow-up questions work: attachments go along again as long as their message is within the history sent to the agent, at most 20 MB per request, newest first. Older ones are replaced by a short note (`[Anhang «rechnung.pdf» nicht mehr mitgeschickt]`, always in German). Every resend counts as input for the LLM provider again.
 - The files are stored in `/data/chat-files` and deleted with their chat; files that were attached but never sent are removed after a day. They are not part of the database backups.
-- The MCP chat tools (`get_chat`, `list_chats`, `search_chats`) see only the file name and type («[Anhang: rechnung.pdf (PDF)]»), never the content; search finds attachments by name only.
+- The MCP chat tools (`get_chat`, `list_chats`, `search_chats`) see only the file name and type (`[Anhang: rechnung.pdf (PDF)]`), never the content; search finds attachments by name only.
 
 To check once whether your agent understands pictures and PDFs, run the check inside the container. It sends a test picture and a test PDF and reports whether the reply names their content:
 
@@ -148,7 +157,7 @@ docker compose exec life-hub node dist/server/tools/check-attachments.js
 
 #### Charts and tables in replies
 
-The agent can answer with charts: a line (trend over time, optionally as area), bars (comparison, optionally horizontal or stacked), a doughnut (shares) and key-figure tiles. Life Hub draws them in the chat in its own colours, light or dark. Tap or hover for exact values, tap a legend entry to hide a series, and **Werte anzeigen** shows the numbers as a table. Every chart names its source; a chart without one shows **Keine Quelle angegeben**. Markdown tables are styled too and scroll sideways on phones.
+The agent can answer with charts: a line (trend over time, optionally as area), bars (comparison, optionally horizontal or stacked), a doughnut (shares) and key-figure tiles. Life Hub draws them in the chat in its own colours, light or dark. Tap or hover for exact values, tap a legend entry to hide a series, and **Show values** shows the numbers as a table. Every chart names its source; a chart without one shows **No source given**. Markdown tables are styled too and scroll sideways on phones.
 
 - Life Hub teaches the format with a short, fixed system message on every chat turn (and in the `post_to_chat` tool description). The agent writes a fenced code block with the info string `chart` and one JSON object, for example:
 
@@ -160,8 +169,8 @@ The agent can answer with charts: a line (trend over time, optionally as area), 
   ```
   ````
 
-- Only this small format is accepted; nothing is passed through to the chart library. Limits: 4 series per chart, 60 values per series, 8 doughnut segments, 4 key figures, 5 charts per reply. A block that is broken or over a limit appears as plain text with **Grafik konnte nicht angezeigt werden**.
-- While a reply streams, an unfinished chart shows **Grafik wird erstellt …** instead of raw text. The chart library ([Chart.js](https://www.chartjs.org/)) loads only when a chart appears.
+- Only this small format is accepted; nothing is passed through to the chart library. Limits: 4 series per chart, 60 values per series, 8 doughnut segments, 4 key figures, 5 charts per reply. A block that is broken or over a limit appears as plain text with **The chart could not be shown**.
+- While a reply streams, an unfinished chart shows **Drawing the chart …** instead of raw text. The chart library ([Chart.js](https://www.chartjs.org/)) loads only when a chart appears.
 - Charts are part of the stored message: they come back after a reload, and `get_chat` shows the agent the block as text.
 
 #### Agent posts (`post_to_chat`)
@@ -170,18 +179,18 @@ A scheduled agent job can write to you in Life Hub, for example a morning briefi
 
 - Off by default. Set `MCP_POST_TOKEN` (≥ 32 characters, different from `MCP_AUTH_TOKEN`) and give it only to the job that should write. Requests with `MCP_AUTH_TOKEN` stay read-only and do not see the tool. Unset the token to switch the feature off again.
 - Without `threadId` the tool opens a new chat (title and Markdown text); with `threadId` it appends to a chat the agent started itself. It cannot write into chats you started.
-- A settled chat comes back to Aktiv; a snoozed chat stays snoozed and shows **Wieder da** when it wakes; a pinned chat stays pinned.
+- A settled chat comes back to Active; a snoozed chat stays snoozed and shows **Back again** when it wakes; a pinned chat stays pinned.
 - Fixed limits: at most 10 agent messages per calendar day (`TZ`), at most 3 unread agent chats at a time, titles up to 120 and texts up to 8000 characters. The agent gets a clear error when it hits one.
 
 #### Agent list and tasks from the agent
 
-The agent keeps its own, visible follow-up list in Life Hub (for example «Nachfragen, ob das Angebot vom Velomech kam»), shown as **Agent** below your tasks. Life Hub never reminds anyone by itself: the agent checks the list on its own runs and writes to you with `post_to_chat` when something is due.
+The agent keeps its own, visible follow-up list in Life Hub (for example “Ask whether the bike shop sent the quote”), shown as **Agent** below your tasks. Life Hub never reminds anyone by itself: the agent checks the list on its own runs and writes to you with `post_to_chat` when something is due.
 
 - Writing needs `MCP_POST_TOKEN`, like `post_to_chat`: `add_agent_item`, `update_agent_item` (title, note, follow-up date) and `close_agent_item` (done or dropped, with a short reason you see). With `MCP_AUTH_TOKEN` the agent can only read the list (`list_agent_items`).
-- `create_task` creates a task for you when you ask the agent to («Erstell mir eine Aufgabe für …»). It is marked **Vom Agenten** and shows on Heute when due. The agent can only create tasks: it cannot change, complete or delete any task, including the ones it created.
-- An entry created while exactly one chat reply is running links to that chat (**Aus Chat «…»**); entries from scheduled runs have no link.
-- You can strike an entry (with Undo; the agent then no longer sees it) or turn an open entry into your own task via the prefilled **Neue Aufgabe** sheet; the agent then sees it as taken over, with the new task's id. You cannot edit agent entries; tell the agent instead.
-- Entries are plain text. Closed entries stay collapsed under **Abgeschlossen** and are deleted 30 days after closing.
+- `create_task` creates a task for you when you ask the agent to (“Create a task for …”). It is marked **From the agent** and shows on Today when due. The agent can only create tasks: it cannot change, complete or delete any task, including the ones it created.
+- An entry created while exactly one chat reply is running links to that chat (**From chat “…”**); entries from scheduled runs have no link.
+- You can strike an entry (with Undo; the agent then no longer sees it) or turn an open entry into your own task via the prefilled **New task** sheet; the agent then sees it as taken over, with the new task's id. You cannot edit agent entries; tell the agent instead.
+- Entries are plain text. Closed entries stay collapsed under **Closed** and are deleted 30 days after closing.
 - Fixed limits: at most 30 open entries, 20 new entries and 10 new tasks per calendar day (`TZ`), titles up to 200 and notes up to 2000 characters. The agent gets a clear error when it hits one.
 
 ### Configuration
@@ -213,22 +222,22 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 
 ### Connected apps (Scio)
 
-Under **Mehr → Verbundene Apps** you can connect a [Scio](https://github.com/SG303/scio) instance by its address, the one you open in the browser (for example `http://192.0.2.10:8001`). Life Hub then shows a **Lernen** shelf in **Heute**: up to eight decks with due flashcards (most due first, split into reviews and new cards), the daily goal and a link to each deck's study page in Scio. When nothing is due, the shelf is left out.
+Under **More → Connected apps** you can connect a [Scio](https://github.com/SG303/scio) instance by its address, the one you open in the browser (for example `http://192.0.2.10:8001`). Life Hub then shows a **Learning** shelf in **Today**: up to eight decks with due flashcards (most due first, split into reviews and new cards), the daily goal and a link to each deck's study page in Scio. When nothing is due, the shelf is left out.
 
 - Life Hub only reads (`GET /api/flashcards/streak`, `/api/flashcards/decks`, `/api/subjects`) and never changes anything in Scio.
-- **API key (optional):** once Scio asks for one, create a read-only key there and enter it under **API-Schlüssel aus Scio**. Life Hub sends it as `Authorization: Bearer …`; without a key nothing changes. The browser never gets it back, only whether one is stored. It belongs to the address it was entered for: with another address it is removed, and it does not follow redirects to another host or out of the configured path. Over plain `http` it travels unencrypted, so prefer HTTPS or Tailscale.
+- **API key (optional):** once Scio asks for one, create a read-only key there and enter it under **API key from Scio**. Life Hub sends it as `Authorization: Bearer …`; without a key nothing changes. The browser never gets it back, only whether one is stored. It belongs to the address it was entered for: with another address it is removed, and it does not follow redirects to another host or out of the configured path. Over plain `http` it travels unencrypted, so prefer HTTPS or Tailscale.
 - Because Life Hub has to send the key, it is **stored in readable form** in the database and therefore also in its backups. Whoever gets a backup can read your cards with it; if that happens, revoke the key in Scio.
-- When Scio no longer accepts the key, **Heute** says so and links to the setting instead of showing the old state.
+- When Scio no longer accepts the key, **Today** says so and links to the setting instead of showing the old state.
 - The request goes from the Life Hub server, not the browser, so the address must be reachable from the container (LAN or Tailscale address of the host, not `localhost`). The links in the shelf open the same address on your device.
 - The result is cached for 5 minutes; when Scio is unreachable, the shelf keeps the last state with its time (retried after a minute).
 - The address is stored in the database and may be a private address: this one configured target is exempt from the private-network block that applies to feeds.
 
 ### Connected apps (Batzen)
 
-Under **Mehr → Verbundene Apps** you can also connect a [Batzen](https://github.com/SG303/batzen) instance (0.6.0 or newer) with its address and an API key, created there under **Einstellungen → API-Schlüssel**. **Heute** then shows a short **Geld** section, but only when there is something to say:
+Under **More → Connected apps** you can also connect a [Batzen](https://github.com/SG303/batzen) instance (0.6.0 or newer) with its address and an API key, created there under **Settings → API keys**. **Today** then shows a short **Money** section, but only when there is something to say:
 
-- From the 1st to the 7th of a month (`TZ`): what is due this month, for example «Im Januar fällig: Haftpflicht, Velokasse». Bills that are not monthly, to see when larger amounts come up.
-- **Check-in fällig** until it is made in Batzen.
+- From the 1st to the 7th of a month (`TZ`): what is due this month, for example “Due in January: Liability insurance, Bike fund”. Bills that are not monthly, to see when larger amounts come up.
+- **Check-in due** until it is made in Batzen.
 
 Both open Batzen. There are no amounts and nothing to tick off.
 
@@ -245,7 +254,7 @@ Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before the fi
 3. Copy the backup file to `life-hub.db` (use the matching older image when rolling back a migration).
 4. `docker compose start life-hub`
 
-A backup also contains the account: after restoring an older one, the password from that time applies again and API keys revoked since then work again. Check the list under **Mehr → API-Schlüssel**.
+A backup also contains the account: after restoring an older one, the password from that time applies again and API keys revoked since then work again. Check the list under **More → API keys**.
 
 Also keep a copy of `.env` outside Git.
 

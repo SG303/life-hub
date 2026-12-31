@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { transaction, type Db } from '../../core/db.js';
 import { HttpError, type Session } from '../../core/http.js';
 import { log } from '../../core/log.js';
+import { say } from '../../core/messages.js';
 import { notSignedIn, type AuthService } from './service.js';
 
 export const KEY_LIMITS = { name: 60, count: 30 } as const;
@@ -72,7 +73,7 @@ export class ApiKeyService {
       if (data.device) this.db.prepare('DELETE FROM api_keys WHERE session_id = ?').run(session.id);
       const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM api_keys WHERE session_id IS NULL').get() as { n: number };
       if (!data.device && n >= KEY_LIMITS.count) {
-        throw new HttpError(409, 'too_many_keys', `Es gibt schon ${KEY_LIMITS.count} Schlüssel. Widerrufe zuerst einen, den du nicht mehr brauchst.`);
+        throw new HttpError(409, 'too_many_keys', say('too_many_keys', { count: KEY_LIMITS.count }));
       }
       return this.db
         .prepare('INSERT INTO api_keys (name, key_hash, access, session_id, created_at) VALUES (?, ?, ?, ?, ?)')
@@ -88,7 +89,7 @@ export class ApiKeyService {
    */
   revoke(id: number): void {
     const row = this.db.prepare('SELECT session_id FROM api_keys WHERE id = ?').get(id) as { session_id: string | null } | undefined;
-    if (!row) throw new HttpError(404, 'key_not_found', 'Diesen Schlüssel gibt es nicht mehr.');
+    if (!row) throw new HttpError(404, 'key_not_found');
     if (row.session_id) this.db.prepare('DELETE FROM sessions WHERE id = ?').run(row.session_id);
     else this.db.prepare('DELETE FROM api_keys WHERE id = ?').run(id);
     log.info('api key revoked');

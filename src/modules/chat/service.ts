@@ -3,6 +3,7 @@ import type { AgentConfig } from '../../config.js';
 import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
+import { germanText, KNOWN_TOOLS, parseMessage, say, type Approval, type Message } from '../../core/messages.js';
 import { civilToday, nowIso } from '../../core/time.js';
 import {
   AgentError,
@@ -59,7 +60,9 @@ export interface ThreadPatch {
 export interface ToolTraceStep {
   id: string;
   tool: string;
+  /** German; `message` has the same for other languages, except for names of foreign tools and steps stored before 0.37. */
   label: string;
+  message?: Message;
   status: 'running' | 'done' | 'error';
   source: 'mcp' | 'agent';
 }
@@ -69,6 +72,8 @@ export interface ChatMessage {
   threadId: number;
   role: MessageRole;
   content: string;
+  /** What an error says, for other languages than German; null for errors stored before 0.37. */
+  detail: Message | null;
   toolTrace: ToolTraceStep[];
   /** A reply cut short by a cancel, timeout or failure; kept for the user, never sent back to the agent. */
   incomplete: boolean;
@@ -101,9 +106,17 @@ export interface AgentChatMessage {
   createdAt: string;
 }
 
+export interface ChatSnippet {
+  messageId: number;
+  role: 'user' | 'assistant';
+  text: string;
+  /** Set when the name of a file matched; only for the user's own search, `text` says the same in German. */
+  attachment?: Pick<ChatAttachment, 'name' | 'kind'>;
+}
+
 export interface AgentChatHit {
   chat: AgentChatSummary;
-  snippets: { messageId: number; role: 'user' | 'assistant'; text: string }[];
+  snippets: ChatSnippet[];
 }
 
 /** An approval request as the browser sees it; upstream ids stay on the server. */
@@ -136,6 +149,7 @@ export interface McpToolUpdate {
   id: string;
   tool: string;
   label: string;
+  message?: Message;
   status: 'running' | 'done' | 'error';
 }
 
@@ -202,6 +216,7 @@ interface MessageRow {
   role: MessageRole;
   content: string;
   tool_trace: string | null;
+  detail: string | null;
   posted_by_agent: number;
   incomplete: number;
   created_at: string;
@@ -242,38 +257,13 @@ export const APPROVAL_RECONCILE_MS = 15_000;
 /** Approval steps per turn in the trace; beyond that a looping agent is only logged. */
 const MAX_APPROVAL_STEPS = 50;
 
-const APPROVAL_OUTCOME_LABEL: Record<ApprovalOutcome, string> = {
-  once: 'Freigabe erteilt (einmal)',
-  session: 'Freigabe erteilt (Sitzung)',
-  deny: 'Freigabe abgelehnt',
-  expired: 'Freigabe abgelaufen',
-  unanswered: 'Freigabe unbeantwortet',
-  overflow: 'Freigabe automatisch abgelehnt (zu viele offen)',
-};
-
-const KNOWN_TOOL_LABELS: Record<string, string> = {
-  list_tasks: 'Aufgaben abfragen',
-  get_task: 'Aufgabe lesen',
-  list_feed_items: 'Feeds abfragen',
-  get_feed_item: 'Feed-Eintrag lesen',
-  search: 'In Life Hub suchen',
-  list_chats: 'Chats abfragen',
-  get_chat: 'Chat lesen',
-  search_chats: 'In Chats suchen',
-  list_agent_items: 'Agent-Liste abfragen',
-  add_agent_item: 'Eintrag merken',
-  update_agent_item: 'Eintrag ändern',
-  close_agent_item: 'Eintrag abschliessen',
-  create_task: 'Aufgabe anlegen',
-};
-
 function cut(text: string, max: number): string {
   return text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…';
 }
 
-function normalizeAgentTool(raw: string): { tool: string; label: string; known: boolean } {
+function normalizeAgentTool(raw: string): { tool: string; message: Message; known: boolean } {
   const cleaned = raw.replace(/\s+/g, ' ').trim();
-  const known = Object.keys(KNOWN_TOOL_LABELS).find(
+  const known = KNOWN_TOOLS.find(
     (name) =>
       cleaned === name ||
       cleaned.endsWith(`__${name}`) ||
@@ -281,8 +271,8 @@ function normalizeAgentTool(raw: string): { tool: string; label: string; known: 
       cleaned.endsWith(`.${name}`) ||
       new RegExp(`life[-_]hub[-_]${name}$`, 'i').test(cleaned),
   );
-  if (known) return { tool: known, label: KNOWN_TOOL_LABELS[known]!, known: true };
-  return { tool: cut(cleaned, 60), label: `Werkzeug: ${cut(cleaned, 60)}`, known: false };
+  if (known) return { tool: known, message: say('tool', { tool: known }), known: true };
+  return { tool: cut(cleaned, 60), message: say('tool_other', { tool: cut(cleaned, 60) }), known: false };
 }
 
 /** Steps still running when the turn ends count as done. */
@@ -354,8 +344,6 @@ function attachmentPart(file: ChatAttachment, bytes: Buffer): AgentContentPart {
 
 /** Upstream statuses that, with attachments in the request, most likely mean the model or agent cannot handle them. */
 const ATTACHMENT_REJECT_STATUSES = new Set([400, 413, 415, 422]);
-const ATTACHMENTS_REJECTED_MESSAGE =
-  'Der Agent konnte die Anhänge nicht verarbeiten. Vielleicht unterstützt das Modell oder der Agent keine Bilder.';
 
 const FEED_TYPE_LABEL: Record<string, string> = { news: 'News', video: 'Video', podcast: 'Podcast' };
 
@@ -435,7 +423,7 @@ export class ChatService {
     const set: Record<string, string | number | null> = {};
     if (patch.title !== undefined) {
       const title = patch.title.replace(/\s+/g, ' ').trim();
-      if (!title) throw new HttpError(400, 'invalid_field', 'Titel fehlt.');
+      if (!title) throw new HttpError(400, 'invalid_field', say('title_missing'));
       set.title = cut(title, CHAT_LIMITS.title);
     }
     if (patch.autoSettle !== undefined) set.auto_settle = patch.autoSettle ? 1 : 0;
@@ -448,7 +436,7 @@ export class ChatService {
       } else {
         const until = Date.parse(patch.snoozedUntil);
         if (Number.isNaN(until) || until <= now.getTime() || until > now.getTime() + MAX_SNOOZE_MS) {
-          throw new HttpError(400, 'invalid_field', 'Ungültige Schlummerzeit.');
+          throw new HttpError(400, 'invalid_field', say('invalid_snooze'));
         }
         Object.assign(set, { snoozed_until: new Date(until).toISOString(), pinned_at: null, settled_at: null });
       }
@@ -467,7 +455,7 @@ export class ChatService {
 
   requireThread(id: number): ChatThread {
     const row = this.db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id) as ThreadRow | undefined;
-    if (!row) throw new HttpError(404, 'thread_not_found', 'Chat nicht gefunden.');
+    if (!row) throw new HttpError(404, 'thread_not_found');
     return this.toThread(row);
   }
 
@@ -481,6 +469,7 @@ export class ChatService {
       threadId: row.thread_id,
       role: row.role,
       content: row.content,
+      detail: (row.detail && parseMessage(JSON.parse(row.detail))) || null,
       toolTrace: parseToolTrace(row.tool_trace),
       incomplete: row.incomplete === 1,
       attachments: files.get(row.id) ?? [],
@@ -567,7 +556,7 @@ export class ChatService {
     return {
       items: matches.slice(0, options.limit).map((thread) => ({
         chat: this.agentSummary(thread, options.hideTaskNotes),
-        snippets: snippets.get(thread.id) ?? [],
+        snippets: (snippets.get(thread.id) ?? []).map(({ attachment: _attachment, ...snippet }) => snippet),
       })),
       total: matches.length,
     };
@@ -615,7 +604,7 @@ export class ChatService {
       snippets.set(threadId, list);
       for (const file of files) {
         if (list.length >= AGENT_READ_LIMITS.snippetsPerChat) break;
-        list.push({ messageId: file.messageId, role: 'user', text: withAttachmentNote('', [file]) });
+        list.push({ messageId: file.messageId, role: 'user', text: withAttachmentNote('', [file]), attachment: { name: file.name, kind: file.kind } });
       }
     }
     return snippets;
@@ -625,7 +614,7 @@ export class ChatService {
   snapshot(type: ContextType, id: number): { title: string; text: string } {
     if (type === 'task') {
       const task = this.context.task(id);
-      if (!task) throw new HttpError(404, 'context_not_found', 'Aufgabe nicht gefunden.');
+      if (!task) throw new HttpError(404, 'context_not_found', say('task_not_found'));
       const lines = [
         `[Kontext: Aufgabe #${id}]`,
         `Titel: ${task.title}`,
@@ -637,7 +626,7 @@ export class ChatService {
       return { title: task.title, text: cut(lines.filter(Boolean).join('\n'), CHAT_LIMITS.snapshot) };
     }
     const item = this.context.feedItem(id);
-    if (!item) throw new HttpError(404, 'context_not_found', 'Eintrag nicht gefunden.');
+    if (!item) throw new HttpError(404, 'context_not_found', say('item_not_found'));
     const quoted = [
       `Quelle: ${item.sourceTitle} (${FEED_TYPE_LABEL[item.type] ?? item.type})`,
       `Titel: ${item.title}`,
@@ -670,7 +659,7 @@ export class ChatService {
 
   deleteThread(id: number): void {
     this.requireThread(id);
-    if (this.inFlight.has(id)) throw new HttpError(409, 'turn_in_progress', 'Der Agent antwortet noch.');
+    if (this.inFlight.has(id)) throw new HttpError(409, 'turn_in_progress');
     const files = this.attachments.idsOfThread(id);
     this.db.prepare('DELETE FROM chat_threads WHERE id = ?').run(id);
     this.attachments.removeFiles(files);
@@ -680,16 +669,16 @@ export class ChatService {
     threadId: number,
     role: MessageRole,
     content: string,
-    options: { toolTrace?: ToolTraceStep[]; postedByAgent?: boolean; incomplete?: boolean; keepSnooze?: boolean; now?: Date } = {},
+    options: { detail?: Message; toolTrace?: ToolTraceStep[]; postedByAgent?: boolean; incomplete?: boolean; keepSnooze?: boolean; now?: Date } = {},
   ): number {
     const now = nowIso(options.now);
     const toolTrace = options.toolTrace ?? [];
     const serializedTrace = toolTrace.length > 0 ? JSON.stringify(toolTrace) : null;
     const result = this.db
       .prepare(
-        'INSERT INTO chat_messages (thread_id, role, content, tool_trace, posted_by_agent, incomplete, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO chat_messages (thread_id, role, content, detail, tool_trace, posted_by_agent, incomplete, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(threadId, role, content, serializedTrace, options.postedByAgent ? 1 : 0, options.incomplete ? 1 : 0, now);
+      .run(threadId, role, content, options.detail ? JSON.stringify(options.detail) : null, serializedTrace, options.postedByAgent ? 1 : 0, options.incomplete ? 1 : 0, now);
     const id = Number(result.lastInsertRowid);
     if (options.keepSnooze) {
       this.db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(now, threadId);
@@ -767,11 +756,11 @@ export class ChatService {
     input: SendInput,
   ): { thread: ChatThread; messages: ChatMessage[] } {
     const thread = this.requireThread(threadId);
-    if (thread.pending) throw new HttpError(409, 'turn_in_progress', 'Der Agent antwortet noch.');
+    if (thread.pending) throw new HttpError(409, 'turn_in_progress');
     const attachmentIds = input.attachmentIds ?? [];
     const files = this.attachments.requireUnsent(attachmentIds);
     const text = input.content.trim();
-    if (!text && files.length === 0) throw new HttpError(400, 'invalid_field', 'Feld «Nachricht» fehlt.');
+    if (!text && files.length === 0) throw new HttpError(400, 'invalid_field', say('field_missing', { field: 'message' }));
     let content = cut(text, CHAT_LIMITS.message);
     if (input.context) content = `${content}\n\n---\n${this.snapshot(input.context.type, input.context.id).text}`.trimStart();
     transaction(this.db, () => {
@@ -798,12 +787,12 @@ export class ChatService {
   /** Removes trailing errors and starts the agent turn without waiting for completion. */
   startRetry(threadId: number): { thread: ChatThread; messages: ChatMessage[] } {
     const thread = this.requireThread(threadId);
-    if (thread.pending) throw new HttpError(409, 'turn_in_progress', 'Der Agent antwortet noch.');
+    if (thread.pending) throw new HttpError(409, 'turn_in_progress');
     const messages = this.messages(threadId);
     const trailingErrors = [];
     for (let i = messages.length - 1; i >= 0 && messages[i]!.role === 'error'; i--) trailingErrors.push(messages[i]!.id);
     const lastReal = messages.filter((message) => message.role !== 'error' && !message.incomplete).at(-1);
-    if (!lastReal || lastReal.role !== 'user') throw new HttpError(409, 'nothing_to_retry', 'Keine Nachricht zum Wiederholen.');
+    if (!lastReal || lastReal.role !== 'user') throw new HttpError(409, 'nothing_to_retry');
     for (const id of trailingErrors) this.db.prepare('DELETE FROM chat_messages WHERE id = ?').run(id);
     this.runTurn(threadId);
     return { thread: this.requireThread(threadId), messages: this.messages(threadId) };
@@ -815,12 +804,12 @@ export class ChatService {
    */
   startEdit(threadId: number, messageId: number, text: string): { thread: ChatThread; messages: ChatMessage[] } {
     const thread = this.requireThread(threadId);
-    if (thread.pending) throw new HttpError(409, 'turn_in_progress', 'Der Agent antwortet noch.');
+    if (thread.pending) throw new HttpError(409, 'turn_in_progress');
     const all = this.messages(threadId);
     const message = all.find((candidate) => candidate.id === messageId && candidate.role === 'user');
-    if (!message) throw new HttpError(404, 'message_not_found', 'Nachricht nicht gefunden.');
+    if (!message) throw new HttpError(404, 'message_not_found');
     const question = text.trim();
-    if (!question && message.attachments.length === 0) throw new HttpError(400, 'invalid_field', 'Feld «Nachricht» fehlt.');
+    if (!question && message.attachments.length === 0) throw new HttpError(400, 'invalid_field', say('field_missing', { field: 'message' }));
     const mark = message.content.indexOf(SNAPSHOT_MARK);
     const content = cut(question, CHAT_LIMITS.message) + (mark < 0 ? '' : message.content.slice(mark));
     const files = all.filter((later) => later.id > messageId).flatMap((later) => later.attachments.map((file) => file.id));
@@ -841,7 +830,7 @@ export class ChatService {
   async cancel(threadId: number): Promise<void> {
     this.requireThread(threadId);
     const active = this.inFlight.get(threadId);
-    if (!active) throw new HttpError(409, 'no_turn_in_progress', 'Der Agent antwortet gerade nicht.');
+    if (!active) throw new HttpError(409, 'no_turn_in_progress');
     if (active.cancelling) {
       await active.promise;
       return;
@@ -865,9 +854,9 @@ export class ChatService {
     this.requireThread(threadId);
     const active = this.inFlight.get(threadId);
     const item = active?.approvals.find((candidate) => candidate.public.id === approvalId);
-    if (!active || !item || active.cancelling || active.ended) throw new HttpError(404, 'approval_not_found', 'Diese Freigabe ist nicht mehr offen.');
-    if (item.public.answering) throw new HttpError(409, 'approval_answering', 'Die Antwort ist schon unterwegs.');
-    if (!item.public.choices.includes(choice)) throw new HttpError(400, 'invalid_choice', 'Diese Antwort ist hier nicht möglich.');
+    if (!active || !item || active.cancelling || active.ended) throw new HttpError(404, 'approval_not_found', say('approval_not_open'));
+    if (item.public.answering) throw new HttpError(409, 'approval_answering');
+    if (!item.public.choices.includes(choice)) throw new HttpError(400, 'invalid_choice');
     item.public.answering = true;
     this.emit(active, { type: 'approval', approval: { ...item.public } });
     let answer: 'resolved' | 'not_pending';
@@ -882,14 +871,14 @@ export class ChatService {
         item.public.answering = false;
         this.emit(active, { type: 'approval', approval: { ...item.public } });
       }
-      throw new HttpError(502, 'approval_failed', agentError.userMessage);
+      throw new HttpError(502, 'approval_failed', agentError.detail);
     } finally {
       active.answers.delete(sent);
     }
     const outcome: ApprovalOutcome = answer === 'resolved' ? choice : 'expired';
     log.info('approval answered', { threadId, outcome });
     this.closeApproval(active, item, outcome);
-    if (outcome === 'expired') throw new HttpError(409, 'approval_expired', 'Diese Freigabe ist nicht mehr offen.');
+    if (outcome === 'expired') throw new HttpError(409, 'approval_expired', say('approval_not_open'));
     return outcome;
   }
 
@@ -909,6 +898,7 @@ export class ChatService {
       id: event.id,
       tool: event.tool,
       label: cut(event.label, 140),
+      message: event.message,
       status: event.status,
       source: 'mcp',
     };
@@ -1080,14 +1070,14 @@ export class ChatService {
         if (agentError.reason === 'cancelled') log.info('agent turn cancelled', { threadId });
         else log.warn('agent turn failed', { threadId, reason: agentError.reason, status: agentError.status });
         const rejected = withFiles && agentError.reason === 'http' && ATTACHMENT_REJECT_STATUSES.has(agentError.status ?? 0);
-        const message = rejected ? `${ATTACHMENTS_REJECTED_MESSAGE} (HTTP ${agentError.status})` : agentError.userMessage;
+        const detail = rejected ? say('agent_refused_attachments', { status: agentError.status! }) : agentError.detail;
         await this.endApprovals(active);
         if (this.threadExists(threadId)) {
           // Keep what the agent wrote so far; it is marked incomplete and left out of the history.
           if (active.text.trim()) {
             this.insertMessage(threadId, 'assistant', active.text, { toolTrace: finishedSteps(active.steps), incomplete: true });
           }
-          this.insertMessage(threadId, 'error', message);
+          this.insertMessage(threadId, 'error', germanText(detail), { detail });
         }
       } finally {
         await this.endApprovals(active);
@@ -1112,12 +1102,12 @@ export class ChatService {
     active.seenApprovals.add(request.requestId);
     if (!this.config.approvals) {
       // Hermes denies it after its own timeout; the trace tells the user why.
-      this.approvalStep(active, 'Freigabe nötig, in Life Hub ausgeschaltet', request.description || 'Befehl', 'error');
+      this.approvalStep(active, 'off', request.description, 'error');
       return;
     }
     if (active.approvals.length >= MAX_OPEN_APPROVALS) {
       void this.agent.respondApproval(request, 'deny').catch(() => {});
-      this.approvalStep(active, APPROVAL_OUTCOME_LABEL.overflow, request.description || 'Befehl', 'error');
+      this.approvalStep(active, 'overflow', request.description, 'error');
       return;
     }
     const item: PendingApproval = {
@@ -1166,7 +1156,7 @@ export class ChatService {
     if (index < 0) return;
     active.approvals.splice(index, 1);
     const granted = outcome === 'once' || outcome === 'session';
-    this.approvalStep(active, APPROVAL_OUTCOME_LABEL[outcome], item.request.description || 'Befehl', granted ? 'done' : 'error');
+    this.approvalStep(active, outcome, item.request.description, granted ? 'done' : 'error');
     this.emit(active, { type: 'approval_closed', id: item.public.id, outcome });
     if (active.approvals.length === 0 && active.approvalTimer) {
       clearTimeout(active.approvalTimer);
@@ -1186,15 +1176,17 @@ export class ChatService {
   }
 
   /** Approval decisions go into the trace with Hermes' description, never the command; they bypass the step cap. */
-  private approvalStep(active: ActiveTurn, label: string, subject: string, status: 'done' | 'error'): void {
+  private approvalStep(active: ActiveTurn, outcome: Approval, subject: string, status: 'done' | 'error'): void {
     if (active.steps.filter((existing) => existing.tool === 'approval').length >= MAX_APPROVAL_STEPS) {
-      log.warn('approval step limit reached', { label });
+      log.warn('approval step limit reached', { outcome });
       return;
     }
+    const message = say('approval', { outcome, subject: cut(subject.replace(/\s+/g, ' ').trim(), 140) });
     const step: ToolTraceStep = {
       id: `approval-${Date.now()}-${++this.agentToolSeq}`,
       tool: 'approval',
-      label: cut(`${label}: ${subject.replace(/\s+/g, ' ').trim()}`, 140),
+      label: cut(germanText(message), 140),
+      message,
       status,
       source: 'agent',
     };
@@ -1214,13 +1206,15 @@ export class ChatService {
       this.emit(active, { type: 'tool', step });
       return;
     }
-    const { tool, label, known } = normalizeAgentTool(event.name);
+    const { tool, message, known } = normalizeAgentTool(event.name);
     if (active.steps.some((existing) => existing.source === 'mcp' && existing.tool === tool)) return;
     if (active.steps.length >= MAX_TOOL_STEPS) return;
+    const detailed = !known && event.detail && event.detail !== event.name;
     const step: ToolTraceStep = {
       id: `agent-${Date.now()}-${++this.agentToolSeq}`,
       tool,
-      label: !known && event.detail && event.detail !== event.name ? cut(`${tool}: ${event.detail}`, 140) : label,
+      // The name of the tool and what it does come from the agent and are the same in every language.
+      ...(detailed ? { label: cut(`${tool}: ${event.detail}`, 140) } : { label: germanText(message), message }),
       status: 'running',
       source: 'agent',
     };

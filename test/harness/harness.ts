@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createFixtureHandler } from './fixture-server.ts';
 import { createHttpsProxy } from './https-proxy.ts';
 import { createMockAgent, type MockAgentMode } from './mock-agent.ts';
@@ -66,10 +67,15 @@ interface AppController {
   setupCode(): string;
   /** Starts again as a new installation, with empty data. */
   fresh(): Promise<void>;
+  /** Starts again as an installation from before there was a choice of language. */
+  germanOnly(): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
   restart(): Promise<void>;
 }
+
+/** What only databases have that were created since then. */
+const FORGET_LANGUAGE = "DELETE FROM app_settings WHERE key = 'default_language'";
 
 function appEnv(hostForApp: string): Record<string, string> {
   return {
@@ -129,6 +135,13 @@ function nodeApp(): AppController {
       dataDir = newDataDir();
       await controller.start();
     },
+    async germanOnly() {
+      await controller.stop();
+      const db = new DatabaseSync(path.join(dataDir, 'life-hub.db'));
+      db.exec(FORGET_LANGUAGE);
+      db.close();
+      await controller.start();
+    },
   };
   return controller;
 }
@@ -163,6 +176,10 @@ function dockerApp(image: string): AppController {
       await waitForHealth(60_000);
     },
     fresh: () => controller.start(),
+    async germanOnly() {
+      docker('exec', DOCKER.container, 'node', '-e', `new (require('node:sqlite').DatabaseSync)('/data/life-hub.db').exec(${JSON.stringify(FORGET_LANGUAGE)})`);
+      await controller.restart();
+    },
   };
   return controller;
 }
@@ -224,6 +241,7 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
         }
         if (req.method === 'POST' && url.pathname === '/__control/app/fresh') return ok(await app?.fresh());
         if (req.method === 'POST' && url.pathname === '/__control/app/restart') return ok(await app?.restart());
+        if (req.method === 'POST' && url.pathname === '/__control/app/german-only') return ok(await app?.germanOnly());
         if (url.pathname === '/__control/agent/turns') return ok(agent.turns);
         if (req.method === 'POST' && url.pathname === '/__control/app/setup-code') return ok({ code: app?.setupCode() });
         if (url.pathname === '/__control/info') return ok({ fixturesForApp, mode });

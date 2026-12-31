@@ -1,16 +1,18 @@
 <script lang="ts">
   import { dueChoices, localToday } from '../lib/dates';
+  import { tr } from '../lib/i18n/index.svelte';
 
   /** Due date: one tap for the usual days, the calendar for everything else. */
   let { value = $bindable('') }: { value?: string } = $props();
 
-  const choices = dueChoices(localToday());
+  const today = localToday();
+  const choices = $derived(dueChoices(today));
 </script>
 
 <div class="due">
-  <label class="field">Fällig<input class="input" type="date" bind:value name="dueDate" /></label>
-  <div class="chips" role="group" aria-label="Schnellwahl Datum">
-    {#each choices as choice (choice.label)}
+  <label class="field">{tr.tasks.due}<input class="input" type="date" bind:value name="dueDate" /></label>
+  <div class="chips" role="group" aria-label={tr.tasks.quickDue}>
+    {#each choices as choice (choice.date)}
       <button
         class="chip"
         type="button"

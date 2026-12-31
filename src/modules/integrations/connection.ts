@@ -1,6 +1,7 @@
 import { transaction, type Db } from '../../core/db.js';
 import { HttpError } from '../../core/http.js';
 import { log } from '../../core/log.js';
+import { germanText, say, type Message } from '../../core/messages.js';
 import { FetchError, type Fetcher } from '../feeds/index.js';
 
 /** After a failure the app is asked again this much later. */
@@ -54,6 +55,8 @@ export type AppSummary<Data> =
       /** `error` keeps the last good `data` (if any) and says why the refresh failed. */
       state: 'ok' | 'error';
       error: string | null;
+      /** `error` for other languages than German. */
+      detail: Message | null;
       /** What to fix under «Mehr», when the error is about the API key. */
       code: KeyProblem | null;
       /** When `data` was fetched successfully. */
@@ -65,7 +68,7 @@ interface Cache<Data> {
   url: string;
   data: Data | null;
   updatedAt: string | null;
-  error: string | null;
+  error: Message | null;
   code: KeyProblem | null;
   attemptAt: number;
 }
@@ -73,21 +76,21 @@ interface Cache<Data> {
 /** Normalises the base address a user entered; throws a 400 for anything that is not a plain http(s) URL. */
 function normalizeUrl(raw: unknown, name: string): string {
   if (typeof raw !== 'string' || raw.trim() === '') {
-    throw new HttpError(400, 'invalid_field', `Bitte die Adresse von ${name} eintragen.`);
+    throw new HttpError(400, 'invalid_field', say('app_url_missing', { app: name }));
   }
   const value = raw.trim();
-  if (value.length > URL_MAX) throw new HttpError(400, 'invalid_field', `Die Adresse ist zu lang (max. ${URL_MAX} Zeichen).`);
+  if (value.length > URL_MAX) throw new HttpError(400, 'invalid_field', say('app_url_too_long', { max: URL_MAX }));
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new HttpError(400, 'invalid_field', 'Die Adresse muss mit http:// oder https:// beginnen.');
+    throw new HttpError(400, 'invalid_field', say('app_url_scheme'));
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new HttpError(400, 'invalid_field', 'Die Adresse muss mit http:// oder https:// beginnen.');
+    throw new HttpError(400, 'invalid_field', say('app_url_scheme'));
   }
-  if (url.username || url.password) throw new HttpError(400, 'invalid_field', 'Zugangsdaten in der Adresse sind nicht erlaubt.');
-  if (url.search || url.hash) throw new HttpError(400, 'invalid_field', `Bitte nur die Grundadresse von ${name} eintragen.`);
+  if (url.username || url.password) throw new HttpError(400, 'invalid_field', say('app_url_credentials'));
+  if (url.search || url.hash) throw new HttpError(400, 'invalid_field', say('app_url_base', { app: name }));
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
@@ -95,7 +98,7 @@ function parseKey(raw: string, name: string): string {
   const key = raw.trim();
   // Goes into a request header, so nothing but visible ASCII.
   if (!/^[\x21-\x7e]+$/.test(key) || key.length > KEY_MAX) {
-    throw new HttpError(400, 'invalid_field', `Das ist kein gültiger API-Schlüssel. Kopiere ihn in ${name} noch einmal.`);
+    throw new HttpError(400, 'invalid_field', say('app_key_invalid', { app: name }));
   }
   return key;
 }
@@ -104,19 +107,19 @@ class AppKeyError extends HttpError {
   readonly problem: KeyProblem;
 
   constructor(app: AppInfo, problem: KeyProblem) {
-    super(502, `${app.id}_${problem}`, problem === 'key_rejected' ? `${app.name} nimmt den Schlüssel nicht mehr an.` : `${app.name} verlangt einen API-Schlüssel.`);
+    super(502, `${app.id}_${problem}`, say(problem === 'key_rejected' ? 'app_key_rejected' : 'app_key_required', { app: app.name }));
     this.problem = problem;
   }
 }
 
-function failureMessage(error: unknown, name: string): string {
-  if (error instanceof HttpError) return error.message;
+function failureMessage(error: unknown, name: string): Message {
+  if (error instanceof HttpError) return error.detail;
   if (error instanceof FetchError) {
-    if (error.reason === 'timeout') return `${name} antwortet nicht (Zeitüberschreitung).`;
-    if (error.reason === 'blocked' || error.reason === 'scheme') return 'Diese Adresse ist nicht erlaubt.';
-    if (error.reason === 'too_large') return `Die Antwort von ${name} ist zu gross.`;
+    if (error.reason === 'timeout') return say('app_timeout', { app: name });
+    if (error.reason === 'blocked' || error.reason === 'scheme') return say('app_blocked');
+    if (error.reason === 'too_large') return say('app_too_large', { app: name });
   }
-  return `${name} ist nicht erreichbar.`;
+  return say('app_unreachable', { app: name });
 }
 
 /**
@@ -154,10 +157,10 @@ export abstract class AppConnection<Data> {
     const current = { enabled: wasEnabled, url: target?.url ?? null };
     const url = patch.url === undefined ? current.url : patch.url === null || patch.url === '' ? null : normalizeUrl(patch.url, name);
     const enabled = patch.enabled ?? current.enabled;
-    if (enabled && !url) throw new HttpError(400, 'invalid_field', `Bitte zuerst die Adresse von ${name} eintragen.`);
+    if (enabled && !url) throw new HttpError(400, 'invalid_field', say('app_url_first', { app: name }));
     const kept = url === current.url ? (target?.key ?? null) : null;
     const key = patch.key === undefined ? kept : patch.key === null ? null : parseKey(patch.key, name);
-    if (key && !url) throw new HttpError(400, 'invalid_field', `Bitte zuerst die Adresse von ${name} eintragen.`);
+    if (key && !url) throw new HttpError(400, 'invalid_field', say('app_url_first', { app: name }));
     transaction(this.db, () => {
       const upsert = this.db.prepare(
         'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -210,7 +213,8 @@ export abstract class AppConnection<Data> {
     return {
       enabled: true,
       state: current?.error ? 'error' : 'ok',
-      error: current?.error ?? null,
+      error: current?.error ? germanText(current.error) : null,
+      detail: current?.error ?? null,
       code: current?.code ?? null,
       updatedAt: current?.updatedAt ?? null,
       data: current?.data ?? null,
@@ -230,14 +234,14 @@ export abstract class AppConnection<Data> {
       return await probe(this.reader({ url, key }));
     } catch (error) {
       if (error instanceof AppKeyError) {
-        throw rawKey ? new HttpError(502, error.code, `${name} nimmt diesen Schlüssel nicht an.`) : error;
+        throw rawKey ? new HttpError(502, error.code, say('app_key_refused', { app: name })) : error;
       }
       throw new HttpError(502, `${id}_unreachable`, failureMessage(error, name));
     }
   }
 
   protected notThisApp(): HttpError {
-    return new HttpError(502, `${this.app.id}_invalid`, `Unter dieser Adresse antwortet kein ${this.app.name}.`);
+    return new HttpError(502, `${this.app.id}_invalid`, say('app_not_this', { app: this.app.name }));
   }
 
   private reader(target: Target): AppReader {
@@ -255,7 +259,7 @@ export abstract class AppConnection<Data> {
       keep({ data: await this.load(this.reader(target), url), updatedAt: now.toISOString(), error: null, code: null });
     } catch (error) {
       const message = failureMessage(error, this.app.name);
-      log.warn(`${this.app.id} refresh failed`, { reason: error instanceof FetchError ? error.reason : message });
+      log.warn(`${this.app.id} refresh failed`, { reason: error instanceof FetchError ? error.reason : germanText(message) });
       // Without access there is nothing left to show; when the app is only unreachable the last state stays.
       if (error instanceof AppKeyError) keep({ data: null, updatedAt: null, error: message, code: error.problem });
       else keep({ data: previous?.data ?? null, updatedAt: previous?.updatedAt ?? null, error: message, code: null });
@@ -276,7 +280,7 @@ export abstract class AppConnection<Data> {
     if (result.status === 401) throw new AppKeyError(this.app, key ? 'key_rejected' : 'key_required');
     if (result.status === 404) throw this.notThisApp();
     if (result.status < 200 || result.status >= 300) {
-      throw new HttpError(502, `${this.app.id}_status`, `${this.app.name} antwortet mit Fehler ${result.status}.`);
+      throw new HttpError(502, `${this.app.id}_status`, say('app_status', { app: this.app.name, status: result.status }));
     }
     try {
       return JSON.parse(result.body) as unknown;

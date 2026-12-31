@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { followBrowser } from './language.js';
 import { migrations } from './migrations.js';
 import { log } from './log.js';
 
@@ -56,6 +57,7 @@ function migrate(db: Db, dataDir: string | undefined, backupKeep: number): boole
     });
     log.info('migration applied', { version: migration.version });
   }
+  if (current === 0) followBrowser(db);
   return true;
 }
 

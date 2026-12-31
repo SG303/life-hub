@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { HttpError, readBody, requestUrl } from '../core/http.js';
 import { log } from '../core/log.js';
+import { germanText, say, type Listing, type Message, type Refusal } from '../core/messages.js';
 import {
   AGENT_POST_LIMITS,
   AGENT_READ_LIMITS,
@@ -14,7 +15,6 @@ import {
   THREAD_STATES,
   type AgentPostRefusal,
   type ChatService,
-  type ThreadState,
 } from '../modules/chat/index.js';
 import { FEED_TYPES, type FeedItem, type FeedService } from '../modules/feeds/index.js';
 import {
@@ -34,7 +34,9 @@ const MAX_PAGE = 50;
 export interface McpToolEvent {
   id: string;
   tool: string;
+  /** `message` in German */
   label: string;
+  message: Message;
   status: 'running' | 'done' | 'error';
 }
 
@@ -77,25 +79,17 @@ const POST_REFUSALS: Record<AgentPostRefusal, string> = {
   unread_limit: `Too many unread agent chats: at most ${AGENT_POST_LIMITS.unreadThreads} chats may wait unread. Append to one of them or wait until the user has read them.`,
 };
 
-const AGENT_ITEM_REFUSALS: Record<AgentItemRefusal, { agent: string; label: string }> = {
-  not_found: { agent: 'Entry not found. Use list_agent_items to see your entries.', label: 'nicht gefunden' },
-  closed: {
-    agent: 'This entry is already closed (done, dropped or taken over by the user) and cannot be changed. Add a new entry if you still need one.',
-    label: 'bereits abgeschlossen',
-  },
-  open_limit: {
-    agent: `Your list is full: at most ${AGENT_ITEM_LIMITS.open} open entries. Close entries you no longer need with close_agent_item first.`,
-    label: 'Liste voll',
-  },
-  daily_limit: {
-    agent: `Daily limit reached: at most ${AGENT_ITEM_LIMITS.perDay} new entries per calendar day. Try again tomorrow.`,
-    label: 'Tageslimit erreicht',
-  },
-  task_daily_limit: {
-    agent: `Daily limit reached: at most ${AGENT_ITEM_LIMITS.tasksPerDay} new tasks per calendar day. Try again tomorrow.`,
-    label: 'Tageslimit erreicht',
-  },
-  invalid_date: { agent: 'Dates must be real calendar dates in YYYY-MM-DD form.', label: 'ungültiges Datum' },
+const AGENT_ITEM_REFUSALS: Record<AgentItemRefusal, string> = {
+  not_found: 'Entry not found. Use list_agent_items to see your entries.',
+  closed:
+    'This entry is already closed (done, dropped or taken over by the user) and cannot be changed. Add a new entry if you still need one.',
+  open_limit:
+    `Your list is full: at most ${AGENT_ITEM_LIMITS.open} open entries. Close entries you no longer need with close_agent_item first.`,
+  daily_limit:
+    `Daily limit reached: at most ${AGENT_ITEM_LIMITS.perDay} new entries per calendar day. Try again tomorrow.`,
+  task_daily_limit:
+    `Daily limit reached: at most ${AGENT_ITEM_LIMITS.tasksPerDay} new tasks per calendar day. Try again tomorrow.`,
+  invalid_date: 'Dates must be real calendar dates in YYYY-MM-DD form.',
 };
 
 /** Constant-time bearer token comparison (hashes first, so lengths never leak). */
@@ -138,13 +132,6 @@ function cut(text: string, max: number): string {
   return flat.length <= max ? flat : flat.slice(0, max - 1).trimEnd() + '…';
 }
 
-const FEED_KIND_PLURAL: Record<string, string> = { news: 'News', video: 'Videos', podcast: 'Podcasts' };
-const CHAT_STATE_PLURAL: Record<ThreadState, string> = {
-  pinned: 'Angeheftete Chats',
-  active: 'Aktive Chats',
-  snoozed: 'Schlummernde Chats',
-  settled: 'Erledigte Chats',
-};
 let traceCounter = 0;
 
 /**
@@ -161,15 +148,16 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
   const limit = z.number().int().min(1).max(MAX_PAGE).optional().describe(`Page size (1-${MAX_PAGE}, default 20)`);
   const cursor = z.string().max(20).optional().describe('Opaque cursor from nextCursor of the previous page');
 
-  const trace = <T>(tool: string, runningLabel: string, run: () => { result: T; label: string; error?: boolean }): T => {
+  const trace = <T>(tool: string, running: Message, run: () => { result: T; message: Message; error?: boolean }): T => {
     const id = `mcp-${Date.now()}-${++traceCounter}`;
-    deps.onToolCall?.({ id, tool, label: runningLabel, status: 'running' });
+    const report = (message: Message, status: McpToolEvent['status']) => deps.onToolCall?.({ id, tool, label: germanText(message), message, status });
+    report(running, 'running');
     try {
       const outcome = run();
-      deps.onToolCall?.({ id, tool, label: outcome.label, status: outcome.error ? 'error' : 'done' });
+      report(outcome.message, outcome.error ? 'error' : 'done');
       return outcome.result;
     } catch (error) {
-      deps.onToolCall?.({ id, tool, label: `${runningLabel.replace(/\s*…$/, '')} fehlgeschlagen`, status: 'error' });
+      report(say('step_failed', { step: running }), 'error');
       throw error;
     }
   };
@@ -188,14 +176,13 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       annotations: readOnly,
     },
     ({ status, category, limit: size, cursor: next }) => {
-      const kind = status === 'done' ? 'Erledigte Aufgaben' : status === 'all' ? 'Aufgaben' : 'Offene Aufgaben';
-      const scope = category ? `${kind} («${cut(category, 30)}»)` : kind;
-      return trace('list_tasks', `${scope} lesen …`, () => {
+      const scope: Listing = { what: `tasks_${status ?? 'open'}`, ...(category && { list: cut(category, 30) }) };
+      return trace('list_tasks', say('list_reading', scope), () => {
         const offset = cursorToOffset(next);
         const result = deps.tasks.list({ status: status ?? 'open', category, limit: size ?? 20, offset });
         return {
           result: json({ today: deps.tasks.today(), ...page(result.items.map(task), result.total, offset) }),
-          label: `${scope} gelesen (${result.items.length})`,
+          message: say('list_read', { ...scope, count: result.items.length }),
         };
       });
     },
@@ -210,18 +197,18 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       annotations: readOnly,
     },
     ({ id }) =>
-      trace('get_task', `Aufgabe #${id} lesen …`, () => {
+      trace('get_task', say('item_reading', { item: 'task', id }), () => {
         const found = deps.tasks.get(id);
         if (!found) {
           return {
             result: { isError: true, content: [{ type: 'text' as const, text: `Task ${id} not found` }] },
-            label: `Aufgabe #${id} nicht gefunden`,
+            message: say('item_missing', { item: 'task', id }),
             error: true,
           };
         }
         return {
           result: json(task(found)),
-          label: `Aufgabe «${cut(found.title, 45)}» gelesen`,
+          message: say('item_read', { item: 'task', title: cut(found.title, 45) }),
         };
       }),
   );
@@ -242,20 +229,14 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       annotations: readOnly,
     },
     ({ type, unread, bookmarked, expiredBookmarks, limit: size, cursor: next }) => {
-      const base = type ? (FEED_KIND_PLURAL[type] ?? 'Feeds') : 'Feeds';
-      const scope = expiredBookmarks
-        ? 'Abgelaufene Lesezeichen'
-        : bookmarked
-          ? `Gemerkte ${base}`
-          : unread
-            ? `Ungelesene ${base}`
-            : base;
-      return trace('list_feed_items', `${scope} lesen …`, () => {
+      const only = bookmarked ? 'bookmarked' : unread ? 'unread' : undefined;
+      const scope: Listing = expiredBookmarks ? { what: 'bookmarks_expired' } : { what: 'feeds', type: type ?? 'all', ...(only && { only }) };
+      return trace('list_feed_items', say('list_reading', scope), () => {
         const offset = cursorToOffset(next);
         const result = deps.feeds.listItems({ type, unread, bookmarked, expiredBookmarks, limit: size ?? 20, offset });
         return {
           result: json({ notice: UNTRUSTED_NOTE, ...page(result.items.map(feedItem), result.total, offset) }),
-          label: `${scope} gelesen (${result.items.length})`,
+          message: say('list_read', { ...scope, count: result.items.length }),
         };
       });
     },
@@ -270,18 +251,18 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       annotations: readOnly,
     },
     ({ id }) =>
-      trace('get_feed_item', `Feed-Eintrag #${id} lesen …`, () => {
+      trace('get_feed_item', say('item_reading', { item: 'feed_item', id }), () => {
         const found = deps.feeds.getItem(id);
         if (!found) {
           return {
             result: { isError: true, content: [{ type: 'text' as const, text: `Feed item ${id} not found` }] },
-            label: `Feed-Eintrag #${id} nicht gefunden`,
+            message: say('item_missing', { item: 'feed_item', id }),
             error: true,
           };
         }
         return {
           result: json({ notice: UNTRUSTED_NOTE, item: feedItem(found) }),
-          label: `Feed-Eintrag «${cut(found.title, 45)}» gelesen`,
+          message: say('item_read', { item: 'feed_item', title: cut(found.title, 45) }),
         };
       }),
   );
@@ -299,7 +280,7 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
     },
     ({ query, limit: size }) => {
       const q = cut(query, 40);
-      return trace('search', `Suche nach «${q}» …`, () => {
+      return trace('search', say('searching', { query: q }), () => {
         const tasks = deps.tasks.list({ status: 'all', query, searchNotes: deps.exposeTaskNotes, limit: size ?? 10 });
         const items = deps.feeds.listItems({ query, limit: size ?? 10 });
         const hits = tasks.total + items.total;
@@ -309,14 +290,13 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
             tasks: { items: tasks.items.map(task), total: tasks.total },
             feedItems: { items: items.items.map(feedItem), total: items.total },
           }),
-          label: `Suche nach «${q}» (${hits} Treffer)`,
+          message: say('searched', { query: q, hits }),
         };
       });
     },
   );
 
   const agentItem = ({ chatTitle: _chatTitle, ...item }: AgentItem) => item;
-  const AGENT_STATUS_LABEL: Record<string, string> = { open: 'Offene', closed: 'Abgeschlossene' };
 
   server.registerTool(
     'list_agent_items',
@@ -335,13 +315,13 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       annotations: readOnly,
     },
     ({ status, limit: size, cursor: next }) => {
-      const scope = status && status !== 'all' ? `${AGENT_STATUS_LABEL[status]} Agent-Einträge` : 'Agent-Liste';
-      return trace('list_agent_items', `${scope} lesen …`, () => {
+      const scope: Listing = { what: status && status !== 'all' ? `agent_items_${status}` : 'agent_items' };
+      return trace('list_agent_items', say('list_reading', scope), () => {
         const offset = cursorToOffset(next);
         const result = deps.agentItems.list({ status: status ?? 'all', limit: size ?? 20, offset });
         return {
           result: json({ today: deps.agentItems.today(), ...page(result.items.map(agentItem), result.total, offset) }),
-          label: `${scope} gelesen (${result.items.length})`,
+          message: say('list_read', { ...scope, count: result.items.length }),
         };
       });
     },
@@ -363,13 +343,13 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
         annotations: readOnly,
       },
       ({ state, limit: size, cursor: next }) => {
-        const scope = state ? CHAT_STATE_PLURAL[state] : 'Chats';
-        return trace('list_chats', `${scope} lesen …`, () => {
+        const scope: Listing = { what: state ? `chats_${state}` : 'chats' };
+        return trace('list_chats', say('list_reading', scope), () => {
           const offset = cursorToOffset(next);
           const result = deps.chat.agentChats({ state, limit: size ?? 20, offset, hideTaskNotes });
           return {
             result: json({ notice: CHAT_NOTE, ...page(result.items, result.total, offset) }),
-            label: `${scope} gelesen (${result.items.length})`,
+            message: say('list_read', { ...scope, count: result.items.length }),
           };
         });
       },
@@ -384,19 +364,19 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
         annotations: readOnly,
       },
       ({ id, limit: size, cursor: next }) =>
-        trace('get_chat', `Chat #${id} lesen …`, () => {
+        trace('get_chat', say('item_reading', { item: 'chat', id }), () => {
           const offset = cursorToOffset(next);
           const found = deps.chat.agentChat(id, { limit: size ?? 20, offset, hideTaskNotes });
           if (!found) {
             return {
               result: { isError: true, content: [{ type: 'text' as const, text: `Chat ${id} not found` }] },
-              label: `Chat #${id} nicht gefunden`,
+              message: say('item_missing', { item: 'chat', id }),
               error: true,
             };
           }
           return {
             result: json({ notice: CHAT_NOTE, chat: found.chat, messages: page(found.items, found.total, offset) }),
-            label: `Chat «${cut(found.chat.title, 45)}» gelesen`,
+            message: say('item_read', { item: 'chat', title: cut(found.chat.title, 45) }),
           };
         }),
     );
@@ -414,11 +394,11 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       },
       ({ query, limit: size }) => {
         const q = cut(query, 40);
-        return trace('search_chats', `Suche in Chats nach «${q}» …`, () => {
+        return trace('search_chats', say('searching_chats', { query: q }), () => {
           const result = deps.chat.searchAgentChats(query, { limit: size ?? 10, hideTaskNotes });
           return {
             result: json({ notice: CHAT_NOTE, ...result }),
-            label: `Suche in Chats nach «${q}» (${result.total} Treffer)`,
+            message: say('searched_chats', { query: q, hits: result.total }),
           };
         });
       },
@@ -465,13 +445,12 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .describe('Calendar date YYYY-MM-DD');
     /** Runs a write; refusals reach the agent as an actionable error and the trace as «… (Liste voll)». */
-    const attempt = <T>(failLabel: string, run: () => { result: T; label: string }) => {
+    const attempt = <T>(refused: (reason: Refusal) => Message, run: () => { result: T; message: Message }) => {
       try {
         return run();
       } catch (error) {
         if (!(error instanceof AgentItemError)) throw error;
-        const refusal = AGENT_ITEM_REFUSALS[error.reason];
-        return { result: refuse(refusal.agent), label: `${failLabel} (${refusal.label})`, error: true };
+        return { result: refuse(AGENT_ITEM_REFUSALS[error.reason]), message: refused(error.reason), error: true };
       }
     };
 
@@ -495,12 +474,12 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       },
       ({ title, note, followUpDate }) => {
         const t = cut(title, 45);
-        return trace('add_agent_item', `Merkt sich «${t}» …`, () =>
-          attempt(`«${t}» nicht gemerkt`, () => {
+        return trace('add_agent_item', say('noting', { title: t }), () =>
+          attempt((reason) => say('not_noted', { title: t, reason }), () => {
             const item = deps.agentItems.add({ title, note, followUpDate }, deps.chat.soleActiveThreadId());
             return {
               result: json({ item: agentItem(item), remainingToday: deps.agentItems.remainingToday().items }),
-              label: `Merkt sich «${t}»`,
+              message: say('noted', { title: t }),
             };
           }),
         );
@@ -522,10 +501,10 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
         annotations: { ...write, idempotentHint: true },
       },
       ({ id, title, note, followUpDate }) =>
-        trace('update_agent_item', `Eintrag #${id} ändern …`, () =>
-          attempt(`Eintrag #${id} nicht geändert`, () => {
+        trace('update_agent_item', say('note_changing', { id }), () =>
+          attempt((reason) => say('note_not_changed', { id, reason }), () => {
             const item = deps.agentItems.update(id, { title, note, followUpDate });
-            return { result: json({ item: agentItem(item) }), label: `Eintrag «${cut(item.title, 45)}» geändert` };
+            return { result: json({ item: agentItem(item) }), message: say('note_changed', { title: cut(item.title, 45) }) };
           }),
         ),
     );
@@ -544,12 +523,12 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
         annotations: write,
       },
       ({ id, status, reason }) =>
-        trace('close_agent_item', `Eintrag #${id} abschliessen …`, () =>
-          attempt(`Eintrag #${id} nicht abgeschlossen`, () => {
+        trace('close_agent_item', say('note_closing', { id }), () =>
+          attempt((reason) => say('note_not_closed', { id, reason }), () => {
             const item = deps.agentItems.close(id, status, reason);
             return {
               result: json({ item: agentItem(item) }),
-              label: `Eintrag «${cut(item.title, 45)}» ${status === 'done' ? 'erledigt' : 'verworfen'}`,
+              message: say('note_closed', { title: cut(item.title, 45), status }),
             };
           }),
         ),
@@ -575,8 +554,8 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
       },
       ({ title, note, dueDate, category }) => {
         const t = cut(title, 45);
-        return trace('create_task', `Aufgabe «${t}» anlegen …`, () =>
-          attempt(`Aufgabe «${t}» nicht angelegt`, () => {
+        return trace('create_task', say('task_creating', { title: t }), () =>
+          attempt((reason) => say('task_not_created', { title: t, reason }), () => {
             const created = deps.agentItems.createTask({
               title: title.trim(),
               note: note?.trim() || null,
@@ -585,7 +564,7 @@ export function buildMcpServer(deps: McpDeps, canPost = false): McpServer {
             });
             return {
               result: json({ task: task(created), remainingToday: deps.agentItems.remainingToday().tasks }),
-              label: `Aufgabe «${t}» angelegt`,
+              message: say('task_created', { title: t }),
             };
           }),
         );

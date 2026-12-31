@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AppSettings, AppSettingsPatch } from '../lib/api';
+  import { tr } from '../lib/i18n/index.svelte';
 
   /** Address and API key of another app under «Mehr → Verbundene Apps». */
   let {
@@ -23,7 +24,7 @@
     load: () => Promise<AppSettings>;
     update: (patch: AppSettingsPatch) => Promise<AppSettings>;
     /** Tests the connection and says what was found. */
-    check: (url: string, key?: string) => Promise<string>;
+    check: (url: string, key?: string) => Promise<() => string>;
   } = $props();
 
   let settings = $state<AppSettings>({ enabled: false, url: null, hasKey: false });
@@ -33,8 +34,9 @@
   /** The stored key belongs to the stored address and is dropped with it. */
   const moves = $derived(settings.hasKey && url.trim().replace(/\/+$/, '') !== settings.url);
   let busy = $state(false);
-  let message = $state('');
-  let error = $state('');
+  /** Functions, so they follow the language. */
+  let message = $state<() => string>();
+  let error = $state<() => string>();
 
   $effect(() => {
     load().then(
@@ -47,15 +49,15 @@
     );
   });
 
-  async function run(action: () => Promise<string>) {
+  async function run(action: () => Promise<() => string>) {
     if (busy) return;
     busy = true;
-    message = '';
-    error = '';
+    message = undefined;
+    error = undefined;
     try {
       message = await action();
     } catch (e) {
-      error = (e as Error).message;
+      error = () => (e as Error).message;
     } finally {
       busy = false;
     }
@@ -67,8 +69,8 @@
       settings = await update(address ? { url: address, enabled, key: key.trim() || undefined } : { url: null, enabled: false });
       url = settings.url ?? '';
       key = '';
-      if (!settings.url) return `${name} ist getrennt.`;
-      return settings.enabled ? `Gespeichert. ${enabledMessage}` : `${name} ist ausgeschaltet.`;
+      if (!settings.url) return () => tr.apps.disconnected(name);
+      return enabled ? () => tr.apps.saved(enabledMessage) : () => tr.apps.turnedOff(name);
     });
   }
 
@@ -76,7 +78,7 @@
     return run(async () => {
       settings = await update({ key: null });
       key = '';
-      return 'Schlüssel entfernt.';
+      return () => tr.apps.keyRemoved;
     });
   }
 </script>
@@ -84,8 +86,8 @@
 <p class="title">{name}</p>
 <p class="meta">{description}</p>
 <div class="segments" role="group" aria-label={name}>
-  <button type="button" disabled={busy} aria-pressed={settings.enabled} onclick={() => save(true)}>An</button>
-  <button type="button" disabled={busy} aria-pressed={!settings.enabled} onclick={() => save(false)}>Aus</button>
+  <button type="button" disabled={busy} aria-pressed={settings.enabled} onclick={() => save(true)}>{tr.common.on}</button>
+  <button type="button" disabled={busy} aria-pressed={!settings.enabled} onclick={() => save(false)}>{tr.common.off}</button>
 </div>
 <form
   onsubmit={(e) => {
@@ -94,9 +96,9 @@
   }}
 >
   <label class="field">
-    Adresse von {name}
+    {tr.apps.addressOf(name)}
     <input class="input" type="url" bind:value={url} {placeholder} autocapitalize="off" autocomplete="off" spellcheck="false" />
-    <span class="meta">Die Adresse, unter der du {name} im Browser öffnest, ohne «/api».</span>
+    <span class="meta">{tr.apps.addressHint(name)}</span>
   </label>
   <label class="field key">
     {keyLabel}
@@ -104,7 +106,7 @@
       class="input"
       type="password"
       bind:value={key}
-      placeholder={settings.hasKey && !moves ? 'Hinterlegt' : ''}
+      placeholder={settings.hasKey && !moves ? tr.apps.keyStored : ''}
       maxlength="500"
       autocapitalize="off"
       autocomplete="off"
@@ -112,26 +114,26 @@
     />
     <span class="meta">
       {#if moves}
-        Der hinterlegte Schlüssel gilt nur für die bisherige Adresse und wird beim Speichern entfernt.
+        {tr.apps.keyMoves}
       {:else if settings.hasKey}
-        Zum Ersetzen einen neuen eintragen.
+        {tr.apps.keyReplace}
       {:else}
         {keyHint}
       {/if}
     </span>
   </label>
   {#if settings.hasKey && !moves}
-    <button class="text-action danger" type="button" disabled={busy} onclick={removeKey}>Schlüssel entfernen</button>
+    <button class="text-action danger" type="button" disabled={busy} onclick={removeKey}>{tr.apps.removeKey}</button>
   {/if}
   <div class="actions">
     <button class="button" type="button" disabled={busy || !url.trim()} onclick={() => run(() => check(url.trim(), key.trim() || undefined))}>
-      Verbindung prüfen
+      {tr.apps.check}
     </button>
-    <button class="button primary" type="submit" disabled={busy}>Speichern</button>
+    <button class="button primary" type="submit" disabled={busy}>{tr.common.save}</button>
   </div>
 </form>
-{#if message}<p class="status" role="status">{message}</p>{/if}
-{#if error}<p class="notice error" role="alert">{error}</p>{/if}
+{#if message}<p class="status" role="status">{message()}</p>{/if}
+{#if error}<p class="notice error" role="alert">{error()}</p>{/if}
 
 <style>
   .meta,

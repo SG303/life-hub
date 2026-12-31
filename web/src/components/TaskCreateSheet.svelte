@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, type Task, type TaskPatch } from '../lib/api';
+  import { tr } from '../lib/i18n/index.svelte';
   import DueField from './DueField.svelte';
   import Sheet from './Sheet.svelte';
 
@@ -68,21 +69,21 @@
   }
 </script>
 
-<Sheet bind:open title="Neue Aufgabe">
-  <form class="form" onsubmit={submit} aria-label="Neue Aufgabe">
+<Sheet bind:open title={tr.tasks.add}>
+  <form class="form" onsubmit={submit} aria-label={tr.tasks.add}>
     <label class="field">
-      Titel
+      {tr.common.title}
       <!-- svelte-ignore a11y_autofocus -->
       <input class="input" bind:value={draft.title} required maxlength="200" autocomplete="off" name="title" autofocus />
     </label>
     <DueField bind:value={draft.dueDate} />
-    <label class="field">Liste<input class="input" bind:value={draft.category} maxlength="60" list="new-task-categories" name="category" /></label>
-    <label class="field">Notiz (optional)<textarea class="input" bind:value={draft.note} maxlength="4000" name="note"></textarea></label>
+    <label class="field">{tr.common.list}<input class="input" bind:value={draft.category} maxlength="60" list="new-task-categories" name="category" /></label>
+    <label class="field">{tr.tasks.noteOptional}<textarea class="input" bind:value={draft.note} maxlength="4000" name="note"></textarea></label>
     <datalist id="new-task-categories">
       {#each categories as c (c)}<option value={c}></option>{/each}
     </datalist>
     {#if createError}<p class="notice error" role="alert">{createError}</p>{/if}
-    <button class="button primary" type="submit" disabled={saving}>Hinzufügen</button>
+    <button class="button primary" type="submit" disabled={saving}>{tr.tasks.submit}</button>
   </form>
 </Sheet>
 

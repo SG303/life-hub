@@ -1,12 +1,13 @@
+import { say, type Field } from '../../core/messages.js';
 import { HttpError, input, reply, Router, type ApiRequest, type Session } from '../../core/http.js';
 import { KEY_LIMITS, type ApiKeyService, type KeyAccess } from './keys.js';
 import { clearedSessionCookie, sessionCookie } from './cookie.js';
 import { notSignedIn, type AuthService } from './service.js';
 
 /** Unlike `input.string`: a password is taken as typed, never trimmed, and never too long to be compared. */
-function secret(value: unknown, field: string): string {
-  if (typeof value !== 'string' || value === '') throw new HttpError(400, 'invalid_field', `Feld «${field}» fehlt.`);
-  if (value.length > 1000) throw new HttpError(400, 'invalid_field', `Feld «${field}» ist zu lang.`);
+function secret(value: unknown, field: Field): string {
+  if (typeof value !== 'string' || value === '') throw new HttpError(400, 'invalid_field', say('field_missing', { field }));
+  if (value.length > 1000) throw new HttpError(400, 'invalid_field', say('field_too_long', { field }));
   return value;
 }
 
@@ -18,7 +19,7 @@ function sessionOf(req: ApiRequest): Session {
 
 function keyAccess(value: unknown): KeyAccess {
   if (value === undefined) return 'read';
-  if (value !== 'read' && value !== 'write') throw new HttpError(400, 'invalid_field', 'Feld «Zugriff» ist ungültig.');
+  if (value !== 'read' && value !== 'write') throw new HttpError(400, 'invalid_field', say('field_invalid', { field: 'access' }));
   return value;
 }
 
@@ -34,17 +35,17 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
     .post('/setup', async (req) => {
       const data = input.object(req.body);
       const token = await auth.setup(req.client, {
-        code: input.string(data.code, 'Einrichtungscode', 100, true)!,
-        username: input.string(data.username, 'Benutzername', 200, true)!,
-        password: secret(data.password, 'Passwort'),
+        code: input.string(data.code, 'setupCode', 100, true)!,
+        username: input.string(data.username, 'username', 200, true)!,
+        password: secret(data.password, 'password'),
       });
       return signedIn(req, 201, token);
     }, 'sign-in')
     .post('/login', async (req) => {
       const data = input.object(req.body);
       const token = await auth.login(req.client, {
-        username: input.string(data.username, 'Benutzername', 200, true)!,
-        password: secret(data.password, 'Passwort'),
+        username: input.string(data.username, 'username', 200, true)!,
+        password: secret(data.password, 'password'),
       });
       return signedIn(req, 200, token);
     }, 'sign-in')
@@ -60,8 +61,8 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
       const session = sessionOf(req);
       const data = input.object(req.body);
       await auth.changePassword(req.client, session, {
-        current: secret(data.current, 'Bisheriges Passwort'),
-        password: secret(data.password, 'Neues Passwort'),
+        current: secret(data.current, 'currentPassword'),
+        password: secret(data.password, 'newPassword'),
       });
       return auth.info(session);
     })
@@ -78,9 +79,9 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService): Router {
       return reply(
         201,
         keys.create(session, {
-          name: input.string(data.name, 'Name', KEY_LIMITS.name, true)!,
+          name: input.string(data.name, 'name', KEY_LIMITS.name, true)!,
           access: keyAccess(data.access),
-          device: input.boolean(data.device, 'Gerät') ?? false,
+          device: input.boolean(data.device, 'device') ?? false,
         }),
       );
     })

@@ -2,6 +2,7 @@
   import { api, type BookmarkExpiryDays, type FeedItem, type ItemStatePatch } from '../lib/api';
   import type { FeedLayout } from '../lib/feedLayout';
   import { ago } from '../lib/format';
+  import { tr } from '../lib/i18n/index.svelte';
   import { linkFor } from '../lib/linkApps.svelte';
   import { askAgent } from '../lib/router.svelte';
   import Icon from './Icon.svelte';
@@ -93,7 +94,7 @@
 {/snippet}
 
 {#snippet more()}
-  <button class="icon-button" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {item.title}">
+  <button class="icon-button" type="button" onclick={() => (menuOpen = true)} aria-label={tr.common.actionsFor(item.title)}>
     <Icon name="more" size={20} />
   </button>
 {/snippet}
@@ -103,7 +104,7 @@
     {#if showImage}{@render picture()}{/if}
     <div class="meta-line">
       <p class="meta">
-        {#if expired}<span class="expired-note">Abgelaufen</span>{/if}{expired ? ', ' : ''}{item.sourceTitle}, {ago(item.publishedAt ?? item.fetchedAt)}
+        {#if expired}<span class="expired-note">{tr.feeds.expired}</span>{/if}{expired ? ', ' : ''}{item.sourceTitle}, {ago(item.publishedAt ?? item.fetchedAt)}
       </p>
       {#if variant === 'row'}{@render more()}{/if}
     </div>
@@ -127,25 +128,25 @@
       <button
         class="text-action"
         type="button"
-        title={defaultExpiryDays ? `Um ${defaultExpiryDays} Tage verlängern` : 'Dauerhaft behalten'}
+        title={defaultExpiryDays ? tr.feeds.extendBy(defaultExpiryDays) : tr.feeds.keep}
         onclick={() => update({ bookmarkExpiry: 'extend' })}
       >
-        Verlängern
+        {tr.feeds.extend}
       </button>
-      <button class="text-action" type="button" onclick={() => update({ bookmarkExpiry: 'permanent' })}>Dauerhaft</button>
+      <button class="text-action" type="button" onclick={() => update({ bookmarkExpiry: 'permanent' })}>{tr.feeds.permanent}</button>
       <button
         class="text-action"
         type="button"
         onclick={() => (onrelease ? onrelease(item) : void update({ bookmarked: false, read: true }))}
       >
-        Loslassen
+        {tr.feeds.release}
       </button>
     </div>
   {/if}
   {#if variant !== 'row'}
     <div class="actions">
       {#if !expired}
-        <button class="icon-button" type="button" aria-label="Merken" aria-pressed={item.bookmarked} onclick={toggleBookmark}>
+        <button class="icon-button" type="button" aria-label={tr.feeds.bookmark} aria-pressed={item.bookmarked} onclick={toggleBookmark}>
           <Icon name="bookmark" size={20} filled={item.bookmarked} />
         </button>
       {/if}
@@ -153,15 +154,15 @@
         <button
           class="icon-button"
           type="button"
-          aria-label="Dauerhaft"
-          title="Dauerhaft behalten"
+          aria-label={tr.feeds.permanent}
+          title={tr.feeds.keep}
           aria-pressed={item.bookmarkExpiresAt === null}
           onclick={() => update({ bookmarkExpiry: item.bookmarkExpiresAt === null ? 'extend' : 'permanent' })}
         >
           <Icon name="pin" size={20} />
         </button>
       {/if}
-      <button class="icon-button" type="button" aria-label="Agent fragen" onclick={() => askAgent('feed_item', item.id)}>
+      <button class="icon-button" type="button" aria-label={tr.common.askAgent} onclick={() => askAgent('feed_item', item.id)}>
         <Icon name="chat" size={20} />
       </button>
       {@render more()}
@@ -172,21 +173,21 @@
       {#if variant === 'row'}
         <li>
           <button type="button" aria-pressed={item.bookmarked} onclick={() => fromMenu(toggleBookmark)}>
-            <Icon name="bookmark" filled={item.bookmarked} />Merken
+            <Icon name="bookmark" filled={item.bookmarked} />{tr.feeds.bookmark}
           </button>
         </li>
         <li>
-          <button type="button" onclick={() => fromMenu(() => askAgent('feed_item', item.id))}><Icon name="chat" />Agent fragen</button>
+          <button type="button" onclick={() => fromMenu(() => askAgent('feed_item', item.id))}><Icon name="chat" />{tr.common.askAgent}</button>
         </li>
       {/if}
       <li>
         <button type="button" onclick={() => fromMenu(() => void update({ read: !item.read }))}>
-          <Icon name="read" />{item.read ? 'Als ungelesen markieren' : 'Als gelesen markieren'}
+          <Icon name="read" />{item.read ? tr.feeds.markUnread : tr.feeds.markRead}
         </button>
       </li>
       {#if ontask}
         <li>
-          <button type="button" onclick={() => fromMenu(() => ontask(item))}><Icon name="tasks" />Als Aufgabe erfassen</button>
+          <button type="button" onclick={() => fromMenu(() => ontask(item))}><Icon name="tasks" />{tr.feeds.toTask}</button>
         </li>
       {/if}
     </ul>
@@ -200,13 +201,13 @@
   open={swipeOpen}
   onopen={onswipeopen}
   right={{
-    label: item.read ? 'Ungelesen' : 'Gelesen',
+    label: item.read ? tr.feeds.unread : tr.feeds.read,
     icon: 'read',
     onclick: () => (onswiperight ? onswiperight(item) : void update({ read: !item.read })),
   }}
   left={[
     {
-      label: 'Merken',
+      label: tr.feeds.bookmark,
       icon: 'bookmark',
       tone: 'neutral',
       pressed: item.bookmarked,
@@ -216,7 +217,7 @@
     ...(ontask
       ? [
           {
-            label: 'Aufgabe',
+            label: tr.common.task,
             icon: 'tasks',
             tone: 'accent' as const,
             onclick: () => ontask(item),

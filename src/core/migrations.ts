@@ -343,4 +343,13 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    // Code and values (JSON) next to stored German texts, so other languages can show them. Rows from
+    // before stay without and are shown in German.
+    version: 15,
+    sql: `
+      ALTER TABLE chat_messages ADD COLUMN detail TEXT;
+      ALTER TABLE feed_sources ADD COLUMN last_error_detail TEXT;
+    `,
+  },
 ];

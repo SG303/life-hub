@@ -2,6 +2,7 @@
   import { api, type Task } from '../lib/api';
   import { addDays, nextMonday } from '../lib/dates';
   import { isOverdue, taskMeta } from '../lib/format';
+  import { tr } from '../lib/i18n/index.svelte';
   import { askAgent } from '../lib/router.svelte';
   import DueField from './DueField.svelte';
   import Icon from './Icon.svelte';
@@ -55,9 +56,9 @@
     !onpostpone || task.done
       ? []
       : [
-          { label: 'Morgen', menuLabel: 'Auf morgen verschieben', date: tomorrow },
+          { label: tr.tasks.tomorrow, menuLabel: tr.tasks.toTomorrow, date: tomorrow },
           // On a Sunday tomorrow already is next week.
-          ...(nextWeek === tomorrow ? [] : [{ label: 'Nächste Woche', menuLabel: 'Auf nächste Woche verschieben', date: nextWeek }]),
+          ...(nextWeek === tomorrow ? [] : [{ label: tr.tasks.nextWeek, menuLabel: tr.tasks.toNextWeek, date: nextWeek }]),
         ].filter((choice) => choice.date !== task.dueDate),
   );
 
@@ -104,19 +105,19 @@
       onchange={() => (ontoggle ? ontoggle(task) : void run(() => api.updateTask(task.id, { done: !task.done })))}
     />
     <span class="ring" aria-hidden="true"><Icon name="check" size={16} /></span>
-    <span class="visually-hidden">{task.done ? 'Als offen markieren' : 'Als erledigt markieren'}: {task.title}</span>
+    <span class="visually-hidden">{task.done ? tr.tasks.markOpen(task.title) : tr.tasks.markDone(task.title)}</span>
   </label>
 
   <div class="body">
     {#if editing}
       <form class="edit" onsubmit={save}>
-        <label class="field">Titel<input class="input" bind:value={draft.title} required maxlength="200" /></label>
+        <label class="field">{tr.common.title}<input class="input" bind:value={draft.title} required maxlength="200" /></label>
         <DueField bind:value={draft.dueDate} />
-        <label class="field">Liste<input class="input" bind:value={draft.category} maxlength="60" list="task-categories" /></label>
-        <label class="field">Notiz<textarea class="input" bind:value={draft.note} maxlength="4000"></textarea></label>
+        <label class="field">{tr.common.list}<input class="input" bind:value={draft.category} maxlength="60" list="task-categories" /></label>
+        <label class="field">{tr.tasks.note}<textarea class="input" bind:value={draft.note} maxlength="4000"></textarea></label>
         <div class="toolbar">
-          <button class="button primary" type="submit">Speichern</button>
-          <button class="button quiet" type="button" onclick={() => (editing = false)}>Abbrechen</button>
+          <button class="button primary" type="submit">{tr.common.save}</button>
+          <button class="button quiet" type="button" onclick={() => (editing = false)}>{tr.common.cancel}</button>
         </div>
         <datalist id="task-categories">
           {#each categories as category (category)}<option value={category}></option>{/each}
@@ -134,27 +135,27 @@
 
   {#if confirmDelete}
     <div class="actions">
-      <span class="confirm">Aufgabe löschen?</span>
-      <button class="button danger" type="button" onclick={() => run(() => api.deleteTask(task.id))}>Löschen</button>
-      <button class="button quiet" type="button" bind:this={cancelDelete} onclick={() => (confirmDelete = false)}>Abbrechen</button>
+      <span class="confirm">{tr.tasks.deleteAsk}</span>
+      <button class="button danger" type="button" onclick={() => run(() => api.deleteTask(task.id))}>{tr.common.delete}</button>
+      <button class="button quiet" type="button" bind:this={cancelDelete} onclick={() => (confirmDelete = false)}>{tr.common.cancel}</button>
     </div>
   {:else if !editing && !compact}
-    <button class="icon-button menu" type="button" onclick={() => (menuOpen = true)} aria-label="Aktionen: {task.title}">
+    <button class="icon-button menu" type="button" onclick={() => (menuOpen = true)} aria-label={tr.common.actionsFor(task.title)}>
       <Icon name="more" size={20} />
     </button>
     <Sheet bind:open={menuOpen} title={task.title}>
       <ul class="menu-list">
-        {#each postponeTo as choice (choice.label)}
+        {#each postponeTo as choice (choice.date)}
           <li>
             <button type="button" onclick={() => fromMenu(() => onpostpone?.(task, choice.date))}><Icon name="clock" />{choice.menuLabel}</button>
           </li>
         {/each}
         <li>
-          <button type="button" onclick={() => fromMenu(() => askAgent('task', task.id))}><Icon name="chat" />Agent fragen</button>
+          <button type="button" onclick={() => fromMenu(() => askAgent('task', task.id))}><Icon name="chat" />{tr.common.askAgent}</button>
         </li>
-        <li><button type="button" onclick={() => fromMenu(startEdit)}><Icon name="edit" />Bearbeiten</button></li>
+        <li><button type="button" onclick={() => fromMenu(startEdit)}><Icon name="edit" />{tr.common.edit}</button></li>
         <li>
-          <button class="danger" type="button" onclick={() => fromMenu(() => (confirmDelete = true))}><Icon name="trash" />Löschen</button>
+          <button class="danger" type="button" onclick={() => fromMenu(() => (confirmDelete = true))}><Icon name="trash" />{tr.common.delete}</button>
         </li>
       </ul>
     </Sheet>
@@ -167,7 +168,7 @@
   open={swipeOpen}
   onopen={onswipeopen}
   right={{
-    label: task.done ? 'Öffnen' : 'Erledigt',
+    label: task.done ? tr.tasks.reopen : tr.tasks.done,
     icon: task.done ? 'undo' : 'check',
     onclick: () =>
       onswiperight
@@ -179,8 +180,8 @@
   left={compact
     ? postponeTo.map((choice) => ({ label: choice.label, icon: 'clock', tone: 'neutral', onclick: () => onpostpone?.(task, choice.date) }))
     : [
-        { label: 'Bearbeiten', icon: 'edit', tone: 'neutral', onclick: startEdit },
-        { label: 'Löschen', icon: 'trash', tone: 'danger', onclick: () => (confirmDelete = true) },
+        { label: tr.common.edit, icon: 'edit', tone: 'neutral', onclick: startEdit },
+        { label: tr.common.delete, icon: 'trash', tone: 'danger', onclick: () => (confirmDelete = true) },
       ]}
 >
   <div class={['task', { done: task.done, overdue }]}>

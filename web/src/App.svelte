@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import Icon from './components/Icon.svelte';
   import { refreshFeedsOnOpen } from './lib/feedRefresh.svelte';
+  import { tr } from './lib/i18n/index.svelte';
   import { NAV, router } from './lib/router.svelte';
   import { session } from './lib/session.svelte';
   import { refreshUnreadChats, unreadChats } from './lib/unreadChats.svelte';
@@ -16,7 +17,7 @@
   const chatOpen = $derived(current.path === '/chat' && ['thread', 'kontext', 'neu'].some((key) => router.params.has(key)));
 
   $effect(() => {
-    document.title = current.path === '/' ? 'Life Hub' : `${current.label} – Life Hub`;
+    document.title = current.path === '/' ? 'Life Hub' : `${tr.nav[current.icon]} – Life Hub`;
   });
 
   // Chats the agent started: counted on every view change and when the app comes back to the foreground.
@@ -94,7 +95,7 @@
   }
 </script>
 
-<a class="skip" href="#inhalt">Zum Inhalt springen</a>
+<a class="skip" href="#inhalt">{tr.nav.skip}</a>
 
 <main id="inhalt" tabindex="-1" class={{ narrow: current.path !== '/' && current.path !== '/chat' }}>
   {#if current.path === '/'}
@@ -111,7 +112,7 @@
 </main>
 
 <!-- The dock is attached to the bottom edge; Chat sits in the middle and opens a new chat on a long press. -->
-<nav class={['dock', { 'chat-open': chatOpen }]} aria-label="Hauptnavigation">
+<nav class={['dock', { 'chat-open': chatOpen }]} aria-label={tr.nav.label}>
   {#each NAV as entry (entry.path)}
     <a
       href={entry.path}
@@ -133,12 +134,12 @@
           <span class="unread" aria-hidden="true" data-testid="chat-unread">{unreadChats.count}</span>
         {/if}
       </span>
-      {entry.label}
+      {tr.nav[entry.icon]}
     </a>
   {/each}
   {#if unreadChats.count > 0}
     <span id="chat-unread-label" class="visually-hidden">
-      {unreadChats.count === 1 ? '1 neuer Chat vom Agenten' : `${unreadChats.count} neue Chats vom Agenten`}
+      {tr.nav.newChats(unreadChats.count)}
     </span>
   {/if}
 </nav>
