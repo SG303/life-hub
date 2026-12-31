@@ -39,7 +39,7 @@ Requirements: Docker with Compose, a host in your private network (LAN/Tailscale
 
 ```sh
 cp .env.example .env
-# edit .env: LIFE_HUB_VERSION (latest release, the example value is old), ALLOWED_HOSTS, AGENT_*, and a token: openssl rand -hex 32 -> MCP_AUTH_TOKEN
+# edit .env: LIFE_HUB_VERSION (latest release), ALLOWED_HOSTS, AGENT_*, and a token: openssl rand -hex 32 -> MCP_AUTH_TOKEN
 docker compose pull
 docker compose up -d
 ```
