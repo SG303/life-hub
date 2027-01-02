@@ -5,16 +5,18 @@ import { log } from '../../core/log.js';
 import { say } from '../../core/messages.js';
 import { Attempts } from './attempts.js';
 import { hashPassword, PASSWORD_LIMITS, verifyPassword } from './password.js';
+import type { Identity } from './oidc.js';
 import { normalizeSetupCode, SetupCode } from './setupCode.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A session ends after this long without use. */
 export const SESSION_DAYS = 90;
 
+/** `centralSignIn` is there only when the central sign-in is set up and the browser uses `APP_URL`. */
 export type SessionInfo =
   | { state: 'setup' }
-  | { state: 'signed_out' }
-  | { state: 'signed_in'; username: string; otherSessions: number };
+  | { state: 'signed_out'; centralSignIn?: 'available' }
+  | { state: 'signed_in'; username: string; otherSessions: number; centralSignIn?: 'linked' | 'unlinked' };
 
 interface UserRow {
   id: number;
@@ -159,6 +161,40 @@ export class AuthService {
       this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
     });
     return { username: user.username, password };
+  }
+
+  /** Returns the token of a new session if the account is connected to exactly this identity. */
+  loginWith({ issuer, subject }: Identity): string | undefined {
+    return transaction(this.db, () => {
+      const link = this.db.prepare('SELECT user_id FROM oidc_links WHERE issuer = ? AND subject = ?').get(issuer, subject) as
+        | { user_id: number }
+        | undefined;
+      if (!link) return undefined;
+      this.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(new Date().toISOString(), link.user_id);
+      return this.createSession(link.user_id);
+    });
+  }
+
+  /** Connects the account to an identity, unless the session that asked for it has ended meanwhile. */
+  link(session: Session, { issuer, subject }: Identity): boolean {
+    return transaction(this.db, () => {
+      if (!this.isActive(session)) return false;
+      this.db
+        .prepare('INSERT OR REPLACE INTO oidc_links (user_id, issuer, subject, created_at) VALUES (?, ?, ?, ?)')
+        .run(session.userId, issuer, subject, new Date().toISOString());
+      log.info('central sign-in connected');
+      return true;
+    });
+  }
+
+  /** The service whose identity the account is connected to. */
+  linkedIssuer(userId: number): string | undefined {
+    return (this.db.prepare('SELECT issuer FROM oidc_links WHERE user_id = ?').get(userId) as { issuer: string } | undefined)?.issuer;
+  }
+
+  unlink(session: Session): void {
+    this.db.prepare('DELETE FROM oidc_links WHERE user_id = ?').run(session.userId);
+    log.info('central sign-in disconnected');
   }
 
   /** The session of a cookie token. Using it extends it, at most once a day to avoid constant writes. */

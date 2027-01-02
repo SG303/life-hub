@@ -95,9 +95,9 @@
     api.agentStatus().then((s) => (agent = s), () => undefined);
   });
 
-  // `?scio` and `?batzen` from Heute: to that app, once the sources above it have their height.
+  // `?oidc` from the central sign-in to the account, `?scio` and `?batzen` from Heute to that app, once the sources above it have their height.
   $effect(() => {
-    const target = router.params.has('scio') ? 'h-apps' : router.params.has('batzen') ? 'app-batzen' : undefined;
+    const target = router.params.has('oidc') ? 'h-account' : router.params.has('scio') ? 'h-apps' : router.params.has('batzen') ? 'app-batzen' : undefined;
     if (!loaded || !target) return;
     void tick().then(() => {
       document.getElementById(target)?.scrollIntoView({ block: 'start' });

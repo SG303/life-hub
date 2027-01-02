@@ -352,4 +352,17 @@ export const migrations: Migration[] = [
       ALTER TABLE feed_sources ADD COLUMN last_error_detail TEXT;
     `,
   },
+  {
+    // The identity at the central sign-in service (OpenID Connect) that the account is connected to.
+    version: 16,
+    sql: `
+      CREATE TABLE oidc_links (
+        user_id INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+        -- \`iss\` and \`sub\` of the ID token.
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
