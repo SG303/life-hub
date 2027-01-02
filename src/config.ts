@@ -40,7 +40,8 @@ export interface AgentConfig {
 }
 
 export interface OidcConfig {
-  issuer: URL;
+  /** Exactly as the service names itself (`iss`); never normalized, so every comparison gives the same answer. */
+  issuer: string;
   clientId: string;
   clientSecret: string;
   /** Address of Life Hub in the browser, only scheme, host and port. */
@@ -109,7 +110,7 @@ function oidc(env: Env): OidcConfig | undefined {
   if (!service || !safe || service.username || service.password || service.search || service.hash || service.pathname.includes('/.well-known/')) {
     throw new Error('OIDC_ISSUER must be the https address of the service, without /.well-known/… (http only on this machine)');
   }
-  return { issuer: service, clientId, clientSecret, appUrl: app.origin };
+  return { issuer, clientId, clientSecret, appUrl: app.origin };
 }
 
 export function loadConfig(env: Env = process.env): Config {

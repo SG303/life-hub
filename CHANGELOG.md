@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Optional central sign-in with OpenID Connect, for example Pocket ID with passkeys, as a second way next to the password. It is off until `APP_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` are all set; with only some of them Life Hub does not start. Connect it while signed in under **Mehr → Konto**, and disconnect it there. The password keeps working, also while the service is down. See “Central sign-in” in the README.
+- Optional central sign-in with OpenID Connect, for example Pocket ID with passkeys, as a second way next to the password. It is off until `APP_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` are all set; with only some of them Life Hub does not start. Connect it with your password under **Mehr → Konto**, and disconnect it there; resetting the password on the server disconnects it, too. The password keeps working, also while the service is down. See “Central sign-in” in the README.
 
 ### Changed
 

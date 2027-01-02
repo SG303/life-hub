@@ -134,6 +134,7 @@ const english: Messages = {
   too_many_attempts: ({ seconds }) => `Too many failed attempts. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
   too_many_keys: ({ count }) => `There are already ${count} keys. First revoke one you no longer need.`,
   oidc_unreachable: 'The central sign-in does not answer. Your password still works.',
+  oidc_already_linked: 'A central sign-in is already connected. Disconnect it first.',
   key_not_found: 'This key no longer exists.',
 
   task_not_found: 'Task not found.',

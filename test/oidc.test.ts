@@ -78,7 +78,7 @@ const sessions = () => (app.db.prepare('SELECT COUNT(*) AS n FROM sessions').get
 const links = () => app.db.prepare('SELECT user_id, issuer, subject FROM oidc_links').all();
 
 /** Begins a flow and returns the address of the provider and the cookie of the browser. */
-async function begin(kind: 'login' | 'link', as?: string, body?: unknown) {
+async function begin(kind: 'login' | 'link', as?: string, body: unknown = kind === 'link' ? { current: PASSWORD } : {}) {
   const res = await call('POST', `/api/v1/auth/oidc/${kind}`, { cookie: as, body });
   expect(res.status).toBe(200);
   return { url: res.body.url as string, flow: cookieNamed(res, 'life_hub_oidc')!, setCookie: res.cookies[0]! };
@@ -245,11 +245,54 @@ describe('connecting and signing in', () => {
     expect(app.db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });
   });
 
-  it('does not accept the same subject of another service', async () => {
+  it('does not accept the same subject of another service, which can be disconnected and replaced', async () => {
     await connect();
-    app.db.exec("UPDATE oidc_links SET issuer = 'https://old.example'");
-    expect(await session(cookie)).toMatchObject({ centralSignIn: 'unlinked' });
-    expect((await login()).location).toBe('/anmelden?oidc=not_linked');
+    for (const other of ['https://old.example', `${issuer}/`]) {
+      app.db.prepare('UPDATE oidc_links SET issuer = ?').run(other);
+      // What is shown and what signing in does agree, also for another spelling of the same address.
+      expect(await session(cookie), other).toMatchObject({ centralSignIn: 'linked_elsewhere' });
+      expect((await login()).location).toBe('/anmelden?oidc=not_linked');
+    }
+    expect((await call('POST', '/api/v1/auth/oidc/link', { cookie, body: { current: PASSWORD } })).body.error?.code).toBe('oidc_already_linked');
+    expect((await call('DELETE', '/api/v1/auth/oidc/link', { cookie })).body).toMatchObject({ centralSignIn: 'unlinked' });
+    expect((await connect()).location).toBe('/mehr?oidc=linked');
+    expect(cookieNamed(await login(), 'life_hub_session')).toBeDefined();
+  });
+
+  it('wants the issuer spelled as the service does, so display and sign-in never disagree', async () => {
+    await app.stop();
+    await start({ OIDC_ISSUER: `${issuer}/` });
+    expect((await call('POST', '/api/v1/auth/oidc/login')).status).toBe(503);
+    expect(output.join('')).toContain('"reason":"ISSUER_SPELLING"');
+  });
+
+  it('asks for the password before connecting, with the limits of changing it', async () => {
+    const link = (body: unknown) => call('POST', '/api/v1/auth/oidc/link', { cookie, body });
+    expect((await link({})).body.error?.code).toBe('invalid_field');
+    const results = await Promise.all(Array.from({ length: 7 }, () => link({ current: 'falsches Passwort' })));
+    expect(results.map((res) => res.body.error?.code).sort()).toEqual([...Array(2).fill('too_many_attempts'), ...Array(5).fill('wrong_password')]);
+    for (const res of results) expect([res.cookies, res.body.url]).toEqual([[], undefined]);
+    expect((await link({ current: PASSWORD })).status).toBe(429);
+    // One limit for both, so neither is a way around the other.
+    expect((await call('POST', '/api/v1/auth/password', { cookie, body: { current: PASSWORD, password: 'ein neues Passwort' } })).status).toBe(429);
+    expect(idp.requests).toEqual([]);
+  });
+
+  it('never replaces a connection, also not when two are on the way', async () => {
+    const first = await begin('link', cookie);
+    const second = await begin('link', cookie);
+    expect((await back(idp.answer(first.url), [first.flow, cookie])).location).toBe('/mehr?oidc=linked');
+    idp.behavior.subject = 'subject-2';
+    expect((await back(idp.answer(second.url), [second.flow, cookie])).location).toBe('/mehr?oidc=already_linked');
+    expect((await call('POST', '/api/v1/auth/oidc/link', { cookie, body: { current: PASSWORD } })).status).toBe(409);
+    expect(links()).toEqual([{ user_id: 1, issuer, subject: 'subject-1' }]);
+  });
+
+  it('stays connected after changing the password and signing out other devices', async () => {
+    await connect();
+    expect((await call('POST', '/api/v1/auth/password', { cookie, body: { current: PASSWORD, password: 'ein neues Passwort' } })).body).toMatchObject({ centralSignIn: 'linked' });
+    await call('DELETE', '/api/v1/auth/sessions/others', { cookie });
+    expect(cookieNamed(await login(), 'life_hub_session')).toBeDefined();
   });
 
   it('disconnects; signed-in devices and the password keep working', async () => {
@@ -264,14 +307,20 @@ describe('connecting and signing in', () => {
     expect((await call('POST', '/api/v1/auth/login', { body: { username: 'alex', password: PASSWORD } })).status).toBe(200);
   });
 
-  it('survives a restart and the password reset on the server', async () => {
+  it('survives a restart; the password reset on the server disconnects', async () => {
     await connect();
-    const { username, password } = (await new AuthService(app.db, config.dataDir).resetPassword())!;
+    await app.stop();
+    await start();
+    const { url, flow } = await begin('login');
+    const { username, password, unlinked } = (await new AuthService(app.db, config.dataDir).resetPassword())!;
+    expect(unlinked).toBe(true);
+    expect((await back(idp.answer(url), [flow])).location).toBe('/anmelden?oidc=not_linked');
+    expect(links()).toEqual([]);
     await app.stop();
     await start();
     expect(await session(cookie)).toEqual({ state: 'signed_out', centralSignIn: 'available' });
     expect((await call('POST', '/api/v1/auth/login', { body: { username, password } })).status).toBe(200);
-    expect(cookieNamed(await login(), 'life_hub_session')).toBeDefined();
+    expect((await new AuthService(app.db, config.dataDir).resetPassword())!.unlinked).toBe(false);
   });
 
   it('migration 16 keeps the account; 0.37.0 opens the database afterwards and the connection stays', async () => {
@@ -477,6 +526,17 @@ describe('when the service does not work', () => {
     expect((await login()).location).toBe('/anmelden?oidc=failed');
     expect(output.join('')).toContain('"reason":"invalid_client"');
     await passwordWorks();
+  });
+
+  it('logs only known codes, never a word the service chose', async () => {
+    for (const [error, reason] of [['server_error', 'server_error'], ['private_word_of_the_service', 'OAUTH_AUTHORIZATION_RESPONSE_ERROR']] as const) {
+      const { url, flow } = await begin('login');
+      const address = new URL(idp.answer(url, 'deny'));
+      address.searchParams.set('error', error);
+      expect((await back(address.href, [flow])).location).toBe('/anmelden?oidc=failed');
+      expect(output.at(-1)).toContain(`"reason":"${reason}"`);
+    }
+    expect(output.join('')).not.toContain('private_word');
   });
 });
 

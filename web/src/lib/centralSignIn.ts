@@ -1,5 +1,5 @@
 /** How a central sign-in ended, as the server says in `?oidc=` on the way back. */
-const PROBLEMS = ['denied', 'expired', 'not_linked', 'unreachable', 'failed'] as const;
+const PROBLEMS = ['denied', 'expired', 'not_linked', 'already_linked', 'unreachable', 'failed'] as const;
 export type CentralProblem = (typeof PROBLEMS)[number];
 
 export function centralProblem(value: string | null): CentralProblem | undefined {

@@ -54,7 +54,7 @@ export class OidcClient {
   }
 
   isIssuer(issuer: string): boolean {
-    return URL.canParse(issuer) && new URL(issuer).href === this.config.issuer.href;
+    return issuer === this.config.issuer;
   }
 
   /** Begins a flow: the address to send the browser to and the id for its cookie. */
@@ -122,7 +122,8 @@ export class OidcClient {
   private discover(): Promise<client.Configuration> {
     if (this.discovery) return this.discovery;
     if (Date.now() < this.retryAt) return Promise.reject(new Error('central service did not answer a moment ago'));
-    const { issuer, clientId, clientSecret } = this.config;
+    const { clientId, clientSecret } = this.config;
+    const issuer = new URL(this.config.issuer);
     // `loadConfig` allows http only for an issuer on this machine.
     const insecure = issuer.protocol === 'http:' && LOOPBACK_NAMES.has(issuer.hostname);
     this.discovery = client
@@ -130,6 +131,11 @@ export class OidcClient {
         timeout: TIMEOUT_SECONDS,
         // The signature of the ID token is checked as well, not only the TLS connection it came through.
         execute: [client.enableNonRepudiationChecks, ...(insecure ? [client.allowInsecureRequests] : [])],
+      })
+      .then((configuration) => {
+        // The library accepts another spelling, such as a slash at the end. Then `iss` would differ from the setting.
+        if (!this.isIssuer(configuration.serverMetadata().issuer)) throw Object.assign(new Error('issuer is spelled differently'), { code: 'ISSUER_SPELLING' });
+        return configuration;
       })
       .catch((error: unknown) => {
         this.discovery = undefined;
@@ -147,9 +153,23 @@ function isOutage(error: unknown): boolean {
   return code === 'OAUTH_TIMEOUT' || (error instanceof TypeError && code === undefined);
 }
 
-/** Only fixed codes for the log: messages and causes of these errors can contain tokens and addresses. */
+/** All the log may say about a failure: messages, causes and other codes can contain what the service sent. */
+const REASONS = new Set<unknown>([
+  // Of the service (RFC 6749, OpenID Connect Core)
+  'invalid_request', 'invalid_client', 'invalid_grant', 'unauthorized_client', 'unsupported_grant_type', 'unsupported_response_type',
+  'invalid_scope', 'server_error', 'temporarily_unavailable', 'interaction_required', 'login_required', 'account_selection_required', 'consent_required',
+  // Of this module and of `openid-client`
+  'ISSUER_SPELLING', 'OAUTH_TIMEOUT', 'OAUTH_ABORT', 'OAUTH_HTTP_REQUEST_FORBIDDEN', 'OAUTH_REQUEST_PROTOCOL_FORBIDDEN', 'OAUTH_INVALID_RESPONSE',
+  'OAUTH_INVALID_SERVER_METADATA', 'OAUTH_MISSING_SERVER_METADATA', 'OAUTH_JSON_ATTRIBUTE_COMPARISON_FAILED', 'OAUTH_JWT_CLAIM_COMPARISON_FAILED',
+  'OAUTH_JWT_TIMESTAMP_CHECK_FAILED', 'OAUTH_KEY_SELECTION_FAILED', 'OAUTH_PARSE_ERROR', 'OAUTH_RESPONSE_IS_NOT_CONFORM', 'OAUTH_RESPONSE_IS_NOT_JSON',
+  'OAUTH_RESPONSE_BODY_ERROR', 'OAUTH_AUTHORIZATION_RESPONSE_ERROR', 'OAUTH_WWW_AUTHENTICATE_CHALLENGE', 'OAUTH_UNSUPPORTED_OPERATION',
+  // Of the connection
+  'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
+  'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
 function reasonOf(error: unknown): string {
   const { error: answered, code, cause } = error as { error?: unknown; code?: unknown; cause?: { code?: unknown } };
-  const known = [answered, code, cause?.code].find((value) => typeof value === 'string' && /^\w{1,60}$/.test(value));
-  return (known as string | undefined) ?? 'unknown';
+  return ([answered, code, cause?.code].find((value) => REASONS.has(value)) as string | undefined) ?? 'unknown';
 }

@@ -19,6 +19,14 @@ async function signInWithPassword(page: Page) {
   await page.getByRole('button', { name: 'Anmelden' }).click();
 }
 
+async function connect(page: Page, password = ACCOUNT.password) {
+  const sheet = page.getByRole('dialog', { name: 'Zentralen Login verbinden' });
+  if (!(await sheet.isVisible())) await account(page).getByRole('button', { name: 'Zentralen Login verbinden nicht verbunden' }).click();
+  await sheet.getByLabel('Passwort').fill(password);
+  await sheet.getByRole('button', { name: 'Verbinden', exact: true }).click();
+  return sheet;
+}
+
 /** On the page of the provider, which is another site. */
 async function atProvider(page: Page, answer: 'Approve' | 'Deny') {
   await expect(page).toHaveURL((url) => url.origin === PROVIDER);
@@ -30,11 +38,14 @@ test('connects under «Mehr», signs in without the password, and disconnects', 
   page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
   await page.goto('/mehr');
   await signInWithPassword(page);
-  await account(page).getByRole('button', { name: 'Zentralen Login verbinden nicht verbunden' }).click();
+  const sheet = await connect(page, 'falsches Passwort');
+  await expect(sheet.getByRole('alert')).toHaveText('Das Passwort ist falsch.');
+  await expect(sheet.getByLabel('Passwort')).toBeFocused();
+  await connect(page);
   await atProvider(page, 'Deny');
   await expect(account(page).getByRole('alert')).toHaveText('Im zentralen Login abgebrochen.');
   await expect(page).toHaveURL(`${BASE}/mehr`);
-  await account(page).getByRole('button', { name: 'Zentralen Login verbinden' }).click();
+  await connect(page);
   await atProvider(page, 'Approve');
   await expect(account(page).getByRole('status')).toHaveText('Der zentrale Login ist verbunden.');
   await expect(account(page).getByRole('status')).toBeInViewport();
@@ -57,7 +68,8 @@ test('connects under «Mehr», signs in without the password, and disconnects', 
   await account(page).getByRole('button', { name: 'Trennen', exact: true }).click();
   await expect(account(page).getByRole('status')).toHaveText('Der zentrale Login ist getrennt.');
   await expect(account(page).getByRole('button', { name: 'Zentralen Login verbinden' })).toBeVisible();
-  expect(problems).toEqual([]);
+  // The wrong password above, nothing else.
+  expect(problems).toEqual([expect.stringContaining('status of 400')]);
 });
 
 test('says why it did not work, and the password still does', async ({ page }) => {

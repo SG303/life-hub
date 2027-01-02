@@ -174,7 +174,7 @@ export interface Cockpit {
 export type SessionInfo =
   | { state: 'setup' }
   | { state: 'signed_out'; centralSignIn?: 'available' }
-  | { state: 'signed_in'; username: string; otherSessions: number; centralSignIn?: 'linked' | 'unlinked' };
+  | { state: 'signed_in'; username: string; otherSessions: number; centralSignIn?: 'linked' | 'linked_elsewhere' | 'unlinked' };
 
 export type KeyAccess = 'read' | 'write';
 
@@ -352,7 +352,7 @@ export const api = {
   login: (data: { username: string; password: string }) => signedIn(send<SessionInfo>('POST', '/auth/login', data)),
   /** Both answer with the address of the central sign-in service to go to. */
   beginCentralSignIn: (returnTo: string) => send<{ url: string }>('POST', '/auth/oidc/login', { returnTo }),
-  beginCentralLink: () => request<{ url: string }>('POST', '/auth/oidc/link', {}),
+  beginCentralLink: (current: string) => request<{ url: string }>('POST', '/auth/oidc/link', { current }),
   unlinkCentral: () => request<SessionInfo>('DELETE', '/auth/oidc/link'),
   /** An expired session counts as signed out, too. */
   logout: () =>

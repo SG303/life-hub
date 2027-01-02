@@ -32,7 +32,8 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService, oidc?: OidcCl
       return answer.state === 'signed_out' && oidc?.offeredAt(req.origin) ? { ...answer, centralSignIn: 'available' } : answer;
     }
     if (!oidc?.offeredAt(req.origin)) return answer;
-    return { ...answer, centralSignIn: oidc.isIssuer(auth.linkedIssuer(session.userId) ?? '') ? 'linked' : 'unlinked' };
+    const issuer = auth.linkedIssuer(session.userId);
+    return { ...answer, centralSignIn: issuer === undefined ? 'unlinked' : oidc.isIssuer(issuer) ? 'linked' : 'linked_elsewhere' };
   };
   /** Starts a session in this browser; one it already had ends. */
   const signedIn = (req: ApiRequest, status: number, token: string) => {
@@ -40,8 +41,9 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService, oidc?: OidcCl
     return reply(status, info(req, auth.resolve(token)?.session), { 'Set-Cookie': sessionCookie(token, req.secure) });
   };
   /** Answers with the address of the central service; the page goes there by itself. */
-  const begin = async (req: ApiRequest, purpose: Purpose) => {
+  const begin = async (req: ApiRequest, purpose: Purpose, allow?: () => Promise<unknown>) => {
     if (!oidc?.offeredAt(req.origin)) throw new HttpError(404, 'not_found');
+    await allow?.();
     const { url, id } = await oidc.begin(purpose);
     return reply(200, { url }, { 'Set-Cookie': flowCookie(id, FLOW_SECONDS, req.secure) });
   };
@@ -49,7 +51,7 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService, oidc?: OidcCl
   const finish = async (req: ApiRequest) => {
     if (!oidc) throw new HttpError(404, 'not_found');
     const cookies = [flowCookie('', 0, req.secure)];
-    const to = (page: string, outcome?: 'linked' | 'not_linked' | Problem, returnTo = '/') => {
+    const to = (page: string, outcome?: 'linked' | 'already_linked' | 'not_linked' | Problem, returnTo = '/') => {
       const query = new URLSearchParams({ ...(returnTo !== '/' && { ziel: returnTo }), ...(outcome && { oidc: outcome }) }).toString();
       return reply(303, undefined, { Location: page + (query && `?${query}`), 'Set-Cookie': cookies });
     };
@@ -62,7 +64,7 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService, oidc?: OidcCl
       if (session?.id !== flow.purpose.sessionId) return to('/mehr', 'expired');
       const identity = await oidc.finish(flow, req.query);
       if (typeof identity === 'string') return to('/mehr', identity);
-      return to('/mehr', auth.link(session, identity) ? 'linked' : 'expired');
+      return to('/mehr', auth.link(session, identity));
     }
 
     // The sign-in page checks the address and leads on from there, as after the password.
@@ -83,7 +85,14 @@ export function authRoutes(auth: AuthService, keys: ApiKeyService, oidc?: OidcCl
       return begin(req, { kind: 'login', returnTo: usable ? returnTo : '/' });
     }, 'sign-in')
     .get('/oidc/callback', finish, 'sign-in')
-    .post('/oidc/link', (req) => begin(req, { kind: 'link', sessionId: sessionOf(req).id }))
+    .post('/oidc/link', (req) => {
+      const session = sessionOf(req);
+      // The password, because a connection outlasts the session.
+      return begin(req, { kind: 'link', sessionId: session.id }, async () => {
+        await auth.confirmPassword(req.client, session, secret(input.object(req.body).current, 'currentPassword'));
+        if (auth.linkedIssuer(session.userId) !== undefined) throw new HttpError(409, 'oidc_already_linked');
+      });
+    })
     .delete('/oidc/link', (req) => {
       const session = sessionOf(req);
       auth.unlink(session);

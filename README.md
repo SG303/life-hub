@@ -65,7 +65,7 @@ Life Hub has one account, and every device signs in with it once. Without signin
 - A device stays signed in until it has not used Life Hub for 90 days. **More → Account** changes the password and signs out this device or all others; changing the password signs out all others, too.
 - When the sign-in expires while a page is open, a sheet asks to sign in again over it. What was typed stays, and what was being saved is saved then. With **Later** the page stays open and a bar offers to sign in.
 - After five wrong attempts, signing in pauses for a minute. Behind a reverse proxy this counts for all devices together; devices that are signed in are not affected.
-- Forgotten password: this sets a new random one, prints it and signs out every device:
+- Forgotten password: this sets a new random one, prints it, signs out every device and disconnects the [central sign-in](#central-sign-in-optional):
 
    ```sh
    docker compose exec life-hub node dist/server/tools/reset-password.js
@@ -85,11 +85,13 @@ Besides the password, Life Hub can use a central sign-in service that speaks Ope
    OIDC_CLIENT_SECRET=…
    ```
 
-3. Open Life Hub at `APP_URL`, sign in with your password and choose **More → Account → Connect central sign-in**. From then on the sign-in page also offers **Continue with central sign-in**.
+3. Open Life Hub at `APP_URL`, sign in with your password and choose **More → Account → Connect central sign-in**, which asks for the password once more. From then on the sign-in page also offers **Continue with central sign-in**.
 
 - The host of `APP_URL` has to be in `ALLOWED_HOSTS`, and the container has to reach the address of the service. The central sign-in is offered only at `APP_URL`; at other addresses, such as the LAN IP, there is only the password.
 - Only the identity you connected gets in. Life Hub never looks at names or e-mail addresses, creates no accounts and stores nothing but the address of the service and your id there (`iss` and `sub`).
-- Afterwards it is a normal session of Life Hub: signing out of the central service does not end it. Changing or resetting the password does not disconnect; do that under **More → Account**. Devices that are signed in stay signed in.
+- Afterwards it is a normal session of Life Hub: signing out of the central service does not end it. Changing the password and signing out other devices do not disconnect; do that under **More → Account**. Devices that are signed in stay signed in. Resetting the password on the server does disconnect, so that nobody who had access keeps a way in; connect again afterwards.
+- A connection is never replaced by another: disconnect first. After changing `OIDC_ISSUER` to another service, the account page shows **another service** there, and you can disconnect it.
+- `OIDC_ISSUER` has to be spelled exactly as the service names itself, usually without a slash at the end. If it is not, the central sign-in does not work and the log says `ISSUER_SPELLING`.
 - When the sign-in expires while a page is open, the sheet over it asks for the password only, because going to another site would lose what you typed. Signing in centrally in another tab works, too: the sheet then closes by itself.
 - The [Android app](https://github.com/SG303/life-hub-android) signs in with the password: its web view opens other sites in the browser, where the sign-in cannot return to the app. It therefore does not show the central sign-in.
 
