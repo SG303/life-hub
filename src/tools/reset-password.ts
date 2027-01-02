@@ -1,5 +1,5 @@
 /**
- * Sets a new random password for the account and signs out every device:
+ * Sets a new random password for the account, signs out every device and disconnects the central sign-in:
  *
  *   docker compose exec life-hub node dist/server/tools/reset-password.js
  */
@@ -24,6 +24,7 @@ async function main(): Promise<number> {
     }
     console.log(`Benutzername:   ${result.username}`);
     console.log(`Neues Passwort: ${result.password}`);
+    if (result.unlinked) console.log('Der zentrale Login ist getrennt. Verbinde ihn bei Bedarf unter «Mehr → Konto» neu.');
     console.log('Alle Geräte sind abgemeldet. Ändere das Passwort nach dem Anmelden unter «Mehr → Konto».');
     return 0;
   } finally {

@@ -86,7 +86,7 @@ export function hostnameOf(host: string): string {
   return host.replace(/:\d+$/, '');
 }
 
-const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '::1']);
+export const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '::1']);
 
 /**
  * Host allowlist against DNS rebinding. Loopback names are always allowed: a

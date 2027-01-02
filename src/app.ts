@@ -82,7 +82,7 @@ export interface App {
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const version = readVersion();
   const db = overrides.db ?? openDatabase(config.dataDir, { backupKeep: config.backupKeep, version });
-  const auth = createAuthModule(db, config.dataDir);
+  const auth = createAuthModule(db, config.dataDir, config.oidc);
   const tasks = createTasksModule(db, config.timeZone);
   const feeds = createFeedsModule(db, config.feeds, {
     dataDir: config.dataDir,
@@ -151,7 +151,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // Public routes look at neither key nor session, so health answers without the database.
       const open = access === 'public';
       const key = open ? undefined : bearerToken(req);
-      const caller: ApiCaller = { client: req.socket.remoteAddress ?? '', secure };
+      const caller: ApiCaller = { client: req.socket.remoteAddress ?? '', secure, origin: `${origin.proto}://${origin.host}`, cookies: req.headers.cookie };
       try {
         // Who asks is settled before the body is read, so nobody can make the server take a large
         // upload without the right to it. With a key only the key counts, even when a cookie comes along.
@@ -270,6 +270,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
       if (config.mcpPostToken && !postTokenUsable(config.mcpAuthToken, config.mcpPostToken)) {
         log.warn(`agent writing tools disabled: MCP_POST_TOKEN shorter than ${MIN_TOKEN_LENGTH} characters or equal to MCP_AUTH_TOKEN`);
+      }
+      if (config.oidc && !isAllowedHost(hostnameOf(new URL(config.oidc.appUrl).host), config.allowedHosts)) {
+        log.warn('central sign-in cannot be used: the host of APP_URL is missing in ALLOWED_HOSTS');
       }
       feeds.scheduler.start();
       backup();

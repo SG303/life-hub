@@ -147,6 +147,8 @@ const german = {
   wrong_password: 'Das bisherige Passwort ist falsch.',
   too_many_attempts: ({ seconds }: { seconds: number }) => `Zu viele Fehlversuche. Versuche es in ${seconds} Sekunden wieder.`,
   too_many_keys: ({ count }: { count: number }) => `Es gibt schon ${count} Schlüssel. Widerrufe zuerst einen, den du nicht mehr brauchst.`,
+  oidc_unreachable: 'Der zentrale Login antwortet nicht. Das Passwort funktioniert weiter.',
+  oidc_already_linked: 'Es ist schon ein zentraler Login verbunden. Trenne ihn zuerst.',
   key_not_found: 'Diesen Schlüssel gibt es nicht mehr.',
 
   // Tasks and the agent's list

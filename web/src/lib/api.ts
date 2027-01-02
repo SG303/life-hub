@@ -173,8 +173,8 @@ export interface Cockpit {
 /** Whether this browser is signed in; `setup` means there is no account yet. */
 export type SessionInfo =
   | { state: 'setup' }
-  | { state: 'signed_out' }
-  | { state: 'signed_in'; username: string; otherSessions: number };
+  | { state: 'signed_out'; centralSignIn?: 'available' }
+  | { state: 'signed_in'; username: string; otherSessions: number; centralSignIn?: 'linked' | 'linked_elsewhere' | 'unlinked' };
 
 export type KeyAccess = 'read' | 'write';
 
@@ -350,6 +350,10 @@ export const api = {
   },
   setup: (data: { code: string; username: string; password: string }) => signedIn(send<SessionInfo>('POST', '/auth/setup', data)),
   login: (data: { username: string; password: string }) => signedIn(send<SessionInfo>('POST', '/auth/login', data)),
+  /** Both answer with the address of the central sign-in service to go to. */
+  beginCentralSignIn: (returnTo: string) => send<{ url: string }>('POST', '/auth/oidc/login', { returnTo }),
+  beginCentralLink: (current: string) => request<{ url: string }>('POST', '/auth/oidc/link', { current }),
+  unlinkCentral: () => request<SessionInfo>('DELETE', '/auth/oidc/link'),
   /** An expired session counts as signed out, too. */
   logout: () =>
     send<void>('POST', '/auth/logout', {}).catch((e: unknown) => {

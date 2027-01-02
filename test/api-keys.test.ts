@@ -19,7 +19,7 @@ const DAY = 24 * 60 * 60 * 1000;
  */
 const ACCESS = {
   public: ['GET /api/v1/health'],
-  'sign-in': ['GET /api/v1/auth/session', 'POST /api/v1/auth/setup', 'POST /api/v1/auth/login'],
+  'sign-in': ['GET /api/v1/auth/session', 'POST /api/v1/auth/setup', 'POST /api/v1/auth/login', 'POST /api/v1/auth/oidc/login', 'GET /api/v1/auth/oidc/callback'],
   read: [
     'GET /api/v1/openapi.json',
     'GET /api/v1/cockpit',
@@ -55,6 +55,8 @@ const ACCESS = {
     'POST /api/v1/auth/logout',
     'POST /api/v1/auth/password',
     'DELETE /api/v1/auth/sessions/others',
+    'POST /api/v1/auth/oidc/link',
+    'DELETE /api/v1/auth/oidc/link',
     'GET /api/v1/auth/keys',
     'POST /api/v1/auth/keys',
     'DELETE /api/v1/auth/keys/:id',
@@ -386,7 +388,7 @@ describe('secrets and migration', () => {
   it('migration 14 keeps account and sessions of 0.31.0 and makes a backup', async () => {
     const dump = () => JSON.stringify(['users', 'sessions'].map((table) => app.db.prepare(`SELECT * FROM ${table}`).all()));
     const before = dump();
-    app.db.exec(`DROP TABLE api_keys; PRAGMA user_version = 13;
+    app.db.exec(`DROP TABLE oidc_links; DROP TABLE api_keys; PRAGMA user_version = 13;
       ALTER TABLE chat_messages DROP COLUMN detail; ALTER TABLE feed_sources DROP COLUMN last_error_detail`);
     await app.stop();
     const later = migrations.splice(migrations.findIndex((m) => m.version === 14));

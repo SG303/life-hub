@@ -8,6 +8,8 @@ import { SessionGate } from './sessionGate';
 export const session = $state({
   state: 'unknown' as SessionInfo['state'] | 'unknown' | 'unreachable',
   username: '',
+  /** The sign-in page offers the central sign-in, too. */
+  central: false,
   expired: false,
   asking: false,
   resumed: 0,
@@ -19,6 +21,7 @@ export function rememberSession(info: SessionInfo): void {
   // A page that is open stays open: an expiry is handled over it, not by leaving it.
   else if (session.state === 'signed_in' || session.state === 'unreachable') return;
   session.state = info.state;
+  session.central = info.state === 'signed_out' && info.centralSignIn === 'available';
 }
 
 export const gate = new SessionGate(session, async () => {

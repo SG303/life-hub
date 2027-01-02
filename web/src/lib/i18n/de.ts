@@ -138,6 +138,32 @@ export const de = {
     othersSignedOut: 'Die anderen Geräte sind abgemeldet.',
   },
 
+  central: {
+    title: 'Zentraler Login',
+    continue: 'Weiter mit zentralem Login',
+    link: 'Zentralen Login verbinden',
+    linkHint: 'Zur Sicherheit zuerst dein Passwort. Danach geht es beim zentralen Login weiter.',
+    wrongPassword: 'Das Passwort ist falsch.',
+    connect: 'Verbinden',
+    linked: 'verbunden',
+    linkedElsewhere: 'anderer Dienst',
+    unlink: 'Zentralen Login trennen',
+    unlinked: 'nicht verbunden',
+    onlyInBrowser: 'im Browser verbinden',
+    unlinkAsk: 'Zentralen Login trennen? Danach geht es nur noch mit dem Passwort. Angemeldete Geräte bleiben angemeldet.',
+    disconnect: 'Trennen',
+    linkedNow: 'Der zentrale Login ist verbunden.',
+    unlinkedNow: 'Der zentrale Login ist getrennt.',
+    problems: {
+      denied: 'Im zentralen Login abgebrochen.',
+      expired: 'Der zentrale Login ist abgelaufen. Beginne noch einmal.',
+      not_linked: 'Dieser zentrale Login ist nicht verbunden. Melde dich mit dem Passwort an und verbinde ihn unter «Mehr → Konto».',
+      already_linked: 'Es ist schon ein zentraler Login verbunden. Trenne ihn zuerst.',
+      unreachable: 'Der zentrale Login antwortet nicht. Das Passwort funktioniert weiter.',
+      failed: 'Der zentrale Login hat nicht geklappt. Das Passwort funktioniert weiter.',
+    },
+  },
+
   keys: {
     title: 'API-Schlüssel',
     intro: 'Damit greifen andere Programme auf Life Hub zu, ohne dein Passwort zu kennen.',

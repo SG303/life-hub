@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2027-01-02
+
+### Added
+
+- Optional central sign-in with OpenID Connect, for example Pocket ID with passkeys, as a second way next to the password. It is off until `APP_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` are all set; with only some of them Life Hub does not start. Connect it with your password under **Mehr → Konto**, and disconnect it there; resetting the password on the server disconnects it, too. The password keeps working, also while the service is down. See “Central sign-in” in the README.
+
+### Changed
+
+- The database gets a new table (migration 16), and a copy is made before, as always. 0.37.0 can still open it afterwards.
+
 ## [0.37.0] - 2026-12-31
 
 ### Added
@@ -411,7 +421,8 @@ Maintenance release with updated components; nothing changes in how Life Hub is 
 - SSRF protection checks the IPv4 address inside NAT64 addresses (`64:ff9b::/96`) and blocks the local-use NAT64 range.
 - OPML import skips feed URLs that contain a user name or password.
 
-[Unreleased]: https://github.com/SG303/life-hub/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/SG303/life-hub/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/SG303/life-hub/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/SG303/life-hub/compare/v0.36.2...v0.37.0
 [0.36.2]: https://github.com/SG303/life-hub/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/SG303/life-hub/compare/v0.36.0...v0.36.1

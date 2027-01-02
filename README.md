@@ -65,11 +65,35 @@ Life Hub has one account, and every device signs in with it once. Without signin
 - A device stays signed in until it has not used Life Hub for 90 days. **More → Account** changes the password and signs out this device or all others; changing the password signs out all others, too.
 - When the sign-in expires while a page is open, a sheet asks to sign in again over it. What was typed stays, and what was being saved is saved then. With **Later** the page stays open and a bar offers to sign in.
 - After five wrong attempts, signing in pauses for a minute. Behind a reverse proxy this counts for all devices together; devices that are signed in are not affected.
-- Forgotten password: this sets a new random one, prints it and signs out every device:
+- Forgotten password: this sets a new random one, prints it, signs out every device and disconnects the [central sign-in](#central-sign-in-optional):
 
    ```sh
    docker compose exec life-hub node dist/server/tools/reset-password.js
    ```
+
+### Central sign-in (optional)
+
+Besides the password, Life Hub can use a central sign-in service that speaks OpenID Connect, for example [Pocket ID](https://pocket-id.org) with passkeys. It is off by default, and the password always keeps working, also while the service is down.
+
+1. In Pocket ID, create an OIDC client: callback URL `https://life-hub.example.com/api/v1/auth/oidc/callback` (your `APP_URL` followed by that path), **Public Client** off, **PKCE** on. Allow it for your user, either through a group or for all users.
+2. Set all four variables in `.env` and run `docker compose up -d`. With only some of them, Life Hub does not start and names the missing ones; an empty one counts as not set.
+
+   ```sh
+   APP_URL=https://life-hub.example.com
+   OIDC_ISSUER=https://id.example.com
+   OIDC_CLIENT_ID=…
+   OIDC_CLIENT_SECRET=…
+   ```
+
+3. Open Life Hub at `APP_URL`, sign in with your password and choose **More → Account → Connect central sign-in**, which asks for the password once more. From then on the sign-in page also offers **Continue with central sign-in**.
+
+- The host of `APP_URL` has to be in `ALLOWED_HOSTS`, and the container has to reach the address of the service. The central sign-in is offered only at `APP_URL`; at other addresses, such as the LAN IP, there is only the password.
+- Only the identity you connected gets in. Life Hub never looks at names or e-mail addresses, creates no accounts and stores nothing but the address of the service and your id there (`iss` and `sub`).
+- Afterwards it is a normal session of Life Hub: signing out of the central service does not end it. Changing the password and signing out other devices do not disconnect; do that under **More → Account**. Devices that are signed in stay signed in. Resetting the password on the server does disconnect, so that nobody who had access keeps a way in; connect again afterwards.
+- A connection is never replaced by another: disconnect first. After changing `OIDC_ISSUER` to another service, the account page shows **another service** there, and you can disconnect it.
+- `OIDC_ISSUER` has to be spelled exactly as the service names itself, usually without a slash at the end. If it is not, the central sign-in does not work and the log says `ISSUER_SPELLING`.
+- When the sign-in expires while a page is open, the sheet over it asks for the password only, because going to another site would lose what you typed. Signing in centrally in another tab works, too: the sheet then closes by itself.
+- The [Android app](https://github.com/SG303/life-hub-android) signs in with the password: its web view opens other sites in the browser, where the sign-in cannot return to the app. It therefore does not show the central sign-in.
 
 ### Language
 
@@ -203,6 +227,7 @@ All settings are environment variables (see [`.env.example`](.env.example)):
 | `LIFE_HUB_BIND` / `MCP_BIND` | `0.0.0.0` | Docker Compose only: host address the UI/API and MCP ports are published on (for example a Tailscale IP). |
 | `ALLOWED_HOSTS` | – | Host names the browser may use (DNS-rebinding protection). Loopback is always allowed. |
 | `TRUSTED_PROXIES` | – | IPs/CIDRs whose `X-Forwarded-*` headers are trusted. |
+| `APP_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | – | [Central sign-in](#central-sign-in-optional): all four or none. `APP_URL` is the address of Life Hub in the browser, without a path; `OIDC_ISSUER` has to be `https`. |
 | `TZ` | `Europe/Zurich` | Time zone for due dates. |
 | `MCP_AUTH_TOKEN` | – | Bearer token (≥ 32 characters). Unset or shorter: `/mcp` answers `503`. |
 | `MCP_POST_TOKEN` | – | Separate bearer token (≥ 32 characters, not equal to `MCP_AUTH_TOKEN`) that also allows the writing tools (`post_to_chat`, the agent list, `create_task`). Unset: the agent cannot write. |
@@ -254,7 +279,7 @@ Life Hub writes a daily online backup (`VACUUM INTO`) and a backup before the fi
 3. Copy the backup file to `life-hub.db` (use the matching older image when rolling back a migration).
 4. `docker compose start life-hub`
 
-A backup also contains the account: after restoring an older one, the password from that time applies again and API keys revoked since then work again. Check the list under **More → API keys**.
+A backup also contains the account: after restoring an older one, the password from that time applies again and API keys revoked since then work again. Check the list under **More → API keys**. The same goes for the connection to a central sign-in.
 
 Also keep a copy of `.env` outside Git.
 
@@ -290,7 +315,7 @@ npm run openapi      # write docs/openapi.json again after changing the API for 
 npm run release -- <major|minor|patch>   # prepare a release in the PR (see Release in AGENTS.md)
 ```
 
-The test harness (`test/harness`) runs without internet access or a real agent: it serves deterministic feeds (including XSS and prompt-injection payloads), a fake YouTube host, a fake Scio under `/scio`, a fake Batzen under `/batzen`, and a mock OpenAI-compatible agent that calls Life Hub's `/mcp` during each chat turn.
+The test harness (`test/harness`) runs without internet access or a real agent: it serves deterministic feeds (including XSS and prompt-injection payloads), a fake YouTube host, a fake Scio under `/scio`, a fake Batzen under `/batzen`, a mock OpenID Connect provider (not in Docker mode), and a mock OpenAI-compatible agent that calls Life Hub's `/mcp` during each chat turn.
 
 ### Structure
 

@@ -44,16 +44,22 @@ export interface ApiRequest {
   client: string;
   /** Whether the browser reached the app over HTTPS. */
   secure: boolean;
+  /** Scheme, host and port the browser used. */
+  origin: string;
+  /** The `Cookie` header. */
+  cookies?: string;
   session?: Session;
 }
 
 /** What the server knows about the sender, next to the request itself. */
-export type ApiCaller = Pick<ApiRequest, 'client' | 'secure' | 'session'>;
+export type ApiCaller = Pick<ApiRequest, 'client' | 'secure' | 'origin' | 'cookies' | 'session'>;
+
+type ReplyHeaders = Record<string, string | string[]>;
 
 export interface ApiReply {
   readonly status: number;
   readonly body?: unknown;
-  readonly headers?: Record<string, string>;
+  readonly headers?: ReplyHeaders;
   readonly isReply: true;
 }
 
@@ -65,7 +71,7 @@ export interface ApiStreamReply {
 /** Return value of a handler: a JSON body (status 200), an explicit `reply()`, or a `streamReply()`. */
 export type ApiHandler = (req: ApiRequest) => unknown;
 
-export function reply(status: number, body?: unknown, headers?: Record<string, string>): ApiReply {
+export function reply(status: number, body?: unknown, headers?: ReplyHeaders): ApiReply {
   return { status, body, headers, isReply: true };
 }
 

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createFixtureHandler } from './fixture-server.ts';
 import { createHttpsProxy } from './https-proxy.ts';
 import { createMockAgent, type MockAgentMode } from './mock-agent.ts';
+import { createMockOidc } from './mock-oidc.ts';
 
 /**
  * Self-contained test environment: fixture feeds + fake YouTube, a mock
@@ -15,13 +16,17 @@ import { createMockAgent, type MockAgentMode } from './mock-agent.ts';
  * Everything binds to 0.0.0.0 so a container can reach the fixtures.
  */
 
-export const PORTS = { app: 4600, mcp: 4601, fixtures: 4610, agent: 4620, https: 4643 };
+export const PORTS = { app: 4600, mcp: 4601, fixtures: 4610, agent: 4620, oidc: 4630, https: 4643 };
 export const SECRETS = {
   mcpToken: 'e2e-mcp-token-0123456789abcdefghijklmnop',
   mcpPostToken: 'e2e-mcp-post-token-0123456789abcdefghij',
   agentKey: 'e2e-agent-key',
   model: 'mock-hermes',
+  oidcSecret: 'e2e-oidc-client-secret',
 };
+const APP_URL = `https://127.0.0.1:${PORTS.https}`;
+/** Another host name than the app's, so browsers treat it as another site. */
+const OIDC_ISSUER = `http://localhost:${PORTS.oidc}`;
 export const DOCKER = { container: 'life-hub-e2e', volume: 'life-hub-e2e-data' };
 
 export type AppMode = 'node' | 'docker' | 'none';
@@ -111,6 +116,11 @@ function nodeApp(): AppController {
     HOST: '0.0.0.0',
     PORT: String(PORTS.app),
     MCP_PORT: String(PORTS.mcp),
+    // Not in Docker: plain http is allowed only for a service on the same machine.
+    OIDC_ISSUER,
+    OIDC_CLIENT_ID: 'life-hub',
+    OIDC_CLIENT_SECRET: SECRETS.oidcSecret,
+    APP_URL,
     WEB_DIR: path.resolve('dist/web'),
     LOG_LEVEL: process.env.LOG_LEVEL ?? 'silent',
   };
@@ -217,6 +227,13 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
     agentUp = false;
   };
 
+  const oidc = createMockOidc({
+    issuer: () => OIDC_ISSUER,
+    clientId: 'life-hub',
+    clientSecret: SECRETS.oidcSecret,
+    redirectUri: () => `${APP_URL}/api/v1/auth/oidc/callback`,
+  });
+
   const app = mode === 'node' ? nodeApp() : mode === 'docker' ? dockerApp(image) : undefined;
   const fixtures = createFixtureHandler(() => fixturesForApp);
   const fixtureServer = http.createServer((req, res) => {
@@ -237,6 +254,13 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
         }
         if (req.method === 'POST' && url.pathname === '/__control/agent/release') {
           agent.release();
+          return ok();
+        }
+        if (req.method === 'POST' && url.pathname === '/__control/oidc') {
+          let raw = '';
+          for await (const chunk of req) raw += chunk;
+          oidc.reset();
+          Object.assign(oidc.behavior, JSON.parse(raw || '{}'));
           return ok();
         }
         if (req.method === 'POST' && url.pathname === '/__control/app/fresh') return ok(await app?.fresh());
@@ -260,17 +284,19 @@ export async function startHarness(mode: AppMode, image = 'life-hub:test'): Prom
   const proxy = createHttpsProxy({ host: '127.0.0.1', port: PORTS.app });
   await listen(fixtureServer, PORTS.fixtures);
   await startAgent();
+  await listen(oidc.server, PORTS.oidc);
   await app?.start();
   await listen(proxy, PORTS.https);
   if (app) await createAccount(app.setupCode());
 
   return {
     fixturesForApp,
-    appUrl: `https://127.0.0.1:${PORTS.https}`,
+    appUrl: APP_URL,
     async stop() {
       await close(proxy);
       await app?.stop();
       await stopAgent();
+      await close(oidc.server);
       await close(fixtureServer);
     },
   };

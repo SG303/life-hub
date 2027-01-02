@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { LOOPBACK_NAMES } from './core/security.js';
 
 /** Runtime configuration, read once from environment variables. */
 export interface Config {
@@ -19,6 +20,8 @@ export interface Config {
   mcpExposeChats: boolean;
   agent: AgentConfig;
   feeds: FeedConfig;
+  /** Optional second way to sign in; undefined = off. */
+  oidc: OidcConfig | undefined;
   backupKeep: number;
 }
 
@@ -34,6 +37,15 @@ export interface AgentConfig {
   maxHistoryChars: number;
   /** Lets the user answer Hermes approval requests in the chat (`AGENT_APPROVALS`, default off). */
   approvals: boolean;
+}
+
+export interface OidcConfig {
+  /** Exactly as the service names itself (`iss`); never normalized, so every comparison gives the same answer. */
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  /** Address of Life Hub in the browser, only scheme, host and port. */
+  appUrl: string;
 }
 
 export interface FeedConfig {
@@ -78,6 +90,29 @@ function optional(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+const OIDC_KEYS = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'APP_URL'] as const;
+
+/** Error messages name the variables, never their values. An empty variable counts as not set. */
+function oidc(env: Env): OidcConfig | undefined {
+  const [issuer, clientId, clientSecret, appUrl] = OIDC_KEYS.map((key) => optional(env[key]));
+  if (!issuer && !clientId && !clientSecret && !appUrl) return undefined;
+  if (!issuer || !clientId || !clientSecret || !appUrl) {
+    const missing = OIDC_KEYS.filter((key) => !optional(env[key]));
+    throw new Error(`Central sign-in needs ${OIDC_KEYS.join(', ')} together, or none of them. Missing: ${missing.join(', ')}`);
+  }
+  const app = URL.parse(appUrl);
+  if (!app || !/^https?:$/.test(app.protocol) || app.href !== `${app.origin}/`) {
+    throw new Error('APP_URL must be an http or https address without a path');
+  }
+  const service = URL.parse(issuer);
+  const safe = service?.protocol === 'https:' || (service?.protocol === 'http:' && LOOPBACK_NAMES.has(service.hostname));
+  // With the full discovery address the library would not compare the issuer any more.
+  if (!service || !safe || service.username || service.password || service.search || service.hash || service.pathname.includes('/.well-known/')) {
+    throw new Error('OIDC_ISSUER must be the https address of the service, without /.well-known/… (http only on this machine)');
+  }
+  return { issuer, clientId, clientSecret, appUrl: app.origin };
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const timeZone = optional(env.TZ) ?? 'Europe/Zurich';
   // Throws a RangeError for unknown time zones, so misconfiguration fails at startup.
@@ -116,6 +151,7 @@ export function loadConfig(env: Env = process.env): Config {
       retentionDays: int(env, 'FEED_RETENTION_DAYS', 30, 1),
       firstSubscribeUnread: 10,
     },
+    oidc: oidc(env),
     backupKeep: int(env, 'BACKUP_KEEP', 7, 1),
   };
 }

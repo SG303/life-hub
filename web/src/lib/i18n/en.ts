@@ -128,6 +128,32 @@ export const en: Texts = {
     othersSignedOut: 'The other devices are signed out.',
   },
 
+  central: {
+    title: 'Central sign-in',
+    continue: 'Continue with central sign-in',
+    link: 'Connect central sign-in',
+    linkHint: 'For safety, your password first. Then you continue at the central sign-in.',
+    wrongPassword: 'The password is wrong.',
+    connect: 'Connect',
+    linked: 'connected',
+    linkedElsewhere: 'another service',
+    unlink: 'Disconnect central sign-in',
+    unlinked: 'not connected',
+    onlyInBrowser: 'connect in the browser',
+    unlinkAsk: 'Disconnect central sign-in? After that, only the password works. Signed-in devices stay signed in.',
+    disconnect: 'Disconnect',
+    linkedNow: 'Central sign-in is connected.',
+    unlinkedNow: 'Central sign-in is disconnected.',
+    problems: {
+      denied: 'Cancelled at the central sign-in.',
+      expired: 'The central sign-in has expired. Start again.',
+      not_linked: 'This central sign-in is not connected. Sign in with your password and connect it under “More → Account”.',
+      already_linked: 'A central sign-in is already connected. Disconnect it first.',
+      unreachable: 'The central sign-in does not answer. Your password still works.',
+      failed: 'The central sign-in did not work. Your password still works.',
+    },
+  },
+
   keys: {
     title: 'API keys',
     intro: 'They give other programs access to Life Hub without knowing your password.',

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { api, ApiError, type SessionInfo } from '../lib/api';
+  import { centralProblem, inWebView } from '../lib/centralSignIn';
   import { clearDrafts, hasDrafts } from '../lib/chatDrafts';
   import { tr } from '../lib/i18n/index.svelte';
+  import { router } from '../lib/router.svelte';
   import { gate, session as browser } from '../lib/session.svelte';
   import ApiKeys from './ApiKeys.svelte';
   import FormField from './FormField.svelte';
@@ -11,9 +13,16 @@
   /** «Mehr → Konto». */
   let session = $state<SessionInfo>();
   let busy = $state(false);
+  /** How connecting the central sign-in ended, on the way back from there. */
+  const outcome = router.params.get('oidc');
+  const problem = centralProblem(outcome);
   /** Functions, so they follow the language. */
-  let message = $state<() => string>();
-  let error = $state<() => string>();
+  let message = $state<(() => string) | undefined>(outcome === 'linked' ? () => tr.central.linkedNow : undefined);
+  let error = $state<(() => string) | undefined>(problem && (() => tr.central.problems[problem]));
+  let confirmUnlink = $state(false);
+  let linking = $state(false);
+  let linkPassword = $state('');
+  let linkError = $state<{ field: boolean; text: () => string }>();
   let confirmOthers = $state(false);
   let confirmSignOut = $state(false);
   let changing = $state(false);
@@ -71,6 +80,40 @@
       message = () => tr.account.othersSignedOut;
     });
 
+  function openLink() {
+    linkPassword = '';
+    linkError = undefined;
+    linking = true;
+  }
+
+  async function link(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    message = undefined;
+    error = undefined;
+    linkError = undefined;
+    try {
+      const { url } = await api.beginCentralLink(linkPassword);
+      window.location.assign(url);
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : undefined;
+      const wrong = code === 'wrong_password';
+      linkError = { field: wrong || code === 'too_many_attempts', text: () => (wrong ? tr.central.wrongPassword : (e as Error).message) };
+      // Connected on another device meanwhile: show the row to disconnect it.
+      if (code === 'oidc_already_linked') session = await api.session().catch(() => session);
+    } finally {
+      busy = false;
+    }
+  }
+
+  const unlink = () =>
+    run(async () => {
+      session = await api.unlinkCentral();
+      confirmUnlink = false;
+      message = () => tr.central.unlinkedNow;
+    });
+
   function openChange() {
     current = password = repeat = '';
     changeError = undefined;
@@ -101,12 +144,35 @@
   }
 </script>
 
+<svelte:window onpageshow={(event) => event.persisted && (linking = false)} />
+
 <section aria-labelledby="h-account" data-testid="account">
   <div class="section-head"><h2 id="h-account">{tr.account.title}</h2></div>
   {#if session?.state === 'signed_in'}
     <dl class="rows"><div><dt>{tr.account.signedInAs}</dt><dd>{session.username}</dd></div></dl>
     <ul class="rows">
       <li><button type="button" onclick={openChange}>{tr.account.changePassword}<Icon name="next" size={18} /></button></li>
+      {#if session.centralSignIn === 'linked' || session.centralSignIn === 'linked_elsewhere'}
+        <li>
+          {#if confirmUnlink}
+            <span class="ask">{tr.central.unlinkAsk}</span>
+            <div class="toolbar ask">
+              <button class="button danger" type="button" disabled={busy} onclick={unlink}>{tr.central.disconnect}</button>
+              <button class="button quiet" type="button" onclick={() => (confirmUnlink = false)}>{tr.common.cancel}</button>
+            </div>
+          {:else}
+            <button type="button" onclick={() => (confirmUnlink = true)}>
+              {tr.central.unlink}<span class="meta">{session.centralSignIn === 'linked' ? tr.central.linked : tr.central.linkedElsewhere}</span>
+            </button>
+          {/if}
+        </li>
+      {:else if session.centralSignIn && inWebView(navigator.userAgent)}
+        <li><span class="ask">{tr.central.title}</span><span class="meta">{tr.central.onlyInBrowser}</span></li>
+      {:else if session.centralSignIn}
+        <li>
+          <button type="button" onclick={openLink}>{tr.central.link}<span class="meta">{tr.central.unlinked}</span></button>
+        </li>
+      {/if}
       {#if session.otherSessions > 0}
         <li>
           {#if confirmOthers}
@@ -137,6 +203,24 @@
   {/if}
   {#if message}<p class="status" role="status">{message()}</p>{/if}
   {#if error}<p class="notice error" role="alert">{error()}</p>{/if}
+
+  <!-- Closed on the way back with the browser's own button, so the password does not stay in it. -->
+  <Sheet bind:open={linking} title={tr.central.link}>
+    <form class="account-form" onsubmit={link}>
+      <input class="visually-hidden" type="text" name="username" autocomplete="username" value={session?.state === 'signed_in' ? session.username : ''} readonly tabindex="-1" aria-hidden="true" />
+      <FormField
+        label={tr.account.password}
+        hint={tr.central.linkHint}
+        name="current"
+        type="password"
+        bind:value={linkPassword}
+        autocomplete="current-password"
+        error={linkError?.field ? linkError.text() : undefined}
+      />
+      <button class="button primary" type="submit" disabled={busy}>{tr.central.connect}</button>
+      {#if linkError && !linkError.field}<p class="notice error" role="alert">{linkError.text()}</p>{/if}
+    </form>
+  </Sheet>
 
   <Sheet bind:open={changing} title={tr.account.changePassword}>
     <form class="account-form" onsubmit={changePassword}>
@@ -198,6 +282,7 @@
     flex: 1;
     align-items: center;
     justify-content: space-between;
+    gap: 1rem;
     min-height: 3.25rem;
     padding: 0;
     border: 0;

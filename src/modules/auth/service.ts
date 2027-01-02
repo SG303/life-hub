@@ -5,16 +5,19 @@ import { log } from '../../core/log.js';
 import { say } from '../../core/messages.js';
 import { Attempts } from './attempts.js';
 import { hashPassword, PASSWORD_LIMITS, verifyPassword } from './password.js';
+import type { Identity } from './oidc.js';
 import { normalizeSetupCode, SetupCode } from './setupCode.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A session ends after this long without use. */
 export const SESSION_DAYS = 90;
 
+/** `centralSignIn` is there only when the central sign-in is set up and the browser uses `APP_URL`.
+ * `linked_elsewhere`: to a service that was set up before; it has to be disconnected first. */
 export type SessionInfo =
   | { state: 'setup' }
-  | { state: 'signed_out' }
-  | { state: 'signed_in'; username: string; otherSessions: number };
+  | { state: 'signed_out'; centralSignIn?: 'available' }
+  | { state: 'signed_in'; username: string; otherSessions: number; centralSignIn?: 'linked' | 'linked_elsewhere' | 'unlinked' };
 
 interface UserRow {
   id: number;
@@ -27,6 +30,7 @@ const sessionId = (token: string) => sha256(token).toString('hex');
 const sessionEnd = (now: Date) => new Date(now.getTime() + SESSION_DAYS * DAY_MS).toISOString();
 const normalizeUsername = (value: string) => value.trim().toLowerCase();
 
+const wrongPassword = () => new HttpError(400, 'wrong_password');
 export const notSignedIn = () => new HttpError(401, 'not_signed_in');
 
 function checkPassword(password: string): void {
@@ -129,36 +133,80 @@ export class AuthService {
   /** Changes the password after checking the current one and signs out all other devices. */
   async changePassword(client: string, session: Session, data: { current: string; password: string }): Promise<void> {
     checkPassword(data.password);
-    const keys = [`ip:${client}`, `user:${session.username}`];
-    this.takeAttempt(keys);
-    const user = this.user();
-    const wrong = () => new HttpError(400, 'wrong_password');
-    if (!user || !(await verifyPassword(data.current, user.password_hash))) throw wrong();
+    const user = await this.confirmPassword(client, session, data.current);
     const passwordHash = await hashPassword(data.password);
     // As in `login`: another change, a reset or a sign-out may have happened meanwhile and wins.
     transaction(this.db, () => {
       const { changes } = this.db
         .prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
         .run(passwordHash, user.id, user.password_hash);
-      if (!changes) throw wrong();
+      if (!changes) throw wrongPassword();
       if (!this.isActive(session)) throw notSignedIn();
       this.endOtherSessions(session);
     });
-    this.attempts.clear(keys);
     log.info('password changed');
   }
 
-  /** Sets a random password and signs out every device; undefined without an account. */
-  async resetPassword(): Promise<{ username: string; password: string } | undefined> {
+  /** For what a session alone must not do: someone who took it over does not know the password. */
+  async confirmPassword(client: string, session: Session, password: string): Promise<UserRow> {
+    const keys = [`ip:${client}`, `user:${session.username}`];
+    this.takeAttempt(keys);
+    const user = this.user();
+    if (!user || !(await verifyPassword(password, user.password_hash))) throw wrongPassword();
+    this.attempts.clear(keys);
+    return user;
+  }
+
+  /**
+   * Sets a random password, signs out every device and disconnects the central sign-in, so nobody who
+   * had access keeps a way in; undefined without an account.
+   */
+  async resetPassword(): Promise<{ username: string; password: string; unlinked: boolean } | undefined> {
     const user = this.user();
     if (!user) return undefined;
     const password = randomBytes(12).toString('base64url');
     const passwordHash = await hashPassword(password);
-    transaction(this.db, () => {
+    const unlinked = transaction(this.db, () => {
       this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, user.id);
       this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+      return this.db.prepare('DELETE FROM oidc_links WHERE user_id = ?').run(user.id).changes > 0;
     });
-    return { username: user.username, password };
+    return { username: user.username, password, unlinked };
+  }
+
+  /** Returns the token of a new session if the account is connected to exactly this identity. */
+  loginWith({ issuer, subject }: Identity): string | undefined {
+    return transaction(this.db, () => {
+      const link = this.db.prepare('SELECT user_id FROM oidc_links WHERE issuer = ? AND subject = ?').get(issuer, subject) as
+        | { user_id: number }
+        | undefined;
+      if (!link) return undefined;
+      this.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(new Date().toISOString(), link.user_id);
+      return this.createSession(link.user_id);
+    });
+  }
+
+  /** Connects the account to an identity, unless the session that asked for it has ended meanwhile. Never replaces another one. */
+  link(session: Session, { issuer, subject }: Identity): 'linked' | 'already_linked' | 'expired' {
+    return transaction(this.db, () => {
+      if (!this.isActive(session)) return 'expired';
+      const { changes } = this.db
+        .prepare('INSERT INTO oidc_links (user_id, issuer, subject, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING')
+        .run(session.userId, issuer, subject, new Date().toISOString());
+      if (!changes) return 'already_linked';
+      log.info('central sign-in connected');
+      return 'linked';
+    });
+  }
+
+  /** The service whose identity the account is connected to. */
+  linkedIssuer(userId: number): string | undefined {
+    return (this.db.prepare('SELECT issuer FROM oidc_links WHERE user_id = ?').get(userId) as { issuer: string } | undefined)?.issuer;
+  }
+
+  unlink(session: Session): void {
+    this.db.prepare('DELETE FROM oidc_links WHERE user_id = ?').run(session.userId);
+    log.info('central sign-in disconnected');
   }
 
   /** The session of a cookie token. Using it extends it, at most once a day to avoid constant writes. */
